@@ -1,12 +1,16 @@
 # AprilTag-Localized AGV · Raspberry Pi 4 + ESP32
 
+**English** · [Tiếng Việt](README.vi.md)
+
 Graduation project, Control & Automation Engineering, UTE – University of Da Nang (2026).
 **Team:** Hoang Dang Khoa, Nguyen Tu Luc · **Advisor:** Dr. Cao Nguyen Khoa Nam
 
+<!-- Add media/robot.jpg and media/agv_live.gif, then remove this comment wrapper:
 <p align="center">
   <img src="media/robot.jpg" width="45%" alt="The AGV">
   <img src="media/agv_live.gif" width="45%" alt="Web UI driving the AGV">
 </p>
+-->
 
 A differential-drive AGV that moves inside a measured room on a 0.25 m grid. The user picks a goal or a route in a web
 page; the robot plans a path, turns in place and drives to the goal. Its pose comes from wheel encoders and a gyro, and is
@@ -31,7 +35,7 @@ ahead, a critical battery, a lost link or leaving the map.
 
 ## Architecture
 
-<p align="center"><img src="media/so_do_khoi.png" width="55%" alt="Block diagram"></p>
+<p align="center"><img src="media/block_diagram_en.png" width="55%" alt="Block diagram"></p>
 
 | Folder | Runs on | Role |
 |---|---|---|
@@ -86,4 +90,5 @@ cd pi_link && python3 -m unittest discover -s tests
 - Keeping a hardware project safe and repeatable with unit tests, release notes and rollback plans.
 
 ---
-Contact: [LinkedIn](https://www.linkedin.com/in/…) · Demo video: [YouTube](https://youtu.be/…)
+Contact: [GitHub @HdkhoaXXI](https://github.com/HdkhoaXXI)
+<!-- Add later: · [LinkedIn](https://www.linkedin.com/in/...) · Demo video: [YouTube](https://youtu.be/...) -->
