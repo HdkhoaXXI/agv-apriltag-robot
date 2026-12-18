@@ -1,0 +1,1068 @@
+"use strict";
+// ===== Thẻ "Điều khiển" (Pha 2): GOTO / GO / PAUSE / STOP; ô "Xoay" -> máy chủ gửi TURN trong lộ trình =====
+// Mỗi lệnh chỉ đi khi người dùng bấm nút; không tự gửi lại. Vùng chọn đích lấy từ máy chủ (live.ctl.o).
+// Nút RUN / STOP = KHOÁ LỆNH CỦA WEB, trạng thái do máy chủ giữ (live.ctl.khoa), mọi trình duyệt thấy chung:
+//   LAM "RUN"  = web đang cho ra lệnh; bấm -> gửi STOP; ESP ACK thì máy chủ khoá (không ACK: giữ RUN, bấm lại)
+//   ĐỎ  "STOP" = web đã khoá (GOTO / GO bị máy chủ từ chối); bấm -> chỉ mở khoá, KHÔNG gửi gì tới ESP
+// PAUSE luôn bấm được. KHÔNG liên quan cờ phiên `Agvrun` của agv-link; lệnh gõ terminal vẫn tới xe.
+
+let ctlInfo = null;          // d.ctl của khung live gần nhất
+let ctlLocked = true;
+let ctlPicking = false;
+// ĐÚNG MỘT ô được đánh dấu: {cell: [i, j], mode: "chon" (chờ xác nhận) | "gui" (chờ ACK) | "chay", t0}
+let ctlMark = null;
+let ctlPose = null;          // tư thế xe gần nhất ($ODO) của khung live
+let ctlHbTimer = null;
+let ctlSta = null;           // $STA còn mới (null = chưa có / cũ)
+let ctlPaused = false;       // $STA (còn mới) báo PAUSE -> mới bấm được GO
+let ctlLoop = false;         // LOOP TOUR bật: "Chạy lộ trình" chạy lặp `ctl-vong` vòng, hoặc liên tục
+const CTL_LIEN_TUC = 0;      // so_vong gửi máy chủ khi tích "Lặp liên tục"
+const ctlLap = r => !!r && (r.so_vong === CTL_LIEN_TUC || r.so_vong > 1);
+const ctlVong = r => `${r.vong}/${r.so_vong === CTL_LIEN_TUC ? "∞" : r.so_vong}`;
+const ctlReplies = [];       // trả lời của ESP, mới nhất trước; vẽ chung danh sách sự kiện (live.js)
+let ctlNoteSeen = "";
+let ctlWhy = "";             // lý do của $EVT,PAUSE gần nhất
+
+const CTL_LY_DO = {
+    USER: "người dùng bấm PAUSE, hoặc pi_map tự PAUSE khi mất nhịp sống", TOF: "ToF thấy vật cản",
+    BUMP: "chạm cản va chạm", BATT: "pin 1S kiệt", BAT3S: "pin 3S kiệt", NOFIX: "thiếu POSE định vị",
+    LINK: "mất liên lạc với Pi", BOUNDS: "ra ngoài biên bản đồ", TIMEOUT: "quá thời gian",
+    TURN: "chỗ này không được quay tại chỗ", POSE_JUMP: "tư thế định vị nhảy xa",
+    STALL_L: "bánh trái bị kẹt", STALL_R: "bánh phải bị kẹt"
+};
+
+function ctlGoNote() {
+    const ly = !ctlWhy ? "không rõ (chưa nhận $EVT,PAUSE)"
+        : ctlWhy + (CTL_LY_DO[ctlWhy] ? " – " + CTL_LY_DO[ctlWhy] : "");
+    const r = ctlRoute;
+    let chang = "";
+    if (r && r.chay && r.diem[r.da_toi]) {
+        const k = r.da_toi;
+        chang = `\nTiếp tục chặng ${k ? ctlNhan(k - 1) : "xuất phát"} → ${ctlNhan(k)} của lộ trình.`;
+    }
+    return `Xe đang PAUSE, lý do: ${ly}.${chang}` + (ctlLocked ? "\nBấm STOP đỏ để mở khoá trước." : "");
+}
+
+// Lý do "danh sách / nút đang bận" khi máy chủ CHƯA chạy lộ trình nào ("" = không phải): trang đang chờ
+// người dùng trả lời hộp hỏi phòng, hoặc đang chờ máy chủ trả lời.
+function ctlChoLy() {
+    if (ctlRoute && ctlRoute.chay) return "";
+    if (ctlChoXn) return "chờ xác nhận phòng";
+    return ctlRouteSent ? "đang gửi lộ trình" : "";
+}
+
+// Trang đang XEM bản đồ khác bản đang dùng trên Pi ("" = không): khoá mọi lệnh CHẠY ở trang này.
+function ctlXemKhac() {
+    const d = ctlInfo && ctlInfo.map_dung;
+    if (!d || typeof mapFile === "undefined" || !mapFile || mapFile === d.file) return "";
+    const xem = typeof mapData !== "undefined" && mapData && mapData.name;
+    return `Đang xem ${xem || mapFile}, xe đang dùng ${d.name}`;
+}
+
+function ctlMapKhacVe() {
+    const t = ctlXemKhac();
+    $("map-khac").hidden = !t;
+    if ($("map-khac-chu").textContent !== t) $("map-khac-chu").textContent = t;
+}
+
+// "Chạy mốc hiện tại": "" = bấm được
+function ctlTiepWhy() {
+    if (ctlChoLy()) return "Khoá: " + ctlChoLy();
+    if (ctlXemKhac()) return "Khoá: đang xem map khác";
+    const dung = ctlRunning() && ctlPaused;
+    if (dung && ctlInfo && ctlInfo.can_pose) return "Cần POSE trước";
+    if (!dung) {
+        const t = ctlInfo && ctlInfo.tien_do;
+        if (ctlRunning()) return "Lộ trình đang chạy";
+        if (!t) return "Chưa có chặng dừng";
+        if (!t.pose_ok) return "Cần POSE trước";
+        if (ctlChiMoPhong()) return ctlChiMoLy();
+    }
+    if (!ctlReady()) return "Khoá: chờ máy chủ";
+    return ctlLocked ? "Khoá: bấm STOP đỏ để mở khoá" : "";
+}
+
+function ctlTiep() {
+    if (ctlTiepWhy()) return;
+    ctlPickSet(false);
+    ctlSend("Chạy mốc hiện tại", "tiep", { ban_do: ctlBanDo() }).then(j => {
+        if (j.lo_trinh) ctlRouteUpdate(j.lo_trinh);
+        ctlRender();
+        ctlDraw();
+    });
+}
+
+function ctlTdText() {
+    const r = ctlRoute, t = ctlInfo && ctlInfo.tien_do;
+    let con, tong, k;
+    if (r && r.chay && !r.ngay) { k = r.da_toi; tong = r.diem.length; con = tong - k; }
+    else if (t) ({ k, tong, con } = t);
+    return con > 0 ? `Còn ${con}/${tong} mốc – tiếp theo: ${ctlNhan(k)}` : "";
+}
+
+// vì sao LOOP TOUR bị khoá ("" = bật được): mốc đầu phải trùng mốc cuối
+function ctlLoopWhy() {
+    if (ctlChiMoPhong()) return ctlChiMoLy();
+    if (!ctlReady()) return "chưa điều khiển được.";
+    if (ctlRunning()) return (ctlChoLy() || "đang chạy lộ trình") + ".";
+    if (ctlList.length < 3) return "cần ít nhất 3 mốc, mốc cuối trùng mốc đầu.";
+    const a = ctlList[0], b = ctlList[ctlList.length - 1];
+    if (!ctlCung(a, b))
+        return `mốc đầu ${ctlNhan(0)} ô (${a.i}, ${a.j}) khác mốc cuối ${ctlNhan(ctlList.length - 1)} ô (${b.i}, ${b.j}).`;
+    return "";
+}
+
+// lý do khoá LOOP TOUR rút còn một dòng (bản đầy đủ ở tooltip)
+function ctlLoopNgan(why) {
+    if (why.startsWith("cần ít nhất")) return "cần ít nhất 3 mốc";
+    if (why.startsWith("mốc đầu")) return "mốc cuối khác mốc đầu";
+    return why.replace(/\.$/, "");
+}
+
+function ctlRenderLoop() {
+    const why = ctlLoopWhy(), r = ctlRoute;
+    const chay = ctlRunning();
+    if (why && !chay) ctlLoop = false;                    // danh sách đổi: tắt, không tự bật lại
+    const bat = chay ? !!(r && r.chay && ctlLap(r)) || (ctlRouteSent && ctlLoop) : ctlLoop;
+    const b = $("ctl-loop");
+    b.disabled = !!why;
+    b.classList.toggle("bat", bat);
+    if (b.setAttribute) b.setAttribute("aria-pressed", bat ? "true" : "false");
+    $("ctl-vong-row").hidden = !bat || chay;
+    // "Lặp liên tục" không bao giờ tự bật: LOOP TOUR tắt (kể cả lúc mới tải trang) thì bỏ tích
+    if (!ctlLoop && !chay) $("ctl-lientuc").checked = false;
+    $("ctl-vong").disabled = !!$("ctl-lientuc").checked;
+    let t = why ? "Khoá: " + ctlLoopNgan(why) : bat ? "Chạy lặp: STOP / Huỷ để dừng" : "";
+    if (r && r.chay && ctlLap(r)) t = `Đang chạy lặp${r.so_vong === CTL_LIEN_TUC ? " liên tục" : ""}: vòng ${ctlVong(r)}.`;
+    $("ctl-loop-note").textContent = t;
+    $("ctl-loop-note").title = why ? "Khoá: " + why : t;
+    b.title = why ? "Khoá: " + why
+        : bat ? "Đang bật: \"Chạy lộ trình\" sẽ chạy lặp" : "Đang tắt: \"Chạy lộ trình\" chạy 1 lần. Bấm để chạy lặp.";
+}
+
+function ctlRenderNotes() {
+    const ds = (ctlRoute && ctlRoute.su_kien) || [];
+    const sig = JSON.stringify(ds);
+    if (sig === ctlNoteSeen) return;
+    ctlNoteSeen = sig;
+    const ul = $("ctl-notes");
+    ul.innerHTML = "";
+    for (let k = ds.length - 1; k >= 0; k--) {
+        const li = document.createElement("li");
+        li.className = ds[k].bad ? "bad" : "";
+        li.textContent = `${ds[k].gio}  ${ds[k].text}`;
+        ul.appendChild(li);
+    }
+}
+
+// ----- lộ trình -----
+const CTL_MAX_DIEM = 26;
+const CTL_MOC_MM = 120;          // cỡ biểu tượng mốc khi chưa nạp lớp "Mốc"
+let ctlList = [];            // mốc [{i, j[, xoay]}, ...] theo thứ tự tạo; nhãn a, b, c… = vị trí trong mảng
+// Danh sách THẬT nằm ở máy chủ (live.ctl.ds); trang sửa trước bản trong tay rồi gửi lần lượt.
+let ctlListVer = 0, ctlPending = 0, ctlQueue = Promise.resolve();
+let ctlRoute = null;         // trạng thái lộ trình của MÁY CHỦ (live.ctl.lo_trinh)
+let ctlRouteSent = false;    // đang chờ máy chủ trả lời "Chạy lộ trình"
+let ctlChoXn = 0;            // số hộp hỏi phòng đang treo
+let ctlEdited = 0;           // id lộ trình đã bị sửa danh sách sau đó (thôi đánh dấu "đã tới")
+let ctlSeen = null;          // số thứ tự trả lời GOTO chặng đã ghi vào nhật ký
+let ctlListSig = "";
+let ctlAskYes = null, ctlAskReopen = false;
+// Tránh chướng ngại (1.6.0): máy chủ tính, trang chỉ vẽ. {o: [[i,j]], canh: [[[i,j],[i,j]]], chang, loi, mp}
+// chang: [{tu, toi, dau, cuoi, o | null}]; mp: dữ liệu mô phỏng (lotrinh_ve.js)
+let ctlPlan = null, ctlPlanKey = "", ctlPlanBusy = false;
+
+const ctlNhan = k => String.fromCharCode(97 + k);
+const ctlSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const ctlCung = (a, b) => a.i === b.i && a.j === b.j;           // cùng ô
+const ctlChep = c => Object.assign({}, c);
+const CTL_XOAY_MAX = 180;
+const ctlGoc = x => `${x > 0 ? "+" : ""}${x}°`;
+// Tập ô lập đường của diện tích chạy (đa giác vuông) -> Set "i,j"; dựng lại khi máy chủ đổi danh sách.
+let ctlOArr = null, ctlOSet = new Set();
+function ctlOLap() {
+    const ds = (ctlInfo && ctlInfo.o && ctlInfo.o.o_lap) || [];
+    if (ds !== ctlOArr) { ctlOArr = ds; ctlOSet = new Set(ds.map(c => c[0] + "," + c[1])); }
+    return ctlOSet;
+}
+const ctlTrongKhung = (i, j) => ctlOLap().has(i + "," + j);
+// ô sát rìa vùng lập đường: xe dừng lệch về phía tường vài mm là cách biên < 350 mm -> ESP NAK WALL
+function ctlOria(c) {
+    if (!ctlOLap().size) return false;
+    return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(d => !ctlTrongKhung(c.i + d[0], c.j + d[1]));
+}
+const ctlCanhXoay = c => (c.xoay && ctlOria(c) ? "Ô rìa: có thể bị NAK WALL khi xoay (lộ trình sẽ huỷ)." : "");
+const ctlNgoai = c => ctlOLap().size > 0 && !ctlTrongKhung(c.i, c.j);      // mốc ngoài diện tích chạy
+// LÝ DO chỉ mô phỏng ("" = chạy thật được). Máy chủ quyết: khung khác firmware, HOẶC (firmware 1.6.0)
+// mã khung của phòng trong xe khác bản đồ đang dùng. Máy chủ cũ chưa gửi `phong` -> rơi về luật khung.
+function ctlChiMoLy() {
+    if (ctlInfo && ctlInfo.phong && typeof ctlInfo.phong.chi_mo_phong === "string") return ctlInfo.phong.chi_mo_phong;
+    return (ctlInfo && ctlInfo.o && ctlInfo.o.chay_that === false) ? "Khung tuỳ chỉnh: chỉ mô phỏng" : "";
+}
+const ctlChiMoPhong = () => !!ctlChiMoLy();
+const ctlBiChan = (i, j) => !!(ctlPlan && ctlPlan.o.some(c => c[0] === i && c[1] === j));
+const ctlCanhMoc = c => [ctlNgoai(c) ? "Mốc ngoài diện tích chạy: lộ trình sẽ KHÔNG chạy." : "",
+    ctlBiChan(c.i, c.j) ? "Ô bị chướng ngại chặn: lộ trình sẽ KHÔNG chạy." : "", ctlCanhXoay(c)]
+    .filter(x => x).join(" ");
+const ctlBanDo = () => (typeof mapFile !== "undefined" && mapFile) || "default";
+
+// hỏi lại khi danh sách / lộ trình / vị trí xe đổi, và mỗi 3 s (hình có thể được sửa ở máy khác)
+async function ctlPlanPoll() {
+    if (!ctlInfo || ctlPlanBusy) return;
+    const o = ctlInfo.o, p = ctlPose;
+    const xe = p ? [Math.floor((p.x_mm - o.x0_mm) / o.cell_mm), Math.floor((p.y_mm - o.y0_mm) / o.cell_mm)] : null;
+    const key = JSON.stringify([ctlBanDo(), typeof obVer === "undefined" ? 0 : obVer, ctlList, ctlRunning(),
+                                ctlRoute && ctlRoute.da_toi, xe, Math.floor(Date.now() / 3000)]);
+    if (key === ctlPlanKey) return;
+    ctlPlanKey = key;
+    ctlPlanBusy = true;
+    let j = null;
+    try { j = await (await fetch("/api/plan/" + encodeURIComponent(ctlBanDo()))).json(); } catch (e) {}
+    ctlPlanBusy = false;
+    if (j && Array.isArray(j.o)) { ctlPlanSet(j); ctlDraw(); }
+}
+
+function ctlPlanSet(j) {
+    ctlPlan = j;
+    $("ctl-plan-msg").textContent = j.loi ? "Đường dự kiến: " + j.loi : "";
+    ctlListSig = "";
+    ctlRenderList();
+    if (typeof simRender === "function") simRender();
+}
+
+// ô bị chặn (tô) và cạnh bị chặn (vạch cắt ngang)
+function drawCtlChan() {
+    if (!ctlPlan || !ctlInfo) return;
+    const o = ctlInfo.o;
+    const diem = (i, j) => mmToCanvas(o.x0_mm + i * o.cell_mm, o.y0_mm + j * o.cell_mm);
+    const tam = c => diem(c[0] + .5, c[1] + .5);
+    ctx.save();
+    ctx.setLineDash([]);
+    const chan = typeof kieuOChan === "function" ? kieuOChan() : { mau: TH.obst, alpha: .25 };
+    ctx.fillStyle = chan.mau;
+    ctx.globalAlpha = chan.alpha;
+    for (const [i, j] of ctlPlan.o) {
+        const [ax, ay] = diem(i, j + 1), [bx, by] = diem(i + 1, j);
+        ctx.fillRect(ax, ay, bx - ax, by - ay);
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = TH.bad;
+    ctx.lineWidth = 3;
+    for (const [a, b] of ctlPlan.canh) {                    // vạch nằm trên ranh giữa hai ô
+        const doc = a[0] !== b[0];
+        const p = diem(doc ? Math.max(a[0], b[0]) : a[0] + .25, doc ? a[1] + .25 : Math.max(a[1], b[1]));
+        const q = diem(doc ? Math.max(a[0], b[0]) : a[0] + .75, doc ? a[1] + .75 : Math.max(a[1], b[1]));
+        ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+    }
+    ctx.restore();
+}
+function ctlRunning() { return ctlRouteSent || !!(ctlRoute && ctlRoute.chay); }
+// số điểm đã tới + chỉ số điểm đang tới (-1 = không) theo lộ trình khớp danh sách hiện tại
+function ctlProgress() {
+    const r = ctlRoute;
+    if (!r || r.id === ctlEdited || !ctlSame(r.diem, ctlList)) return { xong: 0, toi: -1 };
+    return { xong: r.da_toi, toi: r.chay ? r.da_toi : -1 };
+}
+
+const ctlCid = "w" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+const CTL_MA = {
+    STATE: "xe không ở trạng thái cho phép (đang chạy, chưa định vị, chưa có đường…)",
+    RANGE: "ngoài vùng cho phép", NOPATH: "không lập được đường", FULL: "đường quá dài",
+    FAULT: "xe đang lỗi", TIMEOUT: "không thấy trả lời – KHÔNG RÕ ESP đã nhận chưa",
+    LOI_SOCKET: "đứt kết nối esp.sock – KHÔNG RÕ ESP đã nhận chưa",
+    KHONG_NOI: "không nối được agv-link, chưa gửi gì", CAM_IP: "máy này không được điều khiển",
+    TAT: "điều khiển đang tắt", MANG: "không gọi được máy chủ pi_map",
+    KHOA: "web đang khoá lệnh (nút STOP đỏ)", LO_TRINH: "đang có lộ trình chạy", HUY: "lộ trình đã bị huỷ",
+    NOLOC: "xe chưa định vị", WALL: "quá sát biên để quay tại chỗ (< 350 mm)", BUMP: "đang chạm cản",
+    BATT: "pin kiệt", TOF: "ToF còn thấy vật cản",
+    CHAN: "chướng ngại: không chạy", LECH: "không gửi GO",
+    DAY: "đã đủ 26 điểm", TRUNG: "trùng điểm liền trước", CU: "danh sách vừa đổi ở nơi khác"
+};
+
+function ctlReady() { return !!(ctlInfo && ctlInfo.bat && ctlInfo.duoc_phep); }
+function ctlPickOn() { return ctlPicking; }
+
+// màn hẹp: ngăn kéo phủ gần hết bản đồ (cùng ngưỡng 900 px với style.css)
+function ctlNarrow() {
+    try { return !!window.matchMedia("(max-width: 900px)").matches; } catch (e) { return false; }
+}
+function ctlDraw() { if (typeof draw === "function") draw(); }
+
+// ---------------- nút POSE: đặt pose tay, hỏi lại một lần rồi POST /api/ctl/pose
+let ctlPoseCho = null;       // pose đang chờ xác nhận
+let ctlPoseMsg = "";         // phản hồi lần gửi gần nhất
+
+// lý do khoá đặt pose (cả nút "Đặt" của khối Vị trí thực tế); "" = được
+function ctlPoseWhy() {
+    if (!ctlInfo) return "Khoá: chờ trạng thái máy chủ";
+    if (!ctlInfo.bat) return "Khoá: điều khiển đang tắt";
+    if (!ctlInfo.duoc_phep) return "Khoá: máy này chỉ được xem";
+    if (ctlLocked) return "Khoá: bấm STOP đỏ để mở khoá";
+    if (!ctlSta) return "Khoá: chưa có trạng thái xe";
+    if (ctlSta.mode === "RUN") return "Khoá: xe đang chạy";
+    if (["IDLE", "DONE", "PAUSE"].indexOf(ctlSta.mode) < 0) return `Khoá: xe đang ${ctlSta.mode}`;
+    if (ctlChoLy()) return "Khoá: " + ctlChoLy();
+    if (ctlRunning() && !ctlPaused) return "Khoá: lộ trình đang chạy";
+    return "";
+}
+
+function ctlPoseBo() {
+    ctlPoseCho = null;
+    $("ctl-pose-xn").hidden = true;
+}
+
+function ctlPoseHoi() {
+    if (ctlPoseWhy()) return;
+    ctlPoseBo();
+    const x = Math.round(vttSo("ctl-px")), y = Math.round(vttSo("ctl-py")), th = vttSo("ctl-pth");
+    const k = tkDG(ctlInfo.khung), kb = tkBao4(k);
+    if (!isFinite(x) || !isFinite(y) || !isFinite(th)) ctlPoseMsg = "Nhập đủ x, y, θ bằng số";
+    else if (Math.abs(th) > 180) ctlPoseMsg = "θ phải trong −180…180";
+    else if (!tkTrong(k, x, y) && tkCachBien2(k, x, y) > 0)
+        ctlPoseMsg = `Ngoài diện tích chạy (bao x ${kb.x_min_mm}…${kb.x_max_mm}, y ${kb.y_min_mm}…${kb.y_max_mm})`;
+    else {
+        ctlPoseMsg = "";
+        ctlPoseCho = { x_mm: x, y_mm: y, th_deg: Math.round(th * 10) / 10, nguon: "tay" };
+        $("ctl-pose-hoi").textContent = `Đặt pose (${x}, ${y}, ${ctlPoseCho.th_deg}°)?`;
+        $("ctl-pose-xn").hidden = false;
+    }
+    ctlPoseRender();
+}
+
+async function ctlPoseGui() {
+    const p = ctlPoseCho;
+    ctlPoseBo();
+    if (!p || ctlPoseWhy()) return;
+    ctlPoseMsg = "đang gửi…";
+    ctlPoseRender();
+    const j = await ctlPost("pose", p);
+    ctlPoseMsg = j.ok ? "ESP: " + (j.info || "đã đặt pose") : `Lỗi: ${j.info || j.ma_loi}`;
+    ctlPoseRender();
+}
+
+function ctlPoseRender() {
+    const why = ctlPoseWhy();
+    if (why && ctlPoseCho) ctlPoseBo();
+    $("ctl-pose").disabled = !!why;
+    const t = why || ctlPoseMsg || "—";
+    $("ctl-pose-note").textContent = t;
+    $("ctl-pose-note").title = t;
+}
+
+// ---------------- ô "Quét tag khi dừng": công tắc quet_tag trên Pi (không gửi gì tới ESP)
+let ctlQuetMsg = "";
+let ctlQuetRSua = false;                     // đang gõ dở: không ghi đè ô bằng giá trị máy chủ
+
+function ctlQuetWhy() {
+    if (!ctlInfo) return "Khoá: chờ trạng thái máy chủ";
+    if (!ctlInfo.bat) return "Khoá: điều khiển đang tắt";
+    if (!ctlInfo.duoc_phep) return "Khoá: máy này chỉ được xem";
+    if (ctlRunning()) return "Khoá: đang chạy lộ trình";
+    return "";
+}
+
+function ctlQuetRender() {
+    const why = ctlQuetWhy();
+    $("ctl-quet").disabled = !!why;
+    $("ctl-quet").checked = !!(ctlInfo && ctlInfo.quet_tag);
+    const r = ctlInfo && ctlInfo.quet_r, o = $("ctl-quet-r");
+    for (const id of ["ctl-quet-r", "ctl-quet-r-dat", "ctl-quet-r-md"]) $(id).disabled = !!why || !r;
+    if (r && !ctlQuetRSua && document.activeElement !== o) o.value = r.r_m.toFixed(1);
+    const t = why || ctlQuetMsg || "—";
+    $("ctl-quet-note").textContent = t;
+    $("ctl-quet-note").title = t;
+}
+
+async function ctlQuetGui(bat) {
+    if (ctlQuetWhy()) return ctlQuetRender();
+    const j = await ctlPost("quet_tag", { bat });
+    if (j.ok) ctlInfo.quet_tag = j.quet_tag;
+    ctlQuetMsg = j.ok ? `Đã ${j.quet_tag ? "bật" : "tắt"}, từ lần dừng kế` : `Lỗi: ${j.info || j.ma_loi}`;
+    ctlQuetRender();
+}
+
+// r = null: về mặc định. Ngoài khoảng: máy chủ kẹp và trả số đã dùng
+async function ctlQuetRGui(r) {
+    if (ctlQuetWhy() || !ctlInfo.quet_r) return ctlQuetRender();
+    if (r !== null && !Number.isFinite(r)) {
+        ctlQuetMsg = "Lỗi: nhập số";
+        return ctlQuetRender();
+    }
+    const j = await ctlPost("quet_tag", r === null ? { mac_dinh: true } : { r_m: r });
+    if (j.ok) { ctlInfo.quet_r.r_m = j.r_m; ctlQuetRSua = false; $("ctl-quet-r").value = j.r_m.toFixed(1); }
+    ctlQuetMsg = j.ok ? `Phạm vi ${j.r_m.toFixed(1)} m, từ lần dừng kế` : `Lỗi: ${j.info || j.ma_loi}`;
+    ctlQuetRender();
+}
+
+// ---------------- ô "Chờ ở mốc": t_max_ms trên Pi (không gửi gì tới ESP)
+let ctlChoMsg = "";
+
+function ctlChoWhy() {
+    if (!ctlInfo) return "Khoá: chờ trạng thái máy chủ";
+    if (!ctlInfo.bat) return "Khoá: điều khiển đang tắt";
+    if (!ctlInfo.duoc_phep) return "Khoá: máy này chỉ được xem";
+    if (ctlLocked) return "Khoá: bấm STOP đỏ để mở khoá";
+    if (!ctlSta) return "Khoá: chưa có trạng thái xe";
+    if (ctlSta.mode === "RUN") return "Khoá: xe đang chạy";
+    return "";
+}
+
+function ctlChoRender() {
+    const why = ctlChoWhy(), c = ctlInfo && ctlInfo.cho_moc;
+    $("ctl-cho-dang").textContent = !c ? "—"
+        : `· đang dùng ${c.t_max_ms === null ? "lỗi đọc" : c.t_max_ms} (${c.da_chinh ? "đã chỉnh trên web" : "mặc định"}) · ${c.min}…${c.max}`;
+    $("ctl-cho-dat").disabled = !!why || !c;
+    $("ctl-cho-md").disabled = !!why || !c;
+    const t = why || ctlChoMsg || "—";
+    $("ctl-cho-note").textContent = t;
+    $("ctl-cho-note").title = t;
+}
+
+// ms ngoài khoảng / không nguyên: báo lỗi, không gửi, không làm tròn. ms = null: về mặc định
+async function ctlChoGui(ms) {
+    if (ctlChoWhy() || !ctlInfo.cho_moc) return;
+    const c = ctlInfo.cho_moc;
+    if (ms !== null && (!Number.isInteger(ms) || ms < c.min || ms > c.max)) {
+        ctlChoMsg = `Lỗi: nhập số nguyên ${c.min}…${c.max}`;
+        ctlChoRender();
+        return;
+    }
+    ctlChoMsg = "đang gửi…";
+    ctlChoRender();
+    const j = await ctlPost("cho_moc", ms === null ? { mac_dinh: true } : { t_max_ms: ms });
+    ctlChoMsg = j.ok ? `Đã đặt ${j.t_max_ms} ms, từ lượt chạy sau` : `Lỗi: ${j.info || j.ma_loi}`;
+    ctlChoRender();
+}
+
+function ctlRender() {
+    const ready = ctlReady();
+    let st = "chờ trạng thái máy chủ…", day = st;
+    if (ctlInfo) {
+        st = !ctlInfo.bat ? "Điều khiển TẮT (giả lập)" : !ctlInfo.duoc_phep ? "Máy này chỉ được XEM" : "Điều khiển BẬT";
+        day = !ctlInfo.bat ? "Điều khiển TẮT (chế độ giả lập): không gửi gì tới ESP."
+            : !ctlInfo.duoc_phep ? "Máy này chỉ được XEM. Điều khiển chỉ từ 127.0.0.1 hoặc Tailscale (100.x)."
+            : "Điều khiển BẬT: gửi được GOTO, GO, PAUSE, STOP (lộ trình có Xoay hoặc quét tag: thêm TURN)."
+              + (ctlInfo.theo_doi ? " Đang canh nhịp sống (mất > 3 s khi RUN thì tự PAUSE)." : "");
+    }
+    $("ctl-st").textContent = st;
+    $("ctl-st").title = day;
+
+    const s = $("ctl-stop");
+    s.disabled = !ready;
+    s.className = ctlLocked ? "khoa" : "mo";
+    iconSet(s, ctlLocked ? "i-stop-locked" : "i-stop-open");
+    $("ctl-stop-text").textContent = ctlLocked ? "STOP" : "RUN";
+    s.title = ctlLocked ? "STOP: web đã khoá lệnh – bấm để cho chạy" : "RUN: bấm để gửi STOP và khoá lệnh của web";
+    if (s.setAttribute) s.setAttribute("aria-label", s.title);
+    $("ctl-lock").textContent = !ready ? "" : ctlLocked ? "Web khoá; terminal vẫn gửi được" : "Web mở; bấm để khoá";
+    const tiep = ctlTiepWhy();
+    $("ctl-tiep").disabled = !!tiep;
+    $("ctl-tiep").title = tiep || (ctlPaused ? ctlGoNote() : "Chạy từ mốc đang dở tới hết");
+    $("ctl-td").textContent = $("ctl-td").title = ctlTdText();
+    ctlPoseRender();
+    ctlChoRender();
+    ctlQuetRender();
+    $("ctl-pick").disabled = !ready || ctlLocked || ctlRunning();
+    $("ctl-pause").disabled = !ready;
+    $("noi-pause").disabled = !ready;
+    $("noi-stop").disabled = !ready;
+    ctlMapKhacVe();
+    $("ctl-run").disabled = !ready || ctlLocked || ctlRunning() || !ctlList.length
+        || ctlChiMoPhong() || ctlList.some(ctlNgoai) || !!ctlXemKhac();
+    $("ctl-run").title = ctlXemKhac() ? "Khoá: đang xem map khác" : "";
+    $("ctl-khung").hidden = !ctlChiMoPhong();
+    if (ctlChiMoPhong()) $("ctl-khung").textContent = ctlChiMoLy();
+    $("ctl-clear").disabled = !ready || ctlRunning() || !ctlList.length;
+    $("ctl-cancel").hidden = !ctlRunning();
+    $("ctl-cancel").disabled = !ready;
+    ctlRenderList();
+    ctlRenderLoop();
+    ctlRenderNotes();
+    $("ctl-route-st").textContent = ctlRouteText();
+
+    const w = $("ctl-warn"), cb = ctlInfo && ctlInfo.canh_bao;
+    w.hidden = !cb;
+    w.textContent = cb ? `${cb.text} (${Math.round(cb.age_s)} s trước)` : "";
+}
+
+function ctlListKey() {
+    const ready = ctlReady();
+    return JSON.stringify([ctlList, ctlProgress(), ctlRunning(), ready, ready && !ctlLocked, !!ctlInfo,
+                           ctlPlan && ctlPlan.o, ctlInfo && ctlInfo.o, ctlPaused, ctlRoute && ctlRoute.ngay, ctlInfo && ctlInfo.can_pose,
+                           !!ctlXemKhac()]);
+}
+
+// trả về false nếu không đặt được (giá trị sai / đang chạy)
+function ctlSetTurn(k, text) {
+    const c = ctlList[k];
+    if (!c || ctlRunning() || !ctlReady()) return false;
+    const x = String(text).trim() === "" ? 0 : Number(text);
+    if (!Number.isInteger(x) || x < -CTL_XOAY_MAX || x > CTL_XOAY_MAX) {
+        $("ctl-msg").textContent = `Góc xoay phải là số nguyên từ -${CTL_XOAY_MAX} đến ${CTL_XOAY_MAX}.`;
+        return false;
+    }
+    if (x === (c.xoay || 0)) return true;
+    ctlConfirmClose();
+    const moi = { i: c.i, j: c.j };                 // thứ tự khoá như máy chủ trả (so bằng JSON)
+    if (x) moi.xoay = x;
+    ctlEdit("PUT", { k, o: ctlChep(c), xoay: x });
+    ctlList[k] = moi;
+    $("ctl-msg").textContent = ctlCanhXoay(moi);
+    if (ctlRoute) ctlEdited = ctlRoute.id;
+    return true;
+}
+
+// chỉ dựng lại khi đổi (khung live đến 5 Hz: dựng liên tục thì bấm nút trượt)
+function ctlRenderList() {
+    const p = ctlProgress(), run = ctlRunning(), ready = ctlReady(), di = ready && !ctlLocked && !ctlChiMoPhong()
+        && !ctlXemKhac();
+    const sig = ctlListKey();
+    if (sig === ctlListSig) return;
+    ctlListSig = sig;
+    const ul = $("ctl-list");
+    ul.innerHTML = "";
+    ctlList.forEach((c, k) => {
+        const li = document.createElement("li");
+        li.className = (k === p.toi ? "toi" : k < p.xong ? "xong" : "") + (ctlNgoai(c) ? " ngoai" : "");
+        const t = document.createElement("span");
+        t.className = "ctl-ten";
+        t.textContent = `${ctlNhan(k)}  ô (${c.i}, ${c.j})`;
+        t.title = t.textContent;
+        li.appendChild(t);
+        const nhan = document.createElement("label");
+        nhan.className = "ctl-xoay";
+        nhan.title = "Tới mốc rồi quay thêm góc này (+ = ngược chiều kim đồng hồ), tính từ hướng xe lúc tới. 0 = không quay.";
+        const chu = document.createElement("span");
+        chu.textContent = "Xoay";
+        const goc = document.createElement("input");
+        goc.type = "number"; goc.min = String(-CTL_XOAY_MAX); goc.max = String(CTL_XOAY_MAX); goc.step = "1";
+        goc.value = String(c.xoay || 0);
+        goc.disabled = run || !ready;
+        nhan.appendChild(chu);
+        nhan.appendChild(goc);
+        li.appendChild(nhan);
+        if (!run) {
+            const b = document.createElement("button");
+            b.type = "button"; b.textContent = "Đi ngay"; b.disabled = !di || ctlNgoai(c);
+            b.addEventListener("click", () => ctlGoNow(k));
+            li.appendChild(b);
+        } else if (ctlPaused && ctlRoute && ctlRoute.ngay && ctlCung(ctlRoute.diem[0], c)) {
+            const b = document.createElement("button");              // "Đi ngay" đang PAUSE: bấm là chạy tiếp
+            b.type = "button"; b.textContent = "Đi ngay"; b.disabled = !!ctlTiepWhy();
+            b.title = ctlTiepWhy();
+            b.addEventListener("click", ctlTiep);
+            li.appendChild(b);
+        } else li.appendChild(document.createElement("span"));        // giữ cột "Đi ngay"
+        const x = document.createElement("button");
+        x.type = "button"; x.textContent = "Xoá"; x.disabled = run || !ready;
+        x.addEventListener("click", () => ctlRemove(k));
+        li.appendChild(x);
+        const canh = document.createElement("small");
+        canh.className = "ctl-canh";
+        canh.textContent = canh.title = ctlCanhMoc(c);
+        li.appendChild(canh);
+        const tt = document.createElement("em");
+        tt.className = "ctl-tt";
+        tt.textContent = k === p.toi ? "đang tới" : k < p.xong ? "đã tới" : ctlNgoai(c) ? "ngoài khung" : "";
+        li.appendChild(tt);
+        goc.addEventListener("change", () => {
+            if (!ctlSetTurn(k, goc.value)) { goc.value = String(ctlList[k] && ctlList[k].xoay || 0); return; }
+            canh.textContent = canh.title = ctlCanhMoc(ctlList[k]);
+            ctlListSig = ctlListKey();           // không dựng lại: giữ con trỏ trong ô đang bấm mũi tên
+        });
+        ul.appendChild(li);
+    });
+}
+
+function ctlRouteText() {
+    const r = ctlRoute;
+    if (!r || !r.id) return "";
+    const ds = (a, b) => r.diem.slice(a, b).map((c, k) => ctlNhan(a + k)).join(", ") || "không có";
+    if (r.ngay) {
+        const c = r.diem[0];
+        return r.chay ? (r.tam_dung ? "TẠM DỪNG (xe PAUSE) – bấm “Chạy mốc hiện tại” để đi tiếp. " : "") + `Đi ngay (né chướng ngại): tới ô (${c.i}, ${c.j}).`
+            : r.xong ? "Đi ngay: đã tới." : `Đi ngay ĐÃ HUỶ: ${r.ly_do}.`;
+    }
+    const toi = `Đã tới: ${ds(0, r.da_toi)}.`;
+    const vong = ctlLap(r) ? `Vòng ${ctlVong(r)}. ` : "";
+    if (r.chay) {
+        if (r.nghi) return vong + "Xong vòng, nghỉ vài giây (xét pin) rồi chạy vòng kế.";
+        const c = r.diem[r.da_toi];
+        if (r.quet !== null && r.quet !== undefined)
+            return vong + `Đang quét tag ID ${r.quet} tại mốc ${ctlNhan(r.da_toi)}. ${toi}`;
+        if (r.xoay !== null && r.xoay !== undefined)
+            return vong + (r.tam_dung ? "TẠM DỪNG (xe PAUSE) – bấm “Chạy mốc hiện tại” để quay nốt. " : "")
+                + `Đang xoay ${ctlGoc(r.xoay)} tại ${ctlNhan(r.da_toi)} ô (${c.i}, ${c.j}). Còn lại: ${ds(r.da_toi + 1)}.`;
+        return vong + (r.tam_dung ? "TẠM DỪNG (xe PAUSE) – bấm “Chạy mốc hiện tại” để đi tiếp. " : "")
+            + `Chặng đang chạy: tới ${ctlNhan(r.da_toi)} ô (${c.i}, ${c.j}). ${toi} Còn lại: ${ds(r.da_toi + 1)}.`;
+    }
+    if (r.xong) return `${vong}Xong lộ trình. ${toi}`;
+    const dung = r.ly_do.indexOf("pin yếu") === 0 ? "ĐÃ DỪNG" : "ĐÃ HUỶ";
+    return `${vong}Lộ trình ${dung}: ${r.ly_do}. ${toi} Chưa tới: ${ds(r.da_toi)}.`;
+}
+
+function ctlRouteUpdate(r) {
+    ctlRoute = r || null;
+    if (!r) return;
+    if (r.chay) {                                    // lộ trình đang chạy quyết định danh sách (cả khi tải lại trang)
+        if (!r.ngay) ctlList = r.diem.map(ctlChep);  // "Đi ngay" không đụng danh sách mốc
+        if (ctlPicking) ctlPickSet(false);
+        if (ctlMark) ctlMark = null;
+    }
+    const log = r.log || [], max = log.length ? log[log.length - 1].n : 0;
+    if (ctlSeen === null) ctlSeen = max;             // tải trang: không chép lại chuyện cũ
+    if (max < ctlSeen) ctlSeen = 0;                  // máy chủ khởi động lại
+    for (const e of log) if (e.n > ctlSeen) ctlLog(e.ten, e);
+    ctlSeen = Math.max(ctlSeen, max);
+}
+
+// khoá (từ nút này hay máy khác): đóng chế độ thêm mốc, hộp xác nhận, dấu đích
+function ctlSetLock(khoa) {
+    if (khoa && !ctlLocked) {
+        if (ctlPicking) ctlPickSet(false);
+        ctlConfirmClose();
+        ctlMark = null;
+        ctlDraw();
+    }
+    ctlLocked = khoa;
+}
+
+function ctlOnLive(d) {
+    ctlInfo = d && d.ctl ? d.ctl : null;
+    ctlPose = d && d.pose ? d.pose : null;
+    const sta = (d && d.sta) || {};
+    ctlSta = sta.mode && !(sta.age_s > 2) ? sta : null;         // $STA cũ: không biết -> khoá GO
+    ctlPaused = !!ctlSta && ctlSta.mode === "PAUSE";
+    ctlWhy = (d && d.pause_why) || "";
+    if (ctlPicking && !ctlReady()) ctlPickSet(false);
+    if (ctlInfo && typeof ctlInfo.khoa === "boolean") ctlSetLock(ctlInfo.khoa);
+    // PATH_DONE MỚI HƠN lúc gửi GOTO -> đã tới đích (kết quả của lượt trước thì già hơn)
+    if (ctlMark && ctlMark.mode === "chay" && d.done && d.done.age_s * 1000 <= Date.now() - ctlMark.t0)
+        ctlMark = null;                          // live.js vẽ lại ngay sau hàm này
+    const ds = ctlInfo && ctlInfo.ds;
+    if (ds && !ctlPending && ds.ver > ctlListVer) ctlAdopt(ds);
+    ctlRouteUpdate(ctlInfo && ctlInfo.lo_trinh);
+    ctlRender();
+    ctlPlanPoll();
+    if (typeof vttOnLive === "function") vttOnLive(d);
+    if (typeof vetPoll === "function") vetPoll();
+    if (typeof simRender === "function") simRender();
+}
+
+// NAK STATE của GOTO: xe đứng ở ô ngoài vùng xuất phát? (tính từ $ODO còn mới; "" = không phải lý do này)
+function ctlStartWhy() {
+    if (!ctlInfo || !ctlPose || ctlPose.age_s > 2) return "";
+    const o = ctlInfo.o;
+    const i = Math.floor((ctlPose.x_mm - o.x0_mm) / o.cell_mm), j = Math.floor((ctlPose.y_mm - o.y0_mm) / o.cell_mm);
+    if (ctlTrongKhung(i, j)) return "";
+    return `Vị trí xe hiện tại ở ô (${i}, ${j}), ngoài diện tích chạy (khung bao i ${o.i[0]}–${o.i[1]}, `
+        + `j ${o.j[0]}–${o.j[1]}). Dời xe vào trong vùng rồi thử lại.`;
+}
+
+function ctlLog(ten, j) {
+    let text = `${ten}: ` + (j.mo ? "OK" : j.ok
+        ? "ACK" + (j.info ? " " + j.info : "")
+        : `NAK/LỖI ${j.ma_loi}` + (CTL_MA[j.ma_loi] ? " – " + CTL_MA[j.ma_loi] : ""));
+    const them = !j.ok && j.ma_loi === "STATE" && ten.indexOf("GOTO") === 0 ? ctlStartWhy() : "";
+    if (them) text += "\n" + them;
+    if (!j.ok && (j.ma_loi === "CHAN" || j.ma_loi === "LECH") && j.info) text += "\n" + j.info;
+    ctlReplies.unshift({ t: Date.now(), text, bad: !j.ok });
+    ctlReplies.length = Math.min(ctlReplies.length, 8);
+    if (typeof renderEvents === "function") renderEvents();
+    // trả lời nằm ở thẻ Sự kiện: lỗi thì nhắc ngay tại thẻ Điều khiển
+    if (!j.ok) $("ctl-msg").textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+}
+
+// Lệnh CHẠY bị máy chủ từ chối vì chưa xác nhận phòng: hỏi (phong.js), xác nhận thì gửi lại ĐÚNG lệnh đó một lần.
+// PAUSE / STOP đi thẳng và đóng luôn câu hỏi đang treo (= Huỷ).
+async function ctlPost(path, body, method) {
+    if ((path === "pause" || path === "stop" || path === "route_cancel") && typeof hoiHuy === "function")
+        hoiHuy("xn");
+    const j = await ctlGui(path, body, method);
+    if (!j || j.ma_loi !== "CHUA_XN" || typeof phXacNhan !== "function") return j;
+    ctlChoXn++;
+    ctlListSig = "";
+    ctlRender();                                 // ghi đúng lý do khoá trong lúc chờ
+    const dung = await phXacNhan(j.xn);
+    ctlChoXn--;
+    if (!dung) return { ok: false, ma_loi: "HUY", info: "chưa xác nhận phòng – không gửi" };
+    const k = await ctlGui("xac_nhan", { phien: j.xn.phien });
+    return k.ok ? ctlGui(path, body, method) : k;
+}
+
+async function ctlGui(path, body, method) {
+    try {
+        const r = await fetch("/api/ctl/" + path, {
+            method: method || "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(Object.assign({ cid: ctlCid },
+                path === "goto" || path === "route" || (path === "points" && !method) || method === "POST"
+                    ? { ban_do: ctlBanDo() } : {}, body || {})) });
+        return await r.json();
+    } catch (e) {
+        return { ok: false, ma_loi: "MANG" };
+    }
+}
+
+// Nhịp sống 1 s: bắt đầu từ lúc trình duyệt này ra lệnh GOTO / GO / lộ trình. Đóng trang = hết nhịp.
+function ctlHeartbeatStart() {
+    if (!ctlHbTimer) ctlHbTimer = setInterval(() => { ctlPost("heartbeat"); }, 1000);
+}
+
+async function ctlSend(ten, path, body) {
+    if (path === "tiep" || path === "goto") ctlHeartbeatStart();
+    $("ctl-msg").textContent = `đang gửi ${ten}…`;
+    const j = await ctlPost(path, body);
+    $("ctl-msg").textContent = "";
+    ctlLog(ten, j);
+    return j;
+}
+
+// đóng hộp xác nhận: bỏ đánh dấu CHƯA gửi (đích đang chạy không đụng)
+function ctlConfirmClose() {
+    const mo = ctlAskYes !== null;
+    ctlAskYes = null;
+    $("ctl-confirm").hidden = true;
+    if (ctlMark && ctlMark.mode === "chon") ctlMark = null;
+    if (mo && ctlAskReopen && typeof setPanel === "function") setPanel("ctl", false);
+}
+
+// hộp xác nhận nổi trên bản đồ; màn hẹp đóng ngăn kéo để thấy, trả lời xong mở lại
+function ctlAsk(text, nutOk, cls, onYes) {
+    ctlConfirmClose();
+    ctlAskYes = onYes;
+    ctlAskReopen = ctlNarrow() && typeof setPanel === "function";
+    if (ctlAskReopen) setPanel("", false);
+    $("ctl-ask").textContent = text;
+    $("ctl-yes").textContent = nutOk;
+    $("ctl-confirm").className = cls;
+    $("ctl-confirm").hidden = false;
+}
+
+function ctlPickSet(on) {
+    ctlPicking = !!on;
+    if (ctlPicking && typeof setTool === "function") setTool("");     // tắt công cụ vẽ
+    ctlConfirmClose();
+    const b = $("ctl-pick");
+    b.classList.toggle("active", ctlPicking);
+    if (b.setAttribute) b.setAttribute("aria-pressed", ctlPicking ? "true" : "false");
+    $("ctl-msg").textContent = ctlPicking ? "Bấm ô sáng để thêm mốc" : "";
+    ctlDraw();
+}
+
+function ctlAdopt(ds) {
+    ctlList = ds.diem.map(ctlChep);
+    ctlListVer = ds.ver || 0;
+}
+
+// gửi một thay đổi danh sách; lần lượt để thứ tự điểm ở máy chủ đúng thứ tự bấm
+function ctlEdit(method, body) {
+    ctlPending++;
+    ctlQueue = ctlQueue.then(() => ctlPost("points", body, method)).then(j => {
+        ctlPending--;
+        if (!j.ok) {
+            $("ctl-msg").textContent = "Máy chủ không nhận thay đổi: " + (CTL_MA[j.ma_loi] || j.ma_loi);
+            if (j.diem) ctlAdopt(j);
+            else ctlListVer = 0;                 // khung live kế tiếp đồng bộ lại
+        } else if (!ctlPending && j.diem && j.ver > ctlListVer) {
+            ctlAdopt(j);
+        }
+        ctlRender();
+        ctlDraw();
+    });
+}
+
+function ctlListChanged() {
+    if (ctlRoute) ctlEdited = ctlRoute.id;
+    ctlRender();
+    ctlDraw();
+}
+
+// trả về "" nếu thêm được, ngược lại lý do
+function ctlAdd(i, j) {
+    if (ctlRunning()) return (ctlChoLy() || "đang chạy lộ trình") + ": danh sách bị khoá";
+    if (ctlList.length >= CTL_MAX_DIEM) return `đã đủ ${CTL_MAX_DIEM} điểm`;
+    if (ctlList.length && ctlCung(ctlList[ctlList.length - 1], { i, j })) return `ô (${i}, ${j}) trùng điểm liền trước`;
+    if (ctlBiChan(i, j)) return `ô (${i}, ${j}) nằm trong vùng chướng ngại chặn: không thêm mốc`;
+    ctlList.push({ i, j });
+    ctlEdit("POST", { i, j });
+    ctlListChanged();
+    return "";
+}
+
+function ctlRemove(k) {
+    if (ctlRunning() || !ctlReady() || !ctlList[k]) return;
+    ctlConfirmClose();
+    ctlEdit("DELETE", { k, o: ctlList[k] });
+    ctlList.splice(k, 1);
+    ctlListChanged();
+}
+
+// map.js gọi khi bấm chuột trái; true = đã nhận (không chọn / vẽ hình)
+function ctlPickDown(e) {
+    if (!ctlPicking || !ctlInfo) return false;
+    const o = ctlInfo.o;
+    const [mx, my] = canvasToMm(e.offsetX, e.offsetY);
+    const i = Math.floor((mx - o.x0_mm) / o.cell_mm), j = Math.floor((my - o.y0_mm) / o.cell_mm);
+    ctlConfirmClose();
+    if (!ctlTrongKhung(i, j)) {
+        $("ctl-msg").textContent = `ô (${i}, ${j}) không chọn được`;
+        ctlDraw();
+        return true;
+    }
+    const why = ctlAdd(i, j);
+    $("ctl-msg").textContent = why || `Đã thêm ${ctlNhan(ctlList.length - 1)} ô (${i}, ${j}).`;
+    return true;
+}
+
+// "Đi ngay": GOTO đơn, vẫn phải xác nhận
+function ctlGoNow(k) {
+    const c = ctlList[k];
+    if (!c || ctlRunning() || !ctlReady() || ctlLocked || ctlXemKhac()) return;
+    ctlPickSet(false);
+    let cls = "duoi";
+    if (typeof view !== "undefined") {
+        const o = ctlInfo.o;
+        cls = mmToCanvas(0, o.y0_mm + (c.j + .5) * o.cell_mm)[1] > view.h / 2 ? "tren" : "duoi";
+    }
+    ctlAsk(`Đi tới điểm ${ctlNhan(k)}, ô (${c.i}, ${c.j})?`, "Gửi GOTO", cls, async () => {
+        const m = ctlMark = { cell: [c.i, c.j], mode: "gui", t0: Date.now() };
+        ctlDraw();
+        ctlHeartbeatStart();
+        $("ctl-msg").textContent = "đang gửi…";
+        const j = await ctlPost("goto", { i: c.i, j: c.j });
+        $("ctl-msg").textContent = "";
+        if (j.lo_trinh) {                        // có chướng ngại: máy chủ chạy như lộ trình một mốc
+            if (ctlMark === m) ctlMark = null;
+            ctlRouteUpdate(j.lo_trinh);          // gồm cả trả lời GOTO đầu
+            ctlRender();
+            ctlDraw();
+            return;
+        }
+        ctlLog(`GOTO ${ctlNhan(k)} (${c.i}, ${c.j})`, j);
+        if (ctlMark !== m) return;               // đã STOP / đi điểm khác trong lúc chờ
+        if (j.ok) m.mode = "chay";
+        else ctlMark = null;                     // NAK / lỗi: không coi là đích đang chạy
+        ctlDraw();
+    });
+    ctlMark = { cell: [c.i, c.j], mode: "chon", t0: 0 };
+    ctlDraw();
+}
+
+function ctlRunRoute() {
+    if (!ctlList.length || ctlRunning() || !ctlReady() || ctlLocked || ctlXemKhac()) return;
+    ctlPickSet(false);
+    const trung = ctlList.findIndex((c, k) => k && ctlCung(c, ctlList[k - 1]));
+    if (trung > 0) {                             // chỉ xảy ra sau khi xoá điểm ở giữa
+        $("ctl-msg").textContent = `Điểm ${ctlNhan(trung)} trùng điểm liền trước – xoá một điểm rồi chạy.`;
+        return;
+    }
+    let soVong = 1;
+    if (ctlLoop && !ctlLoopWhy()) {
+        if ($("ctl-lientuc").checked) soVong = CTL_LIEN_TUC;
+        else {
+            soVong = Number($("ctl-vong").value);
+            if (!Number.isSafeInteger(soVong) || soVong < 2) {
+                $("ctl-msg").textContent = "Số vòng phải là số nguyên từ 2 trở lên.";
+                return;
+            }
+        }
+    }
+    // KHÔNG hộp xác nhận (người dùng yêu cầu): bấm là chạy. Máy chủ ghi "Bắt đầu lộ trình …" vào Sự kiện.
+    ctlSendRoute(ctlList.map(ctlChep), soVong);
+}
+
+async function ctlSendRoute(diem, soVong) {
+    ctlRouteSent = true;                         // khoá nút ngay: bấm hai lần không gửi hai lộ trình
+    ctlMark = null;
+    ctlHeartbeatStart();
+    ctlRender();
+    const j = await ctlPost("route", { diem, so_vong: soVong });
+    ctlRouteSent = false;
+    if (j.lo_trinh) ctlRouteUpdate(j.lo_trinh);          // gồm cả trả lời GOTO chặng đầu
+    if (!j.lo_trinh || j.ma_loi === "CHAN") ctlLog("Chạy lộ trình", j);
+    ctlRender();
+    ctlDraw();
+}
+
+// Lớp "Mốc" (lotrinh_ve.js): mốc có nhãn a, b, c… Đang tới = viền gấp đôi; đã tới = mờ nếu bật ô đó.
+function drawCtlDich() {
+    if (!ctlList.length || !ctlInfo || (typeof LT !== "undefined" && !LT.moc.hien)) return;
+    const l = typeof LT !== "undefined" ? LT.moc : { hinh: "tron", mau: "", co: CTL_MOC_MM, alpha: 1, chu: true, mo: false };
+    const mauLop = l.mau || TH.pick;
+    const o = ctlInfo.o;
+    const tam = c => mmToCanvas(o.x0_mm + (c.i + .5) * o.cell_mm, o.y0_mm + (c.j + .5) * o.cell_mm);
+    const p = ctlProgress();
+    const toi = k => k === p.toi || (!ctlRunning() && ctlMark && ctlMark.mode === "chay" && ctlSame(ctlMark.cell, [ctlList[k].i, ctlList[k].j]));
+    ctx.save();
+    ctx.setLineDash([]);            // đường nối mốc: lớp "Lộ trình dự kiến" (lotrinh_ve.js)
+    const o2 = new Map();                        // nhiều điểm cùng ô: gộp nhãn "A,C"
+    ctlList.forEach((c, k) => {
+        const key = c.i + "," + c.j;
+        if (!o2.has(key)) o2.set(key, { c, ks: [] });
+        o2.get(key).ks.push(k);
+    });
+    // cỡ THẬT (mm, thuộc tính lớp "Mốc"); chữ co theo, tối thiểu 9 px
+    const co = sanPx(l.co), r = co / 2;
+    ctx.font = `700 ${Math.max(9, Math.round(co * 0.55))}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const { c, ks } of o2.values()) {
+        const [x, y] = tam(c), dam = ks.some(toi);
+        ctx.globalAlpha = l.alpha * (l.mo && !dam && ks.every(k => k < p.xong) ? .35 : 1);
+        // mốc ngoài diện tích chạy: luôn đỏ, bất kể màu của lớp
+        const mau = ks.some(k => ctlNgoai(ctlList[k])) ? TH.bad : mauLop, day = Math.max(1, r / 6) * (dam ? 2 : 1);
+        let tx = x, ty = y, mauChu = TH.fg;
+        if (l.hinh === "tron" || l.hinh === "vuong") {              // nền đặc để chữ đọc được trên lưới
+            ctx.beginPath();
+            if (l.hinh === "tron") ctx.arc(x, y, r, 0, 2 * Math.PI); else ctx.rect(x - r, y - r, co, co);
+            ctx.fillStyle = TH.bg; ctx.fill();
+            ctx.lineWidth = day; ctx.strokeStyle = mau; ctx.stroke();
+        } else {
+            drawMoc(l.hinh, x, y, r, mau, day);
+            if (l.hinh === "ghim") { ty = y - 1.8 * r; mauChu = themeTextOn(mau, TH.bg); }
+            else if (l.hinh === "co") ty = y + r;
+            else if (l.hinh === "chu_thap") { tx = x + .7 * r; ty = y - .7 * r; }
+        }
+        if (l.chu) { ctx.fillStyle = mauChu; ctx.fillText(ks.map(ctlNhan).join(), tx, ty); }
+    }
+    ctx.restore();
+}
+
+// Lớp điều khiển trên bản đồ: khi chọn đích thì làm mờ ngoài vùng + viền ô thường 1 px;
+// ô đích (nếu có) viền 2 px màu nhấn, nét đứt khi là "đích đang chạy". Độ dày theo px màn hình ở mọi mức zoom.
+function drawCtlPick() {
+    if (!ctlInfo || (!ctlPicking && !ctlMark)) return;
+    const o = ctlInfo.o;
+    const canh = (i, j) => mmToCanvas(o.x0_mm + i * o.cell_mm, o.y0_mm + j * o.cell_mm);
+    const vien = (i, j) => {
+        const [ax, ay] = canh(i, j + 1), [bx, by] = canh(i + 1, j);
+        ctx.strokeRect(ax + 1, ay + 1, bx - ax - 2, by - ay - 2);
+    };
+    ctx.save();
+    ctx.setLineDash([]);
+    if (ctlPicking) {
+        // mờ TOÀN BỘ trừ các ô lập đường (đa giác vuông): một path, tô kiểu "evenodd"
+        ctx.fillStyle = TH.pickDim;
+        ctx.beginPath();
+        ctx.rect(0, 0, view.w, view.h);
+        for (const [i, j] of ((o && o.o_lap) || [])) {
+            const [ax, ay] = canh(i, j + 1), [bx, by] = canh(i + 1, j);
+            ctx.rect(ax, ay, bx - ax, by - ay);
+        }
+        ctx.fill("evenodd");
+        ctx.strokeStyle = TH.grid;
+        ctx.lineWidth = 1;
+        for (const [i, j] of ((o && o.o_lap) || [])) vien(i, j);
+    }
+    if (ctlMark && (typeof LT === "undefined" || LT.vt.hien)) {
+        ctx.strokeStyle = TH.pick;
+        ctx.lineWidth = 2;
+        ctx.setLineDash(ctlMark.mode === "chay" ? [6, 4] : []);
+        vien(ctlMark.cell[0], ctlMark.cell[1]);
+        ctx.setLineDash([]);
+    }
+    ctx.restore();
+}
+
+$("ctl-stop").addEventListener("click", async () => {
+    if (!ctlReady()) return;
+    if (ctlLocked) {
+        const j = await ctlPost("unlock");
+        ctlLog("STOP → mở khoá web (không gửi gì tới xe)", j.ok ? { ok: true, mo: true } : j);
+        if (j.ok) ctlSetLock(false);
+        ctlRender();
+        return;
+    }
+    await ctlStop();
+});
+
+// gửi STOP; ESP ACK thì máy chủ khoá web. -> true nếu được xác nhận
+async function ctlStop() {
+    ctlPickSet(false);
+    const j = await ctlSend("RUN → STOP", "stop");
+    if (j.ok) { ctlSetLock(true); ctlMark = null; ctlDraw(); }
+    else $("ctl-msg").textContent = "STOP KHÔNG được xác nhận, web CHƯA khoá – bấm lại, hoặc ngắt công tắc pin.";
+    ctlRender();
+    return j.ok;
+}
+
+// Màn hẹp: PAUSE / STOP cố định ngoài ngăn kéo. STOP ở đây LUÔN gửi STOP (kể cả khi web đang khoá, không mở khoá).
+// Ngăn kéo có thể đang đóng nên lỗi phải hiện cả ở dòng thông báo trên bản đồ.
+function ctlNoiBao(ok, ten) {
+    if (typeof phBao !== "function") return;
+    if (ok) phBao("");
+    else phBao(`${ten} KHÔNG được xác nhận – bấm lại, hoặc ngắt công tắc pin.`, "canh");
+}
+$("noi-pause").addEventListener("click", async () => {
+    if (ctlReady()) ctlNoiBao((await ctlSend("PAUSE", "pause")).ok, "PAUSE");
+});
+$("noi-stop").addEventListener("click", async () => {
+    if (ctlReady()) ctlNoiBao(await ctlStop(), "STOP");
+});
+$("map-khac-ve").addEventListener("click", async () => {
+    const d = ctlInfo && ctlInfo.map_dung;
+    if (!d || typeof phMoBanDo !== "function") return;
+    await phMoBanDo(d.file);                      // bản nháp của bản đang xem đã tự cất trong trình duyệt
+    ctlRender();
+    ctlDraw();
+});
+
+$("ctl-tiep").addEventListener("click", ctlTiep);
+$("ctl-loop").addEventListener("click", () => {
+    if (ctlLoopWhy()) return;
+    ctlLoop = !ctlLoop;                          // chỉ đổi cách chạy, không gửi gì
+    ctlRender();
+});
+$("ctl-lientuc").checked = false;             // trình duyệt không được tự điền lại
+$("ctl-lientuc").addEventListener("change", () => ctlRender());
+$("ctl-pose").addEventListener("click", ctlPoseHoi);
+$("ctl-pose-co").addEventListener("click", ctlPoseGui);
+$("ctl-pose-khong").addEventListener("click", ctlPoseBo);
+$("ctl-quet").addEventListener("change", () => ctlQuetGui($("ctl-quet").checked));
+$("ctl-quet-r-dat").addEventListener("click", () => ctlQuetRGui(vttSo("ctl-quet-r")));
+$("ctl-quet-r-md").addEventListener("click", () => ctlQuetRGui(null));
+$("ctl-quet-r").addEventListener("input", () => { ctlQuetRSua = true; ctlQuetMsg = ""; ctlQuetRender(); });
+$("ctl-cho-dat").addEventListener("click", () => ctlChoGui(vttSo("ctl-cho")));
+$("ctl-cho-md").addEventListener("click", () => ctlChoGui(null));
+$("ctl-cho").addEventListener("input", () => { ctlChoMsg = ""; ctlChoRender(); });
+$("ctl-pause").addEventListener("click", () => { if (ctlReady()) ctlSend("PAUSE", "pause"); });
+$("ctl-pick").addEventListener("click", () => {
+    if (!ctlReady() || ctlLocked || ctlRunning()) return;
+    ctlPickSet(!ctlPicking);
+    // màn hẹp: đóng ngăn kéo để thấy bản đồ mà chạm ô
+    if (ctlPicking && ctlNarrow() && typeof setPanel === "function") setPanel("", false);
+});
+$("ctl-no").addEventListener("click", () => { ctlConfirmClose(); ctlDraw(); });
+$("ctl-yes").addEventListener("click", () => {
+    const fn = ctlAskYes;
+    if (!fn) return;
+    if (!ctlReady() || ctlLocked || ctlXemKhac()) { ctlConfirmClose(); ctlDraw(); return; }
+    ctlMark = null;                              // fn tự đặt dấu mới nếu cần
+    ctlConfirmClose();
+    fn();
+});
+$("ctl-run").addEventListener("click", ctlRunRoute);
+$("ctl-clear").addEventListener("click", () => {
+    if (ctlRunning() || !ctlReady()) return;
+    ctlConfirmClose();
+    ctlEdit("DELETE", { tat_ca: true });
+    ctlList = [];
+    ctlListChanged();
+});
+$("ctl-cancel").addEventListener("click", async () => {
+    if (!ctlReady()) return;
+    const j = await ctlPost("route_cancel");
+    if (!j.ok) { ctlLog("Huỷ lộ trình", j); return; }
+    ctlRouteUpdate(j.lo_trinh);
+    const p = j.pause;                           // null = xe không chạy, máy chủ không gửi gì
+    if (p) ctlLog("PAUSE (huỷ lộ trình)", p);
+    $("ctl-msg").textContent = !p ? "Đã huỷ lộ trình (xe không chạy, không gửi gì)."
+        : j.tu_choi ? `LỖI: KHÔNG huỷ được lộ trình – ESP từ chối PAUSE (NAK ${p.ma_loi}). Lộ trình VẪN đang chạy: `
+            + "bấm STOP để dừng và huỷ, hoặc ngắt công tắc pin."
+        : p.ok ? "Đã gửi PAUSE và huỷ lộ trình. POSE rồi bấm Chạy mốc hiện tại."
+        : "Đã huỷ lộ trình nhưng PAUSE KHÔNG được xác nhận – bấm STOP, hoặc ngắt công tắc pin.";
+    ctlRender();
+    ctlDraw();
+});
+ctlRender();

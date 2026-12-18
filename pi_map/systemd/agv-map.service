@@ -1,0 +1,20 @@
+# agv-map.service: ban do web AGV (cong 8082). CO DUONG GHI dieu khien xe (Pha 2) ngay khi chay.
+# Cai / go: tools/pi_setup/install_web_services.sh
+[Unit]
+Description=AGV Map Web (cong 8082)
+After=agv-link.service camlive.service
+Wants=agv-link.service camlive.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/codes_AGV/pi_map
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/pi/codes_AGV/pi_map/app.py --port 8082
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

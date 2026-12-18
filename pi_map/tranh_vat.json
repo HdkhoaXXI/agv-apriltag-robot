@@ -1,0 +1,7 @@
+{
+  "ban_kinh_xe_mm": 150,
+  "le_mm": 50,
+  "tof_truoc_truc_mm": 130,
+  "nguon": "Nguoi dung do tay 2026-12-03: tam truc banh -> goc xa nhat 150 mm; tam truc -> mat ToF 130 mm. Le 50 mm: de xuat, duoc duyet 2026-12-03, chua do sai so that.",
+  "ghi_chu": "Ban kinh chan r = ban_kinh_xe_mm + le_mm + nua do day net. Sua tep nay co hieu luc tu chang con ke tiep, khong can khoi dong lai."
+}

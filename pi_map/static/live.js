@@ -1,0 +1,387 @@
+"use strict";
+// ===== Xe chạy LIVE trên bản đồ (nguồn: /api/live/stream, SSE 5 Hz) =====
+// Dữ liệu CHỈ đến từ các khung ESP tự phát ($ODO, $STA, $EVT, $CSV, $PWR) – file này không gửi gì tới ESP
+// (lệnh điều khiển nằm riêng ở ctl.js).
+// Phần không vẽ được vì khung tự phát không có: ĐƯỜNG ĐI đầy đủ ($PATH chỉ trả lời lệnh GET,PATH)
+// và khoảng cách ToF ($SNS chưa hiện thực) – xem pi_map/README.md.
+
+let live = null;            // ảnh chụp gần nhất của /api/live
+let liveCam = null;         // /api/live/cam: extrinsic + FOV
+let trailS = 20;            // vệt N giây gần nhất (chỉnh được)
+let showCone = true, showPredict = true, showPath = true, showFix = true, showScanR = false;
+let liveSrc = null, livePollTimer = null, liveStarted = false;
+
+// ===== Nhận dữ liệu =====
+function liveUrl(base) { return base + "?trail_s=" + encodeURIComponent(trailS); }
+
+function startLive() {
+    if (liveStarted) return;                  // map.js gọi lúc khởi tạo; DOMContentLoaded gọi dự phòng
+    liveStarted = true;
+    fetch("/api/live/cam").then(r => r.json()).then(d => { liveCam = d; }).catch(() => {});
+    openSse();
+}
+
+function openSse() {
+    if (liveSrc) { liveSrc.close(); liveSrc = null; }
+    if (!window.EventSource) { startPoll(); return; }
+    liveSrc = new EventSource(liveUrl("/api/live/stream"));
+    liveSrc.onmessage = ev => { onLive(JSON.parse(ev.data)); };
+    liveSrc.onerror = () => {                 // SSE đứt: thử lại sau 2 s, đồng thời poll để không chết trang
+        if (liveSrc) { liveSrc.close(); liveSrc = null; }
+        startPoll();
+        setTimeout(openSse, 2000);
+    };
+}
+
+function startPoll() {
+    if (livePollTimer) return;
+    livePollTimer = setInterval(async () => {
+        try { onLive(await (await fetch(liveUrl("/api/live"))).json()); } catch (e) {}
+    }, 200);
+}
+
+function stopPoll() { if (livePollTimer) { clearInterval(livePollTimer); livePollTimer = null; } }
+
+function onLive(d) {
+    live = d;
+    if (liveSrc) stopPoll();                  // SSE đã chạy lại thì thôi poll
+    updateLiveUi();
+    if (typeof ctlOnLive === "function") ctlOnLive(d);   // thẻ Điều khiển (ctl.js)
+    if (typeof tkOnLive === "function") tkOnLive(d);     // mục Thiết kế: khoá "Cập nhật map" (map.js)
+    if (typeof vatOnLive === "function") vatOnLive(d);   // ô vật cản tự phát hiện (shapes.js)
+    if (typeof tagOnLive === "function") tagOnLive(d);   // thẻ Tag: khoá khi xe đang chạy (tags.js)
+    if (typeof followTick === "function") followTick();   // nút "Theo xe": bám xe khi chạy
+    draw();
+}
+
+// ===== Thanh trạng thái + danh sách sự kiện =====
+function updateLiveUi() {
+    if (!live) return;
+    const sta = live.sta || {}, link = live.link || {}, al = live.agv_link || {};
+    const age = live.frame_age_s;
+    // Trạng thái liên kết CHỈ theo TUỔI KHUNG LIVE (> 1 s = mất) – KHÔNG lấy từ status.json
+    // (sửa 2026-11-22: băng đỏ "Mất kết nối ESP!" hiện cả khi khung giả lập vẫn tới).
+    const ls = viewLinkState(age, SIM_MODE || link.mode === "sim");
+    const set = (id, txt, cls) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = txt;
+        el.className = cls || "";
+    };
+    set("live-mode", (sta.mode || "—") + (live.pause_why ? " (" + live.pause_why + ")" : "")
+        + (live.phase && sta.mode === "RUN" ? " · " + live.phase : ""),
+        sta.mode === "RUN" ? "ok" : (sta.mode === "PAUSE" || sta.mode === "FAULT" ? "bad" : ""));
+    // mv = pin 1S của Pi; mv3s = pin 3S của motor (trường 5 của $PWR, firmware bản 5.22).
+    // Không có số đo thì hiện "—", KHÔNG hiện 0 (rỗng không có nghĩa là pin kiệt).
+    const bt = live.batt || {};
+    set("live-batt", (bt.mv ? bt.mv + " mV" : "—") + (bt.mv3s ? " · 3S " + (bt.mv3s / 1000).toFixed(2) + " V" : ""),
+        bt.mv && bt.mv <= 3500 ? "bad" : "");
+    set("live-tof", "ToF —", "mo");           // không có trong khung tự phát
+    set("live-age", age === null ? "chưa có khung" : "khung " + age.toFixed(1) + " s",
+        age === null || age > 1.0 ? "bad" : "ok");
+    set("live-clients", "client " + (al.clients === undefined || al.clients === null ? "—" : al.clients));
+    const pose = live.pose;
+    set("live-pose", pose ? `x ${pose.x_mm.toFixed(0)} y ${pose.y_mm.toFixed(0)} mm θ ${(pose.th_mrad / 1000 * 180 / Math.PI).toFixed(1)}°` : "pose —");
+    const tags = live.tags_du_doan;
+    set("live-tags", tags ? ("tag dự đoán: " + (tags.ids.length ? tags.ids.join(", ") +
+        (tags.sig_mm !== null ? ` (±${tags.sig_mm} mm)` : "") : "không thấy")) : "tag dự đoán: —",
+        tags && tags.ids.length ? (tags.du_tin_cay ? "ok" : "") : "mo");
+
+    const lost = document.getElementById("live-lost");
+    if (lost) {
+        lost.textContent = ls.mat ? ("MẤT LIÊN KẾT: " + ls.text + (link.loi ? " – " + link.loi : "")) : "";
+        lost.className = ls.mat ? "" : "hidden";
+    }
+    const pill = document.getElementById("top-link");
+    if (pill) {
+        pill.textContent = ls.text + (SIM_MODE || link.mode === "sim" ? "" : " · " + (link.n_lines || 0) + " dòng");
+        pill.className = "pill " + ls.cls;
+    }
+    const tm = document.getElementById("top-mode");
+    if (tm) {
+        const md = sta.mode || "—";
+        tm.textContent = md + (live.pause_why ? " (" + live.pause_why + ")" : "");
+        tm.className = "mode" + ({ RUN: " m-run", PAUSE: " m-pause", FAULT: " m-fault",
+                                   DONE: " m-done" }[md] || "");
+    }
+
+    renderEvents();
+}
+
+// Một danh sách chung, mới nhất trước: sự kiện của máy chủ + trả lời của ESP cho lệnh của trang này (ctl.js).
+function renderEvents() {
+    const ul = document.getElementById("live-events");
+    if (!ul) return;
+    const ds = ((live && live.events) || []).slice();
+    if (typeof ctlReplies !== "undefined")
+        for (const r of ctlReplies)
+            ds.push({ age_s: Math.max(0, (Date.now() - r.t) / 1000), text: r.text, bad: r.bad });
+    ds.sort((a, b) => a.age_s - b.age_s);
+    ul.innerHTML = "";
+    for (const e of ds) {
+        const li = document.createElement("li");
+        li.className = e.bad ? "bad" : "";
+        li.textContent = `${e.age_s.toFixed(1)}s  ${e.text}`;
+        li.title = e.text;
+        ul.appendChild(li);
+    }
+}
+
+// ===== Vẽ =====
+function cellCenterMm(i, j) {
+    if (!mapData || !mapData.grid) return null;
+    const c = mapData.grid.cell_mm;               // (i, j) theo lưới Pi: gốc cố định, không theo mép bản đồ
+    return [KHUNG_FW.x_min_mm + i * c + c / 2, KHUNG_FW.y_min_mm + j * c + c / 2];
+}
+
+function drawLive() {
+    if (!live || !mapData) return;
+    if (showPath) drawLivePath();
+    if (showFix) drawLiveFixes();
+    if (showPredict) drawPredictedTags();
+    if (showVehicle && live.pose) drawLiveVehicle();
+}
+
+// Hình xe (menu của ô "Xe"): hệ xe, gốc = tâm trục, +x = mũi xe, mm. "tron" = hình tròn bán kính 80 mm như cũ.
+const XE_DIEM_MD = [[143, 100], [143, -100], [-80, -100], [-80, 100]];   // đa giác mặc định (nút "Về mặc định")
+const XE = { hinh: "tron", mau: "", alpha: 1, truoc: 143, sau: 80, rong: 200, bo: 20,
+             diem: XE_DIEM_MD.map(p => p.slice()) };
+
+// "x,y; x,y; …" → danh sách điểm; null nếu dưới 3 điểm, không phải số hoặc quá ±1000 mm
+function xeDocDiem(chuoi) {
+    const ra = String(chuoi).split(";").map(s => s.trim()).filter(s => s).map(s => {
+        const p = s.split(",");
+        return p.length === 2 && p.every(v => v.trim() !== "") ? [Number(p[0]), Number(p[1])] : [NaN, NaN];
+    });
+    return ra.length >= 3 && ra.every(p => p.every(v => Math.abs(v) <= 1000)) ? ra : null;
+}
+
+// đường bao xe trong ngữ cảnh đã dời tới tâm trục và xoay theo θ (canvas y hướng xuống)
+function xeDuong() {
+    ctx.beginPath();
+    if (XE.hinh === "da_giac") {
+        XE.diem.forEach((p, k) => {
+            if (k) ctx.lineTo(p[0] * scale, -p[1] * scale); else ctx.moveTo(p[0] * scale, -p[1] * scale);
+        });
+        ctx.closePath();
+    } else if (XE.hinh === "chu_nhat") {
+        const x0 = -XE.sau * scale, x1 = XE.truoc * scale, y1 = XE.rong * scale / 2, y0 = -y1;
+        const r = Math.max(0, Math.min(XE.bo * scale, (x1 - x0) / 2, y1));
+        ctx.moveTo(x0 + r, y0);
+        ctx.arcTo(x1, y0, x1, y1, r); ctx.arcTo(x1, y1, x0, y1, r);
+        ctx.arcTo(x0, y1, x0, y0, r); ctx.arcTo(x0, y0, x1, y0, r);
+        ctx.closePath();
+    } else ctx.arc(0, 0, Math.max(6, 80 * scale), 0, Math.PI * 2);
+}
+
+function drawLiveVehicle() {
+    const p = live.pose;
+    const th = p.th_mrad / 1000.0;
+    const [cx, cy] = mmToCanvas(p.x_mm, p.y_mm);
+    const cu = (live.frame_age_s !== null && live.frame_age_s <= 1.0);
+
+    if (showCone) drawCamCone(p);             // toạ độ bản đồ: vẽ trước khi xoay theo xe
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-th);                          // canvas y hướng xuống
+    xeDuong();
+    // số liệu cũ: luôn xám; màu chọn riêng: nền nhạt hơn viền
+    const rieng = cu && XE.mau;
+    ctx.globalAlpha = XE.alpha * (rieng ? .6 : 1);
+    ctx.fillStyle = rieng ? XE.mau : (cu ? TH.car : TH.old);
+    ctx.fill();
+    ctx.globalAlpha = XE.alpha;
+    ctx.strokeStyle = rieng ? XE.mau : (cu ? TH.carEdge : TH.oldEdge); ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+}
+
+// Nón nhìn cắt tại tường của bản đồ ĐANG DÙNG (máy chủ giữ), không theo bản đang xem hay bản nháp.
+function wallBox() {
+    return (typeof tkDung === "object" && tkDung && tkDung.tuong && tuongCua(tkDung)) || TUONG_MAC_DINH;
+}
+
+// Nón tầm nhìn camera: từ tâm camera (extrinsic x_m, y_m trong hệ xe, yaw) mở đúng FOV ngang của file
+// hiệu chuẩn, hai tia biên kéo tới tường (geomCone). Chưa có /api/live/cam thì không vẽ.
+function drawCamCone(p) {
+    const cam = liveCam;
+    if (!cam || !(cam.fov_x_deg > 0)) return;
+    const th = p.th_mrad / 1000.0, c = Math.cos(th), s = Math.sin(th);
+    const mx = (cam.x_m || 0) * 1000, my = (cam.y_m || 0) * 1000;
+    const poly = geomCone([p.x_mm + mx * c - my * s, p.y_mm + mx * s + my * c],
+        th + (cam.yaw_deg || 0) * Math.PI / 180, cam.fov_x_deg / 2 * Math.PI / 180, wallBox());
+    if (!poly) return;                        // camera ngoài khung phòng
+    ctx.save();
+    ctx.beginPath();
+    poly.forEach((q, k) => {
+        const [x, y] = mmToCanvas(q[0], q[1]);
+        if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = TH.cone; ctx.fill();
+    ctx.strokeStyle = TH.coneEdge; ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore();
+}
+
+// Tag DỰ ĐOÁN thấy được tại pose hiện tại (tái dùng localize.predict qua /api/live).
+// Vòng "Phạm vi quét tag": tâm = tâm xe đang hiện (lớp Xe), bán kính = ô "Phạm vi quét" của thẻ Điều khiển do máy chủ
+// báo (live.ctl.quet_r.r_m, không viết cứng). Vẽ TRƯỚC tag (map.js draw) nên nằm dưới tag và nhãn tag.
+function quetVong() {
+    if (!showScanR || !showVehicle || !live || !live.pose) return null;
+    const q = typeof ctlInfo !== "undefined" && ctlInfo ? ctlInfo.quet_r : null;
+    const r = q ? Number(q.r_m) : NaN;
+    if (!(r > 0)) return null;
+    return { x_mm: live.pose.x_mm, y_mm: live.pose.y_mm, r_mm: r * 1000 };
+}
+
+function drawQuetVong() {
+    const v = quetVong();
+    if (!v) return;
+    const [cx, cy] = mmToCanvas(v.x_mm, v.y_mm);
+    const r = sanPx(v.r_mm * 2) / 2;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = TH.scan; ctx.lineWidth = 1.5; ctx.setLineDash([8, 6]); ctx.stroke();
+    ctx.restore();
+}
+
+// tag có tâm (mm sàn) nằm trong vòng quét -> drawTags viền đậm hơn
+function quetTrong(x_mm, y_mm) {
+    const v = quetVong();
+    return !!v && Math.hypot(x_mm - v.x_mm, y_mm - v.y_mm) <= v.r_mm;
+}
+
+function drawPredictedTags() {
+    const t = live.tags_du_doan;
+    if (!t || !t.ids || !t.ids.length || !mapData.tags) return;
+    const ids = new Set(t.ids);
+    for (const tg of mapData.tags) {
+        if (!ids.has(tg.id)) continue;
+        const [cx, cy] = mmToCanvas(tg.x_mm, tg.y_mm);
+        const r = sanPx((tg.size_mm || 169) * 2.2) / 2, net = Math.max(1, Math.min(2.5, r / 6));
+        ctx.save();
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = t.du_tin_cay ? TH.predOk : TH.pred;
+        ctx.lineWidth = net; ctx.setLineDash([2 * net, 1.6 * net]); ctx.stroke();
+        ctx.restore();
+    }
+}
+
+// Node ĐÃ QUA ($EVT,NODE – ô lưới) và đích node hiện tại ($CSV,NAV). Đích CUỐI: lớp "Vị trí" (lotrinh_ve.js).
+function drawLivePath() {
+    const nodes = live.nodes || [];
+    ctx.save();
+    for (const n of nodes) {
+        if (n.i === null || n.j === null || n.i === undefined) continue;
+        const c = cellCenterMm(n.i, n.j);
+        if (!c) continue;
+        const [cx, cy] = mmToCanvas(c[0], c[1]);
+        ctx.beginPath(); ctx.arc(cx, cy, sanPx(48) / 2, 0, Math.PI * 2);
+        ctx.fillStyle = TH.node; ctx.fill();
+        ctx.strokeStyle = TH.nodeEdge; ctx.lineWidth = 1; ctx.stroke();
+        if (scale > 0.1) {
+            ctx.fillStyle = TH.nodeEdge; ctx.font = `${Math.max(9, 45 * scale)}px monospace`; ctx.textAlign = "left";
+            ctx.fillText(`${n.idx}`, cx + sanPx(48) / 2, cy - sanPx(48) / 2);
+        }
+    }
+    const tg = live.target;
+    if (tg) {
+        const [cx, cy] = mmToCanvas(tg.x_mm, tg.y_mm);
+        const s = sanPx(80) / 2;
+        ctx.strokeStyle = TH.target; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx - s, cy); ctx.lineTo(cx + s, cy);
+        ctx.moveTo(cx, cy - s); ctx.lineTo(cx, cy + s); ctx.stroke();
+        if (live.pose) {                       // đoạn nối xe → đích node hiện tại
+            const [px, py] = mmToCanvas(live.pose.x_mm, live.pose.y_mm);
+            ctx.setLineDash([6, 5]); ctx.strokeStyle = TH.target; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
+            ctx.setLineDash([]); ctx.globalAlpha = 1;
+        }
+    }
+    ctx.restore();
+}
+
+// Biểu tượng một vị trí (lớp "Vị trí"): `co` = nửa cỡ theo px màn hình (người gọi đổi từ mm bằng sanPx); (x, y) là đúng điểm được đánh dấu.
+function drawMoc(hinh, x, y, co, mau, day) {
+    ctx.strokeStyle = mau; ctx.fillStyle = mau; ctx.lineWidth = day || Math.max(1, co / 4); ctx.setLineDash([]);
+    const duong = (ds, kin) => {
+        ctx.beginPath();
+        ds.forEach((p, k) => { if (k) ctx.lineTo(x + p[0] * co, y + p[1] * co); else ctx.moveTo(x + p[0] * co, y + p[1] * co); });
+        if (kin) ctx.closePath();
+        ctx.stroke();
+    };
+    if (hinh === "vuong") duong([[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]], true);
+    else if (hinh === "tam_giac") duong([[0, -1.2], [1.1, .8], [-1.1, .8], [0, -1.2]], true);
+    else if (hinh === "chu_thap") { duong([[-1.2, 0], [1.2, 0]]); duong([[0, -1.2], [0, 1.2]]); }
+    else if (hinh === "ghim") {                       // mũi nhọn đặt đúng điểm, đầu tròn phía trên
+        duong([[0, 0], [-.6, -1.4]]); duong([[0, 0], [.6, -1.4]]);
+        ctx.beginPath(); ctx.arc(x, y - 1.8 * co, .75 * co, 0, Math.PI * 2); ctx.fill();
+    } else if (hinh === "co") {                       // gốc cột cờ đặt đúng điểm
+        if (!drawIcon(ctx, "i-flag", x + co * .8, y - co * 1.1, co * 3, mau))
+            duong([[0, 0], [0, -2.2], [1.4, -1.7], [0, -1.2]]);
+    } else { ctx.beginPath(); ctx.arc(x, y, co, 0, Math.PI * 2); ctx.stroke(); }
+}
+
+function fixColor(kind) {
+    return { SET: TH.fixSet, BLEND: TH.fixBlend, HOLD: TH.fixHold, JUMP: TH.fixJump }[kind] || TH.fg;
+}
+
+// $EVT,POSE_FIX / POSE_JUMP: chấm tại chỗ sửa + mũi tên dx/dy. Lệch nhỏ thì phóng ×6 cho thấy được; từ
+// FIX_ZOOM_BELOW_MM trở lên (vd nhấc xe đặt chỗ khác) vẽ đúng tỉ lệ thật để mũi tên dừng ở vị trí mới.
+const FIX_ZOOM_BELOW_MM = 100, FIX_ZOOM = 6;
+
+function drawLiveFixes() {
+    for (const f of (live.fixes || [])) {
+        if (f.x_mm === null || f.x_mm === undefined) continue;
+        const col = fixColor(f.kind);
+        const [cx, cy] = mmToCanvas(f.x_mm, f.y_mm);
+        const K = Math.hypot(f.dx_mm || 0, f.dy_mm || 0) < FIX_ZOOM_BELOW_MM ? FIX_ZOOM : 1;
+        const [ex, ey] = mmToCanvas(f.x_mm + (f.dx_mm || 0) * K, f.y_mm + (f.dy_mm || 0) * K);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.25, 1 - f.age_s / 60);
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(cx, cy, sanPx(32) / 2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+        // ĐẦU MŨI TÊN: biểu tượng "i-arrow-head" của sprite, xoay theo hướng sửa pose
+        const a = Math.atan2(ey - cy, ex - cx), dau = sanPx(60), h = dau / 2;
+        if (!drawIcon(ctx, "i-arrow-head", ex, ey, dau, col, a)) {
+            ctx.beginPath(); ctx.moveTo(ex, ey);
+            ctx.lineTo(ex - h * Math.cos(a - 0.4), ey - h * Math.sin(a - 0.4));
+            ctx.lineTo(ex - h * Math.cos(a + 0.4), ey - h * Math.sin(a + 0.4));
+            ctx.closePath(); ctx.fill();
+        }
+        ctx.restore();
+    }
+}
+
+// ===== Điều khiển =====
+document.addEventListener("DOMContentLoaded", () => {
+    startLive();
+    const tin = document.getElementById("trail-s");
+    if (tin) tin.addEventListener("change", () => {
+        trailS = Math.max(0, Math.min(300, parseFloat(tin.value) || 0));
+        if (liveSrc) openSse();               // mở lại SSE với trail_s mới
+    });
+    // Lớp "Quỹ đạo xe", nút "Xoá": xoá đường đang hiển thị CẢ Ở MÁY CHỦ (tải lại trang không hiện lại).
+    const btn = document.getElementById("btn-trail-clear");
+    if (btn) btn.addEventListener("click", async () => {
+        if (LT.xc.che === "lo") {
+            vetDiem = []; vetLan = 0; vetTu = 0;
+            await fetch("/api/track", { method: "DELETE" });
+        } else if (LT.xc.che === "giay") {
+            if (live) live.trail = [];
+            await fetch("/api/live/trail", { method: "DELETE" });
+        }
+        draw();
+    });
+    const bind = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("change", e => { fn(e.target.checked); draw(); });
+    };
+    bind("show-cone", v => { showCone = v; });
+    bind("show-predict", v => { showPredict = v; });
+    bind("show-path", v => { showPath = v; });
+    bind("show-fix", v => { showFix = v; });
+    bind("show-scan-r", v => { showScanR = v; });
+});

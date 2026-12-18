@@ -1,0 +1,13 @@
+/* Lưới + dấu tâm dùng chung cho Camera Live và Agvtag. Đường trắng + đen kề nhau để thấy trên mọi nền ảnh. */
+.luoi-phu { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.luoi-phu i { position: absolute; display: block; }
+.luoi-phu i.v { top: 0; bottom: 0; width: 2px; margin-left: -1px; border-left: 1px solid white; border-right: 1px solid black; }
+.luoi-phu i.h { left: 0; right: 0; height: 2px; margin-top: -1px; border-top: 1px solid white; border-bottom: 1px solid black; }
+.luoi-phu .tam { position: absolute; box-sizing: border-box; width: 10px; height: 10px; transform: translate(-50%, -50%);
+  border: 1px solid white; box-shadow: 0 0 0 1px black; }
+.luoi-phu .tam::after { content: ""; position: absolute; left: 50%; top: 50%; width: 2px; height: 2px; margin: -1px 0 0 -1px;
+  background: white; }
+.luoi-thanh { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.luoi-thanh label { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; white-space: nowrap; }
+.luoi-thanh input[type=number] { width: var(--o-so, 84px); }
+.luoi-thanh button[aria-pressed=true], .luoi-thanh input.chon { outline: 2px solid var(--acc, dodgerblue); }

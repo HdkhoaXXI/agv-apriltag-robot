@@ -1,0 +1,462 @@
+# -*- coding: utf-8 -*-
+"""Gom khung ESP32 thành trạng thái LIVE cho trang bản đồ (thuần Python, không socket).
+
+Dùng cùng với `esp_frames.parse_line` (lớp phân tích) và `esp_listen.EspListener` (lớp đọc socket
+CHỈ NGHE). Không ghi gì ra ngoài, không mở file.
+
+Khoá `threading.Lock`: luồng đọc gọi `apply()`, luồng Flask gọi `snapshot()`.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import re
+import threading
+import time
+from collections import deque
+
+import esp_frames
+from lap_duong import tuong_phong        # CHỈ dùng hằng số gốc lưới (không ghi gì)
+
+TRAIL_MAX_S = 300.0        # vệt giữ tối đa (trang chọn N giây trong khoảng này)
+TRAIL_JUMP_MM = 300.0      # hai $ODO liên tiếp cách quá mức này -> ngắt vệt
+EVENTS_MAX = 10            # danh sách sự kiện gần nhất (yêu cầu 2026-12-03: 10)
+_LOG_POSE = re.compile(r"pose x (-?\d+) y (-?\d+) mm th (-?[\d.]+) do(?!.*loc 0)")
+FIXES_MAX = 20             # chấm POSE_FIX / POSE_JUMP vẽ trên bản đồ
+NODES_MAX = 64             # node đã qua trong lượt chạy hiện tại
+LIMIT_GAP_S = 2.0          # $EVT,LIMIT cách $EVT,PAUSE,BUMP trong ngần này giây: cùng một lần chạm
+ODO_GAP_S = 0.3            # hai $ODO cách quá mức này ($ODO 20 Hz) -> đếm đứng yên lại
+
+
+class LiveState:
+    """Trạng thái xe suy ra từ các khung ESP tự phát."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lk = threading.Lock()
+        # bộ đếm chỉ tăng (ctl_lotrinh so sánh) – reset_all không xoá
+        self._n_done = self._n_nak = self._n_boot = 0
+        self._n_wall = 0                    # NAK TURN WALL (đếm riêng: quét tag được phép bỏ qua)
+        self._done_ev = None                # (lúc nhận, (x, y) | None) của PATH_DONE gần nhất
+        self._n_turn = 0
+        self._turn_ev = None                # (lúc nhận, (yêu cầu, thực, sai) mrad) của TURN_DONE gần nhất
+        self._nak_last = ""
+        self.on_stop = None                 # hàm(dict) khi $EVT,PAUSE,TOF|BUMP; chỉ app chạy thật gắn
+        self._still_thr = (10.0, 30.0)      # |v| mm/s, |w| mrad/s – đặt lại bằng set_still_thr
+        self.n_pose = 0                     # số lần pose được xác nhận (camera áp / lệnh pose); chỉ tăng
+        self.reset_all()
+
+    # ---------- khởi tạo / xoá ----------
+    def reset_all(self):
+        with self._lk:
+            self._still_since = None        # $ODO đầu tiên của chuỗi đứng yên đang kéo dài
+            self._ack_fix = None            # seq của $ACK,POSE,SET|BLEND chờ $EVT,POSE_FIX
+            self._fix_last = None           # (lúc nhận, "SET"|"BLEND", seq | None)
+            self._pose = None               # {x_mm, y_mm, th_mrad, v_mm_s, w_mrad_s, t}
+            self._trail = deque()           # (t, x_mm, y_mm, mới) – mới = bắt đầu đoạn mới
+            self._trail_break = False       # vừa POSE_FIX SET
+            self._events = deque(maxlen=EVENTS_MAX)
+            self._fixes = deque(maxlen=FIXES_MAX)
+            self._nodes = deque(maxlen=NODES_MAX)
+            self._sta = {}
+            self._n_run_end = 0             # số lần $STA rời RUN (ctl_watch dùng)
+            self._pause_why = ""
+            self._n_pose_pause = None       # n_pose lúc PAUSE vì cản / NOFIX; None = không đòi POSE
+            self._limit = {}                # bên cản -> lúc nhận $EVT,LIMIT
+            self._dung = None               # lần dừng chờ báo cho on_stop (ngoài khoá)
+            self._batt = {}
+            self._target = None             # đích node hiện tại (mm) từ $CSV,NAV
+            self._goal = None               # đích CUỐI (mm) từ $CSV,META
+            self._phase = ""
+            self._done = None               # $EVT,PATH_DONE
+            self._boot = None
+            self._room = None               # $EVT,ROOM của firmware 1.6.0 (phòng đang nạp trong ESP)
+            self._n_room = 0                # số lần MÃ phòng đổi (phiên xác nhận của pi_map)
+            self._ma_cuoi = None            # mã nghe gần nhất, giữ qua lúc mất liên kết / $BOOT
+            self._tof_fail_t = None
+            self._t_frame = None            # lúc nhận khung hợp lệ gần nhất
+            self._n_frames = 0
+            self._n_bad_cs = 0
+
+    def clear_trail(self):
+        with self._lk:
+            self._trail.clear()
+
+    def _reset_run(self):
+        """Lượt chạy mới (nhận $CSV,META) – xoá node đã qua / đích / kết quả cũ."""
+        self._nodes.clear()
+        self._target = None
+        self._done = None
+
+    # ---------- nạp khung ----------
+    def apply(self, fr):
+        """Nạp 1 dict của `esp_frames.parse_line` (None thì bỏ qua)."""
+        if not fr:
+            return
+        now = self._clock()
+        kind = fr.get("kind")
+        with self._lk:
+            if kind == "BAD_CS":
+                self._n_bad_cs += 1
+                return
+            self._t_frame = now
+            self._n_frames += 1
+            getattr(self, "_on_" + kind.lower(), self._on_khac)(fr, now)
+            dung, self._dung = self._dung, None
+        if dung and self.on_stop:
+            try:
+                self.on_stop(dung)
+            except Exception:                       # lỗi ở đây không được làm chết luồng đọc
+                logging.getLogger(__name__).exception("xu ly su kien dung loi")
+
+    def _on_khac(self, fr, now):
+        pass
+
+    def _on_odo(self, fr, now):
+        if fr.get("x_mm") is None or fr.get("y_mm") is None:
+            return
+        old = self._pose
+        v, w = fr.get("v_mm_s"), fr.get("w_mrad_s")
+        if v is None or w is None or abs(v) > self._still_thr[0] or abs(w) > self._still_thr[1]:
+            self._still_since = None
+        elif self._still_since is None or old is None or now - old["t"] > ODO_GAP_S:
+            self._still_since = now
+        moi = self._trail_break or bool(old and math.hypot(fr["x_mm"] - old["x_mm"],
+                                                            fr["y_mm"] - old["y_mm"]) > TRAIL_JUMP_MM)
+        self._trail_break = False
+        self._pose = {"x_mm": fr["x_mm"], "y_mm": fr["y_mm"], "th_mrad": fr.get("th_mrad") or 0.0,
+                      "v_mm_s": fr.get("v_mm_s") or 0.0, "w_mrad_s": fr.get("w_mrad_s") or 0.0,
+                      "t_ms": fr.get("t_ms"), "t": now}
+        self._trail.append((now, fr["x_mm"], fr["y_mm"], moi))
+        cut = now - TRAIL_MAX_S
+        while self._trail and self._trail[0][0] < cut:
+            self._trail.popleft()
+
+    def _on_sta(self, fr, now):
+        mode = fr.get("mode")
+        old = self._sta.get("mode")
+        if mode == "RUN":
+            self._n_pose_pause = None
+        if old == "RUN" and mode != "RUN":
+            self._n_run_end += 1
+        self._sta = {k: fr.get(k) for k in ("mode", "path_idx", "path_len", "err_hex", "uart_err", "loc")}
+        self._sta["t"] = now
+        if mode != old:
+            if mode in ("IDLE", "READY", "DONE"):
+                self._pause_why = ""
+            if old is not None:
+                self._push_event(now, f"{old} → {mode}", mode in ("PAUSE", "FAULT"))
+
+    def _on_pwr(self, fr, now):
+        # mv = pin 1S của Pi (trường 2, nghĩa KHÔNG đổi); mv3s = pin 3S của motor (trường 5, firmware
+        # bản 5.22 ngày 2026-11-24). Trường rỗng -> None: "không có số đo", KHÔNG phải pin kiệt.
+        if fr.get("batt_mv") is not None or fr.get("batt3s_mv") is not None:
+            b = {"t": now}
+            if fr.get("batt_mv") is not None:
+                b["mv"] = fr["batt_mv"]
+            elif "mv" in self._batt:
+                b["mv"] = self._batt["mv"]
+            if fr.get("batt3s_mv") is not None:
+                b["mv3s"] = fr["batt3s_mv"]
+            if fr.get("cur_ma") is not None:
+                b["cur_ma"] = fr["cur_ma"]
+            self._batt = b
+
+    def _on_evt(self, fr, now):
+        code = fr.get("code")
+        if code == "LIMIT":
+            self._limit[fr.get("side")] = now
+        if code == "PAUSE":
+            self._pause_why = fr.get("why") or ""
+            if self._pause_why in ("BUMP", "LIMIT", "NOFIX"):    # PAUSE khác đến sau không xoá yêu cầu
+                self._n_pose_pause = self.n_pose
+            if self._pause_why in ("TOF", "BUMP"):
+                p = self._pose
+                self._dung = {"why": self._pause_why, "loc": self._sta.get("loc"),
+                              "ben": {s for s, t in self._limit.items() if now - t <= LIMIT_GAP_S},
+                              "pose": (p["x_mm"], p["y_mm"], p["th_mrad"] / 1000.0)
+                              if p and now - p["t"] <= 1.0 else None}
+                self._limit = {}
+        elif code == "NODE":
+            di, dj = self._lech_o()            # chỉ số ô của XE -> chỉ số ô của pi_map (phòng nạp kèm)
+            i, j = fr.get("i"), fr.get("j")
+            self._nodes.append({"idx": fr.get("idx"),
+                                "i": None if i is None else i + di,
+                                "j": None if j is None else j + dj,
+                                "err_mm": fr.get("err_mm")})
+        elif code == "PATH_DONE":
+            self._n_done += 1
+            x, y = fr.get("x_mm"), fr.get("y_mm")
+            self._done_ev = (now, None if x is None or y is None else (x, y))
+            self._done = {"x_mm": fr.get("x_mm"), "y_mm": fr.get("y_mm"),
+                          "th_mrad": fr.get("th_mrad"), "err_mm": fr.get("err_mm"), "t": now}
+        elif code == "TURN_DONE":
+            self._n_turn += 1
+            self._turn_ev = (now, (fr.get("req_mrad"), fr.get("act_mrad"), fr.get("err_mrad")))
+        elif code in ("POSE_FIX", "POSE_JUMP"):
+            if code == "POSE_FIX" and fr.get("fix_kind") == "SET":
+                self._trail_break = True    # $ODO sau khung này là tư thế đã đặt lại
+            p = self._pose
+            if code == "POSE_FIX" and fr.get("fix_kind") in ("SET", "BLEND"):     # HOLD: KHÔNG được áp
+                self._fix_last = (now, fr["fix_kind"], self._ack_fix)
+                self.n_pose += 1
+                self._ack_fix = None
+            self._fixes.append({"t": now, "kind": fr.get("fix_kind") if code == "POSE_FIX" else "JUMP",
+                                "x_mm": p["x_mm"] if p else None, "y_mm": p["y_mm"] if p else None,
+                                "dx_mm": fr.get("dx_mm"), "dy_mm": fr.get("dy_mm"),
+                                "dth_mrad": fr.get("dth_mrad")})
+        elif code == "TOF_FAIL":
+            self._tof_fail_t = now
+        elif code == "ROOM":                       # firmware 1.6.0: phòng đang nạp trong ESP
+            moi = (fr.get("ten"), fr.get("ma"))
+            cu = (self._room or {}).get("ten"), (self._room or {}).get("ma")
+            self._room = {"ten": fr.get("ten"), "ma": fr.get("ma"), "x_min_mm": fr.get("x_min_mm"),
+                          "x_max_mm": fr.get("x_max_mm"), "y_min_mm": fr.get("y_min_mm"),
+                          "y_max_mm": fr.get("y_max_mm"), "obst_n": fr.get("obst_n"), "t": now}
+            if self._ma_cuoi != moi[1]:
+                self._n_room += 1
+                self._ma_cuoi = moi[1]
+            if cu != moi and cu != (None, None):   # đổi phòng giữa chừng = đã nạp lại firmware khác
+                self._push_event(now, f"ESP đổi phòng: {moi[0]} (mã {moi[1]})", True)
+            return                                 # khung nhắc lại 5 s: KHÔNG ghi vào danh sách sự kiện
+        self._push_event(now, _evt_text(fr), bool(fr.get("bad")))
+
+    def _on_csv_nav(self, fr, now):
+        self._phase = fr.get("phase") or ""
+        if fr.get("target_x_mm") is not None:
+            self._target = {"x_mm": fr["target_x_mm"], "y_mm": fr["target_y_mm"],
+                            "node": fr.get("node"), "t": now}
+
+    def _on_csv_meta(self, fr, now):
+        self._reset_run()
+        if fr.get("goal_x_mm") is not None:
+            self._goal = {"x_mm": fr["goal_x_mm"], "y_mm": fr["goal_y_mm"], "t": now}
+        self._push_event(now, f"CHẠY: đích {_mm(fr.get('goal_x_mm'))};{_mm(fr.get('goal_y_mm'))} mm "
+                              f"v {_mm(fr.get('v_mm_s'))} mm/s", False)
+
+    def _on_csv_end(self, fr, now):
+        self._push_event(now, f"KẾT THÚC {fr.get('what')}: {fr.get('result')}",
+                         fr.get("result") != "OK")
+
+    def _on_boot(self, fr, now):
+        self._n_boot += 1
+        self._room = None       # ESP vừa khởi động (có thể vừa nạp lại): chờ khung $EVT,ROOM mới
+        self._boot = {"fw": fr.get("fw"), "board": fr.get("board"), "run_mode": fr.get("run_mode"), "t": now}
+        self._reset_run()
+        self._goal = None
+        self._pause_why = ""
+        self._push_event(now, f"ESP khởi động: {fr.get('fw')} {fr.get('board')} {fr.get('run_mode')}", True)
+
+    def clear_room(self):
+        """Mất esp.sock (vd agv-link dừng để nạp): phòng đã nghe không còn tin được."""
+        with self._lk:
+            self._room = None
+
+    def _on_nak(self, fr, now):
+        if fr.get("cmd") in ("GOTO", "GO", "STOP", "TURN"):     # POSE (định vị) và PAUSE (xe đã dừng) không tính
+            if fr.get("cmd") == "TURN" and fr.get("info") == "WALL":
+                self._n_wall += 1
+            else:
+                self._n_nak += 1
+            self._nak_last = f"{fr.get('cmd')} {fr.get('info')}"
+        self._push_event(now, f"NAK {fr.get('cmd')} {fr.get('info')} (seq {fr.get('seq')})", True)
+
+    def _on_ack(self, fr, now):
+        if fr.get("cmd") == "POSE" and fr.get("info") in ("SET", "BLEND"):
+            self._ack_fix = fr.get("seq")       # firmware gửi $ACK ngay trước $EVT,POSE_FIX
+        if fr.get("cmd") == "POSE" and fr.get("info"):      # ACK,POSE,SET|BLEND|HOLD|OFF
+            self._push_event(now, f"ACK POSE {fr['info']}", False)
+
+    def _on_log(self, fr, now):
+        txt = (fr.get("text") or "").strip()
+        m = _LOG_POSE.match(txt)
+        if m and self._pose_doi(now, int(m[1]), int(m[2]), float(m[3])):
+            self.n_pose += 1
+        if txt:
+            self._push_event(now, "LOG: " + txt[:90], False)
+
+    def _pose_doi(self, now, x, y, th_deg):
+        """`pose` (xem) và `pose x y th` (đặt) trả CÙNG một dòng: chỉ là đặt khi khác $ODO vừa nhận."""
+        p = self._pose
+        if not p or now - p["t"] > 2.0:
+            return False
+        dth = (th_deg - math.degrees(p["th_mrad"] / 1000.0) + 180) % 360 - 180
+        return abs(x - p["x_mm"]) > 5 or abs(y - p["y_mm"]) > 5 or abs(dth) > 0.5
+
+    def pose_xac_nhan(self):
+        """Web đã đặt pose và ESP xác nhận."""
+        with self._lk:
+            self.n_pose += 1
+
+    def can_pose(self):
+        """True = PAUSE vì cản / NOFIX mà chưa có POSE xác nhận mới."""
+        with self._lk:
+            return self._n_pose_pause is not None and self.n_pose <= self._n_pose_pause
+
+    def note_event(self, text, bad=False):
+        """Sự kiện do chính trang tạo (vd sửa bảng tag) – vào cùng danh sách thẻ Sự kiện."""
+        with self._lk:
+            self._push_event(self._clock(), text, bad)
+
+    def _push_event(self, now, text, bad):
+        self._events.append({"t": now, "text": text, "bad": bool(bad)})
+
+    # ---------- đọc ----------
+    def _lech_o(self):
+        """(di, dj) cộng vào chỉ số ô DO XE GỬI để ra chỉ số ô của pi_map. Gọi khi đang giữ khoá.
+
+        Firmware đếm ô từ mép khung của chính phòng đang nạp (`grid.h` gridFromMm dùng MAP_X_MIN_MM =
+        ROOM_X_MIN_MM), pi_map đếm từ gốc lưới cố định. Chưa nghe `$EVT,ROOM` (firmware cũ hơn 1.6.0)
+        thì mép phòng CHÍNH LÀ mép mặc định -> lệch 0. Mép lệch không tròn ô (file phòng sửa tay) ->
+        cũng trả 0: thà vẽ như cũ còn hơn dịch sai một quãng lẻ."""
+        r = self._room
+        if not r or r.get("x_min_mm") is None or r.get("y_min_mm") is None:
+            return 0, 0
+        dx, dy = r["x_min_mm"] - tuong_phong.LUOI_X0, r["y_min_mm"] - tuong_phong.LUOI_Y0
+        if dx % tuong_phong.O_MM or dy % tuong_phong.O_MM:
+            return 0, 0
+        return dx // tuong_phong.O_MM, dy // tuong_phong.O_MM
+
+    def room_ma(self):
+        """(mã phòng nghe được gần nhất | None, số lần mã đổi) – giữ qua lúc mất liên kết."""
+        with self._lk:
+            return self._ma_cuoi, self._n_room
+
+    def room_now(self):
+        """Phòng ESP đang nạp (firmware 1.6.0) kèm tuổi, hoặc None nếu chưa nghe khung $EVT,ROOM nào."""
+        with self._lk:
+            if not self._room:
+                return None
+            d = dict(self._room)
+        d["age_s"] = round(self._clock() - d.pop("t"), 2)
+        return d
+
+    def sta_now(self):
+        """Chế độ gần nhất + tuổi (s) + số lần đã rời RUN – nhẹ, cho vòng canh nhịp sống."""
+        now = self._clock()
+        with self._lk:
+            t = self._sta.get("t")
+            return {"mode": self._sta.get("mode"), "age_s": None if t is None else now - t,
+                    "n_run_end": self._n_run_end}
+
+    def set_still_thr(self, v_mm_s, w_mrad_s):
+        with self._lk:
+            self._still_thr = (float(v_mm_s), float(w_mrad_s))
+            self._still_since = None
+
+    def route_now(self):
+        """Thứ bộ điều phối lộ trình cần: chế độ + lúc nhận, bộ đếm PATH_DONE / NAK / BOOT."""
+        with self._lk:
+            return {"mode": self._sta.get("mode"), "sta_t": self._sta.get("t"), "done_n": self._n_done,
+                    "done_t": self._done_ev[0] if self._done_ev else None,
+                    "done_xy": self._done_ev[1] if self._done_ev else None,
+                    "nak_n": self._n_nak, "wall_n": self._n_wall, "nak": self._nak_last, "boot_n": self._n_boot,
+                    "turn_n": self._n_turn,
+                    "turn_t": self._turn_ev[0] if self._turn_ev else None,
+                    "turn": self._turn_ev[1] if self._turn_ev else None,
+                    "why": self._pause_why, "err": _hex(self._sta.get("err_hex")), "loc": self._sta.get("loc"),
+                    "pose": (self._pose["x_mm"], self._pose["y_mm"], self._pose["t"]) if self._pose else None,
+                    "th_mrad": self._pose["th_mrad"] if self._pose else None,
+                    "still_since": self._still_since,
+                    "fix_t": self._fix_last[0] if self._fix_last else None,
+                    "fix_kind": self._fix_last[1] if self._fix_last else None,
+                    "fix_seq": self._fix_last[2] if self._fix_last else None}
+
+    def snapshot(self, trail_s=20.0, link=None):
+        """Ảnh chụp JSON-hoá được. `trail_s` = số giây vệt muốn lấy; `link` = dict của lớp đọc."""
+        now = self._clock()
+        trail_s = max(0.0, min(float(trail_s), TRAIL_MAX_S))
+        with self._lk:
+            cut = now - trail_s
+            trail = [[round(x, 1), round(y, 1)] + ([1] if moi else []) for (t, x, y, moi) in self._trail if t >= cut]
+            pose = dict(self._pose) if self._pose else None
+            if pose:
+                pose["age_s"] = round(now - pose.pop("t"), 3)
+            sta = dict(self._sta)
+            if "t" in sta:
+                sta["age_s"] = round(now - sta.pop("t"), 3)
+            batt = dict(self._batt)
+            if "t" in batt:
+                batt["age_s"] = round(now - batt.pop("t"), 3)
+            return {
+                "t_wall": time.time(),
+                "pose": pose,
+                "trail": trail,
+                "trail_s": trail_s,
+                "sta": sta,
+                "pause_why": self._pause_why,
+                "phase": self._phase,
+                "batt": batt,
+                "target": _age(self._target, now),
+                "goal": _age(self._goal, now),
+                "done": _age(self._done, now),
+                "boot": _age(self._boot, now),
+                "room": _age(dict(self._room), now) if self._room else None,
+                "nodes": list(self._nodes),
+                "fixes": [_age(f, now) for f in self._fixes],
+                "events": [{"text": e["text"], "bad": e["bad"], "age_s": round(now - e["t"], 2)}
+                           for e in reversed(self._events)],
+                "tof": {"fail_age_s": round(now - self._tof_fail_t, 1) if self._tof_fail_t else None,
+                        "mm": None, "ghi_chu": "ToF không có trong khung tự phát ($SNS chưa hiện thực)"},
+                "frame_age_s": round(now - self._t_frame, 3) if self._t_frame else None,
+                "n_frames": self._n_frames,
+                "n_bad_cs": self._n_bad_cs,
+                "link": link or {},
+            }
+
+
+def _age(d, now):
+    if not d:
+        return None
+    out = dict(d)
+    if "t" in out:
+        out["age_s"] = round(now - out.pop("t"), 2)
+    return out
+
+
+def _hex(v):
+    try:
+        return int(v, 16)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _mm(v):
+    return "—" if v is None else f"{v:.0f}"
+
+
+def _deg(mrad):
+    return "?" if mrad is None else f"{math.degrees(mrad / 1000.0):+.1f}"
+
+
+def _evt_text(fr):
+    """Chữ ngắn tiếng Việt cho 1 sự kiện $EVT."""
+    c = fr.get("code")
+    if c == "NODE":
+        return f"NODE {fr.get('idx')} ô ({fr.get('i')};{fr.get('j')}) sai {_mm(fr.get('err_mm'))} mm"
+    if c == "PATH_DONE":
+        return (f"VỀ ĐÍCH x {_mm(fr.get('x_mm'))} y {_mm(fr.get('y_mm'))} mm, "
+                f"sai {_mm(fr.get('err_mm'))} mm")
+    if c == "TURN_DONE":
+        return (f"QUAY XONG yêu cầu {_deg(fr.get('req_mrad'))}° thực {_deg(fr.get('act_mrad'))}° "
+                f"sai {_deg(fr.get('err_mrad'))}°")
+    if c == "POSE_FIX":
+        return (f"POSE_FIX {fr.get('fix_kind')} dx {_mm(fr.get('dx_mm'))} dy {_mm(fr.get('dy_mm'))} mm "
+                f"dθ {_mm(fr.get('dth_mrad'))} mrad")
+    if c == "POSE_JUMP":
+        return (f"POSE_JUMP lần {fr.get('n')}: dx {_mm(fr.get('dx_mm'))} dy {_mm(fr.get('dy_mm'))} mm")
+    if c == "PAUSE":
+        return f"PAUSE vì {fr.get('why')} (node {fr.get('path_idx')})"
+    if c == "LIMIT":
+        return f"CẢN VA CHẠM {fr.get('side')}"
+    if c == "TOF_FAIL":
+        return "ToF mất cảm biến"
+    if c == "LOWBAT":
+        return f"PIN YẾU {fr.get('mv')} mV"
+    if c == "BATT_CRIT":
+        return f"PIN KIỆT {fr.get('mv')} mV"
+    if c == "PI_LOST":
+        return "ESP báo MẤT Pi"
+    if c == "PI_BACK":
+        return f"Pi trở lại (mất {fr.get('lost_s')} s)"
+    return f"EVT {c} {' '.join(str(v) for v in fr.get('args', []))}".strip()

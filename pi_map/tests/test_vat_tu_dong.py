@@ -1,0 +1,220 @@
+# -*- coding: utf-8 -*-
+"""Vật cản tự phát hiện (mức A) + chú thích gọn: khung ESP giả, thư mục tạm, không chạm phần cứng."""
+import json
+import math
+import pathlib
+import re
+import tempfile
+import unittest
+
+import test_js_dom as dom
+
+import app as webapp
+import ctl_lotrinh
+import esp_ctl
+import lap_duong as L
+import live_state
+import map_store
+import vat_tu_dong as V
+
+
+def evt(code, **kw):
+    return dict(kind="EVT", code=code, **kw)
+
+
+class TestO(unittest.TestCase):
+    X, Y = L.tam((5, 3))
+
+    def test_tof_la_o_truoc_mat_theo_huong(self):
+        for deg, o in ((0, (6, 3)), (90, (5, 4)), (180, (4, 3)), (-90, (5, 2))):
+            self.assertEqual(V.o_va_nhan("TOF", set(), self.X, self.Y, math.radians(deg)), (o, "ToF"), deg)
+
+    def test_can_trai_phai_va_khong_phan_biet(self):
+        f = lambda ben, deg=0: V.o_va_nhan("BUMP", ben, self.X, self.Y, math.radians(deg))
+        self.assertEqual((f({"L"}), f({"R"})), (((6, 4), "cản T"), ((6, 2), "cản P")))
+        self.assertEqual((f({"L"}, 90), f({"R"}, 90)), (((4, 4), "cản T"), ((6, 4), "cản P")))
+        self.assertEqual((f({"L", "R"}), f(set())), (((6, 3), "cản"), ((6, 3), "cản")))
+
+
+class TestSuKienEsp(unittest.TestCase):
+    def setUp(self):
+        self.t = [100.0]
+        self.s = live_state.LiveState(clock=lambda: self.t[0])
+        self.got = []
+        self.s.on_stop = self.got.append
+        self.s.apply({"kind": "STA", "mode": "RUN", "loc": 2})
+        self.s.apply({"kind": "ODO", "x_mm": 115, "y_mm": 125, "th_mrad": 0})
+
+    def test_pause_tof_va_bump_kem_ben(self):
+        self.s.apply(evt("PAUSE", why="USER", path_idx=0))
+        self.s.apply(evt("TOF_FAIL"))
+        self.assertEqual(self.got, [])
+        self.s.apply(evt("PAUSE", why="TOF", path_idx=0))
+        self.s.apply(evt("LIMIT", side="L"))
+        self.s.apply(evt("PAUSE", why="BUMP", path_idx=0))
+        self.assertEqual([(d["why"], d["ben"]) for d in self.got], [("TOF", set()), ("BUMP", {"L"})])
+        self.assertEqual(self.got[0]["pose"], (115, 125, 0.0))
+
+    def test_can_cham_luc_khong_chay_khong_them_o_va_ben_cu_bi_bo(self):
+        self.s.apply(evt("LIMIT", side="R"))
+        self.assertEqual(self.got, [])
+        self.t[0] += 5
+        self.s.apply({"kind": "ODO", "x_mm": 115, "y_mm": 125, "th_mrad": 0})
+        self.s.apply(evt("PAUSE", why="BUMP", path_idx=0))
+        self.assertEqual(self.got[0]["ben"], set())
+
+
+class TestThemO(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old, map_store.USER_DIR = map_store.USER_DIR, pathlib.Path(tmp.name)
+        self.addCleanup(setattr, map_store, "USER_DIR", old)
+        self.moc = []
+        cu, webapp._o_moc = webapp._o_moc, lambda: self.moc
+        self.addCleanup(setattr, webapp, "_o_moc", cu)
+        webapp.STATE.reset_all()
+
+    def them(self, why="TOF", ben=(), o_xe=(5, 3), deg=0, loc=2):
+        x, y = L.tam(o_xe)
+        return webapp.vat_can_tu_dong({"why": why, "ben": set(ben), "pose": (x, y, math.radians(deg)), "loc": loc})
+
+    def hinh(self):
+        return map_store.load_obstacles("default.json")["hinh"]
+
+    def su_kien(self):
+        return webapp.STATE.snapshot()["events"][0]["text"]
+
+    def test_them_o_vuong_dung_mot_o_va_ghi_su_kien(self):
+        n = webapp.VAT["n"]
+        m = self.them()
+        x, y = L.tam((6, 3))
+        self.assertEqual((m["type"], m["points"], m["tu_dong"]), ("rect", [[x - 125, y - 125], [x + 125, y + 125]], "ToF"))
+        h = self.hinh()
+        self.assertEqual((len(h), h[0]["tu_dong"], h[0]["gio"], webapp.VAT["n"]), (1, "ToF", m["gio"], n + 1))
+        self.assertGreater(h[0]["luc"], 1e9)                       # giữ được thời điểm qua tệp
+        self.assertIn("Thêm ô vật cản (6, 3) – ToF", self.su_kien())
+        self.them("BUMP", {"L"})
+        self.assertEqual([q["so"] for q in self.hinh()], [1, 2])
+
+    def test_o_trung_o_moc_ngoai_khung_khong_them(self):
+        self.them()
+        self.assertIsNone(self.them())
+        self.assertIn("đã có", self.su_kien())
+        self.moc = [(5, 4)]
+        self.assertIsNone(self.them(deg=90))
+        self.assertIn("có mốc", self.su_kien())
+        self.assertIsNone(self.them(o_xe=(10, 3)))                 # tâm ô trước mặt x = 1365 > 1355
+        self.assertIn("ngoài diện tích chạy", self.su_kien())
+        self.assertIsNone(self.them(loc=0))
+        self.assertIn("chưa có vị trí", self.su_kien())
+        self.assertEqual(len(self.hinh()), 1)
+
+    def test_o_xe_dang_dung(self):
+        self.assertIn("đang đứng", V.ly_do_khong_them((5, 3), [], (5, 3), [], webapp.khung_dung()))
+
+    def test_luot_dang_chay_khong_thay_o_moi_lenh_sau_thi_thay(self):
+        r = ctl_lotrinh.LoTrinh(None, webapp.STATE, esp_ctl.cell_center)
+        r.attach_obstacles(webapp.hinh_chan)
+        r.attach_area(webapp.khung_dung)
+        m = self.them()
+        self.assertIsNone(r._chan("default.json", truoc=m["luc"] - 1)[0])       # lượt bắt đầu trước đó
+        self.assertIn((6, 3), r._chan("default.json", truoc=m["luc"] + 1)[0].o)
+        self.assertIn((6, 3), r._chan("default.json")[0].o)
+
+    def test_o_250_mm_chan_ca_vung_3x3(self):
+        """Ghi nhận hành vi của bộ lập đường (không đổi): tâm ô kề cách mép 125 mm < r = 200 mm."""
+        self.them()
+        bd = L.BanDoChan(self.hinh(), 150, 50)
+        self.assertEqual(bd.o, {(i, j) for i in (5, 6, 7) for j in (2, 3, 4)})
+
+
+class TestDiRaKhoiOBiChan(unittest.TestCase):
+    """ToF dừng -> ô tự động -> lệnh kế tiếp lập được đường vòng."""
+
+    def ke_hoach(self, deg, dich):
+        o_xe = (5, 3)
+        x, y = L.tam(o_xe)
+        o, nhan = V.o_va_nhan("TOF", set(), x, y, math.radians(deg))
+        bd = L.BanDoChan([V.hinh_moi([], o, nhan, "12:00", 1.0)], 150, 50)
+        self.assertIn(o_xe, bd.o)                                   # xe đang đứng trong vùng bị chặn
+        return bd, o, L.ke_hoach(bd, x + 40, y, dich)
+
+    def test_duong_vong_toi_dich_phia_sau_vat(self):
+        bd, vat, (diem, duong, why) = self.ke_hoach(0, (8, 3))
+        self.assertEqual(why, "")
+        self.assertEqual((duong[0], duong[1], duong[-1], diem[0]), ((5, 3), (4, 3), (8, 3), (4, 3)))
+        self.assertFalse(set(duong[1:]) & bd.o)                     # chỉ ô xuất phát được miễn
+        self.assertNotIn(vat, duong)
+
+    def test_khong_di_xuyen_hinh_va_dich_bi_chan_van_tu_choi(self):
+        bd, vat, (_, _, why) = self.ke_hoach(0, vat_o := (6, 3))
+        self.assertIn("đích", why)
+        tuong = {"type": "line", "points": [[L.tam((5, 3))[0] - 30, -1000], [L.tam((5, 3))[0] - 30, 1200]], "width_mm": 20}
+        bd = L.BanDoChan([tuong], 150, 50)                          # vật ngay sau lưng: không lùi xuyên qua
+        diem, duong, why = L.ke_hoach(bd, *L.tam((5, 3)), (2, 3))
+        self.assertEqual((diem, duong), (None, None))
+        self.assertIn("không có đường ra khỏi ô", why)
+
+    def test_ngoai_vung_lap_duong_van_tu_choi(self):
+        bd = L.BanDoChan([], 150, 50)
+        self.assertIn("ngoài vùng lập đường", L.ke_hoach(bd, *L.tam((10, 3)), (5, 3))[2])
+
+
+EXTRA = r"""
+var __ob = { co_file: true, ver: 2, hinh: [] };
+// Phân biệt ĐỌC / GHI theo `method` (từ 10/12 lần đọc nào cũng kèm { cache: "no-store" }).
+fetch = function (u, o) { var ghi = !!(o && o.method && o.method !== "GET");
+  return Promise.resolve({ ok: true, json: function () {
+  return Promise.resolve(ghi ? { ok: true, ver: __ob.ver + 1 } : __ob); } }); };
+confirm = function () { return true; };
+"""
+
+
+@unittest.skipIf(dom.MiniRacer is None, "khong co py_mini_racer – JS CHUA KIEM")
+class TestTrang(unittest.TestCase):
+    def setUp(self):
+        self.c = dom.TestTrangTrongV8.ctx(dom.TestTrangTrongV8())
+        self.c.eval(EXTRA)
+        self.c.eval('__boot(); mapFile = "default.json"; obAdopt({ co_file: true, ver: 1, hinh: [] });')
+
+    def j(self, e):
+        return json.loads(self.c.eval("JSON.stringify(%s)" % e))
+
+    def test_o_may_chu_them_vao_hoan_tac_va_xoa_duoc(self):
+        o = {"type": "rect", "points": [[0, 0], [250, 250]], "width_mm": 1, "so": 1, "tu_dong": "ToF", "gio": "15:32"}
+        self.c.eval("__ob.hinh = [%s];" % json.dumps(o))
+        self.c.eval('vatOnLive({ vat: { n: 0, ban_do: "", canh: "" } });')
+        self.c.eval('vatOnLive({ vat: { n: 1, ban_do: "default.json", canh: "Vật cản: x" } });')
+        self.assertEqual(self.j("[shapes.length, undoStack.length, obVer]"), [1, 1, 2])
+        self.assertEqual(self.j('document.getElementById("ob-list").children[0].children[0].textContent'),
+                         "o1  tự động: ToF 15:32")
+        self.assertEqual(self.j('document.getElementById("ctl-vat").textContent'), "Vật cản: x")
+        self.assertEqual(self.j("shapeStroke(shapes[0]) === TH.warn"), True)
+        self.c.eval('shapes.push(shapeNorm({ type: "line", points: [[0,0],[1,1]], so: 2 })); obRender();')
+        self.c.eval('document.getElementById("ob-auto-clear").fire("click", {})')
+        self.assertEqual(self.j("shapes.map(obName)"), ["o2"])
+        self.c.eval("hoanTac()")
+        self.assertEqual(self.j("shapes.length"), 2)
+
+
+class TestChuThich(unittest.TestCase):
+    def nhom(self):
+        than = dom.HTML.split('id="drawer"')[1]
+        return than
+
+    def test_ten_the_va_dong_an_toan(self):
+        self.assertIn("<span>Vật cản</span>", dom.HTML)
+        self.assertNotIn("<h2>Vẽ</h2>", dom.HTML)
+        self.assertEqual(dom.HTML.count("<b>Dừng khẩn cấp: công tắc pin</b>"), 1)
+
+    def test_moi_dong_hien_san_toi_da_10_tu(self):
+        hien = re.sub(r'<details class="hoi">.*?</details>', "", self.nhom(), flags=re.S)
+        for p in re.findall(r'<p[^>]*class="mut small"[^>]*>(.*?)</p>', hien, flags=re.S):
+            self.assertLessEqual(len(re.sub(r"<[^>]+>", "", p).split()), 10, p)
+
+    def test_giai_thich_dai_con_trong_dau_hoi(self):
+        trong = " ".join(re.findall(r'<details class="hoi">(.*?)</details>', dom.HTML, flags=re.S))
+        for chu in ("giữ CHUỘT PHẢI", "tự khép", "cả hình đang ẩn", "không phải dừng khẩn cấp", "Lệnh gõ terminal vẫn tới xe",
+                    "chưa gửi gì tới xe", "ngược chiều kim đồng hồ", "Không gửi gì tới xe", "pin yếu"):
+            self.assertIn(chu, trong, chu)

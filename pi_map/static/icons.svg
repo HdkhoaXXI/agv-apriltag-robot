@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bộ biểu tượng DUY NHẤT của trang bản đồ AGV (pi_map).
+     Phong cách: lưới 24x24, nét 1.75, stroke="currentColor", fill="none", đầu/góc nét bo tròn
+     -> biểu tượng tự lấy màu chữ nên theo giao diện Sáng / Tối.
+     Chỉ dùng <path> (không circle/rect/line) để canvas (static/icons.js) dùng chung đúng đường path
+     qua Path2D. Giấy phép + nguồn: pi_map/static/ICONS_LICENSE.md. KHÔNG tải từ CDN. -->
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.75"
+     stroke-linecap="round" stroke-linejoin="round">
+<defs>
+
+  <!-- ===== thanh trên ===== -->
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+
+  <!-- ===== nút khung nhìn ===== -->
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M12 12h.01"/></symbol>
+  <symbol id="i-follow" viewBox="0 0 24 24"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></symbol>
+
+  <!-- ===== thẻ dọc ngăn kéo ===== -->
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M14 6l4 4"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13.5l9 5 9-5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-2h6l2 2h3v12H4z"/><path d="M15 14a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16M9 7h.01M15 12h.01M7 17h.01"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+  <symbol id="i-step" viewBox="0 0 24 24"><path d="M6 5l10 7-10 7z"/><path d="M19 5v14"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+
+  <!-- ===== công cụ vẽ + thanh công cụ hình ===== -->
+  <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
+  <symbol id="i-pentagon" viewBox="0 0 24 24"><path d="M12 3l9 6.6-3.4 10.4H6.4L3 9.6z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3"/><path d="M6 11h12v9H6z"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 9.5-2"/><path d="M6 11h12v9H6z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2s.9-2 2-2h3a2 2 0 0 0 2-2 9 9 0 0 0-9-10z"/><path d="M8 9h.01M12 7h.01M16 10h.01"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01"/></symbol>
+
+  <!-- ===== vẽ trên canvas (dùng chung path qua Path2D) ===== -->
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></symbol>
+  <symbol id="i-arrow-head" viewBox="0 0 24 24"><path d="M8 5l7 7-7 7"/></symbol>
+
+  <!-- ===== điều khiển: nút STOP hai trạng thái ===== -->
+  <symbol id="i-stop-locked" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0"/><path d="M9 9h6v6H9z"/></symbol>
+  <symbol id="i-stop-open" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0"/></symbol>
+</defs>
+</svg>

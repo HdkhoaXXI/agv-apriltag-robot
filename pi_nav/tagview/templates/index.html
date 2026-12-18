@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGV Live</title>
+<link rel="stylesheet" href="/static/tagview.css">
+<link rel="stylesheet" href="/static/v4l2panel.css">
+<link rel="stylesheet" href="/static/ui_chung.css">
+<link rel="stylesheet" href="/static/luoi.css">
+</head>
+<body>
+<header>
+  <b title="Nguồn ảnh: {{ info.mode }}">AGV Live</b> <small title="Phiên bản đồ án">v2.2.6</small>
+  <nav id="khu-tabs">
+    <button type="button" id="khu-xm" aria-pressed="false">Xem</button>
+    <button type="button" id="khu-hc" aria-pressed="true">Hiệu chỉnh</button>
+    <button type="button" id="khu-ch" aria-pressed="false">Cấu hình</button>
+  </nav>
+  <span id="v4l2-canh" role="alert" hidden></span>
+  <button type="button" id="btn-theme" title="Giao diện Sáng / Tối" aria-label="Đổi giao diện Sáng / Tối">
+    <svg class="ic ic-toi" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+    <svg class="ic ic-sang" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg>
+  </button>
+</header>
+<script src="/static/luoi.js"></script>
+<script src="/static/theme.js"></script>
+<div id="v4l2-banner" hidden></div>
+<main id="khung" data-khu-mo="hc">
+  <section id="left">
+    <div id="imgwrap"><img id="frame" alt="khung hinh chan doan" hidden><div id="live-cho" class="live-cho">Live đang TẮT – bấm “Bật Live” để xem ảnh chẩn đoán</div><img id="goc" alt="" hidden><span id="goc-cho" hidden></span><div id="luoi-phu"></div></div>
+    <div id="luoi-thanh" class="small"></div>
+    <div id="bar">
+      <button type="button" id="live-nut" class="live-ctl" aria-pressed="false" title="Bật / tắt xử lý ảnh (giải mã, dò tag, vẽ lưới). Mặc định TẮT; tự tắt khi ẩn tab hoặc 5 phút không thao tác. Số liệu, điều khiển, pose vẫn chạy khi Live tắt.">Bật Live</button>
+      <label class="small live-ctl" title="Nhịp lấy khung khi Live bật. MAX = theo nhịp camera (tốn CPU nhất; dò tag vẫn 2 Hz)">FPS <select id="live-fps" data-def="{{ 'max' if live.fps <= 0 else live.fps|int }}"><option value="{{ 'max' if live.fps <= 0 else live.fps|int }}" selected>{{ 'MAX' if live.fps <= 0 else live.fps|int }}</option></select></label>
+      <span id="live-msg" class="dim small live-ctl"></span>
+      <span id="legend-q" tabindex="0" aria-label="Chú giải">?<ul id="legend-pop"><li>Khung xanh lơ = tag ĐƯỢC NHẬN</li><li>tím = BỊ LOẠI</li><li>xám = ID lạ</li><li>đứt nét trắng = tag dự kiến</li><li>vàng = điểm ảnh cháy</li><li>ô cam = điểm chính (hiện khi bật lưới)</li><li>Trục tag: đỏ x (phải), lục y (xuống), lam z (vào tường); trục xoay khác = tag dán xoay (localize vẫn nhận)</li></ul></span>
+      <span id="st-err" class="err"></span>
+      <span id="st-mode" class="viol"{% if "GIA LAP" not in info.mode %} hidden{% endif %}>{{ info.mode }}</span>
+      <div id="img-line" class="dim small" data-so="1"></div>
+      <label class="small" title="Tô vàng điểm ảnh cháy (≥ {{ info.sat_level }})"><input type="checkbox" id="opt-sat" checked> Tô điểm cháy</label>
+    </div>
+  </section>
+  <section id="right">
+    <form id="robot-form" data-khu="hc" title="Nhập vị trí xe THẬT (x_m y_m yaw_độ): vẽ khung đứt nét chỗ tag phải xuất hiện (theo extrinsic hiện tại), thống kê phơi sáng vùng đó, tính extrinsic suy ra từ từng tag và ô kiểm chứng.">
+      <label for="robot">Vị trí xe THẬT</label>
+      <input id="robot" placeholder="x_m y_m yaw_độ" autocomplete="off">
+      <button type="submit">Đặt</button><button type="button" id="robot-clear">Xoá</button>
+      <span id="robot-msg" class="dim"></span>
+    </form>
+    <div data-khu="xm">
+    <h2>Camera</h2>
+    <p id="cam-st" class="dim giu-cho">đang nối camlive…</p>
+    <div class="hang-nut">
+      <button type="button" id="cam-bat" disabled>Bật camera</button>
+      <button type="button" id="cam-tat" disabled>Tắt camera</button>
+      <label><input type="checkbox" id="cam-tu"> Tự bật khi mở trang</label>
+    </div>
+    <div class="hang-nut">
+      <label>Độ phân giải <select id="cam-res"></select></label>
+      <label>Rộng <input id="cam-rong" type="number" min="160" max="4096"></label>
+      <label>Cao <input id="cam-cao" type="number" min="120" max="4096"></label>
+      <button type="button" id="cam-res-ok" disabled>Áp dụng</button>
+    </div>
+    <p id="cam-res-canh" class="viol" hidden>Định vị AprilTag chỉ chạy đúng ở 640 × 480.</p>
+    <p id="cam-khoa" class="viol"></p>
+    <p id="cam-msg" class="small" role="status"></p>
+    <h2>Ảnh chụp</h2>
+    <div class="hang-nut">
+      <button type="button" id="anh-chup">Chụp ảnh</button>
+      <button type="button" id="anh-luu" disabled>Lưu vào Pi</button>
+      <img id="anh-nho" alt="ảnh vừa chụp" hidden>
+    </div>
+    <p id="anh-msg" class="small dim" role="status"></p>
+    <h2 title="Chạy cam_calibration.py trên Pi. Luồng camera dừng trong lúc hiệu chuẩn nên định vị mất ảnh.">Hiệu chuẩn camera</h2>
+    <div class="hang-nut">
+      <button type="button" id="cal-chay" disabled>Chạy hiệu chuẩn</button>
+      <button type="button" id="cal-dung" class="danger" disabled>Dừng hiệu chuẩn</button>
+      <a id="cal-mo" href="#" target="_blank" hidden>Mở trang hiệu chuẩn</a>
+    </div>
+    <div id="cam-hoi" class="hang-nut" hidden><span>Định vị sẽ mất ảnh tới khi dừng hiệu chuẩn.</span>
+      <button type="button" id="cal-co">Xác nhận chạy</button> <button type="button" id="cal-khong">Huỷ</button></div>
+    <details><summary>Địa chỉ phát (VLC, OBS, OpenCV, RTP)</summary>
+      <div id="dc-list"></div>
+      <div class="hang-nut">
+        <button type="button" id="dc-vlc">Mở bằng VLC</button>
+        <label>IP laptop <input id="sdp-ip" autocomplete="off"></label>
+        <button type="button" id="sdp-tai">Tải cam.sdp</button>
+      </div>
+      <p class="small dim">RTP: trên Pi chạy <code id="sdp-lenh"></code> rồi mở file cam.sdp bằng VLC.</p>
+    </details>
+    </div>
+    <div data-khu="ch">
+    <div class="hang">
+      <div>
+    <h2 title="agv-loc = localize.py --send, gửi POSE xuống xe. Tự chạy khi Pi khởi động; nút này chỉ để bật lại sau khi đã tắt hoặc lỗi. Tắt phải làm trong terminal: sudo systemctl stop agv-loc.">Định vị</h2>
+    <div class="ctl">
+      <div><span id="loc-st" class="dim">chưa có dữ liệu</span> <button type="button" id="loc-start" disabled>Bật định vị</button></div>
+      <div id="loc-confirm" hidden>Bật <b>localize.py --send</b>: pose THẬT sẽ được gửi xuống xe.
+        <button type="button" id="loc-yes">Xác nhận bật</button> <button type="button" id="loc-no">Huỷ</button></div>
+    </div>
+      </div>
+      <div>
+    <h2>Phơi sáng</h2>
+    <div id="expo" class="cards"></div>
+      </div>
+    </div>
+    <h2>Tiêu chuẩn ảnh AprilTag <span id="std-age" class="dim small"></span></h2>
+    <div id="std-box">
+    <div id="std-total" class="total">chưa có khung</div>
+    <div class="tw" data-cuon-ngang="1"><table id="std"><colgroup><col style="width:34%"><col style="width:17%"><col style="width:31%"><col style="width:18%"></colgroup>
+      <thead><tr><th>Đại lượng</th><th>Ngưỡng đạt</th><th>Hiện tại</th><th>Ghi chú</th></tr></thead>
+      <tbody><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr></tbody></table></div>
+    <div id="std-suggest"><b title="Chỉ là chữ, tự chỉnh bằng Camcfig">Gợi ý chỉnh:</b><ul class="sug"><li></li><li></li><li></li><li></li></ul></div>
+    </div>
+    <h2 title="Chỉ ghi vào camera khi bạn kéo thanh trượt, gõ ô số hoặc bấm 'Tải cấu hình đang chọn'; chỉ control trong danh sách cho phép; không bao giờ ghi độ phân giải, định dạng, fps, focus, zoom. Khoá khi xe đang chạy.">Camera V4L2 <span id="v4l2-st" class="dim small"></span></h2>
+    <p id="v4l2-nap" hidden></p>
+    <p id="v4l2-lock" hidden></p>
+    <p id="v4l2-lech" hidden></p>
+    <div id="v4l2-ctrls"></div>
+    <div class="v4-hang">
+      <input id="v4l2-note" placeholder="ghi chú" aria-label="Ghi chú" autocomplete="off">
+      <button type="button" id="v4l2-save">Lưu cấu hình hiện tại</button>
+      <button type="button" id="v4l2-load">Tải cấu hình đang chọn</button>
+    </div>
+    <div id="v4l2-msg"></div>
+    <div id="v4l2-confirm" hidden></div>
+    <div id="v4l2-list" class="hist"></div>
+    <div id="v4l2-apply-out"></div>
+    <div id="v4l2-view"></div>
+    <details><summary>Ngưỡng đang dùng (apriltag.yaml)</summary><pre id="thr" data-cuon-ngang="1"></pre></details>
+    </div>
+    <div data-khu="hc">
+    <h2>Tag thấy được <span id="n-tags" class="dim"></span></h2>
+    <div id="giu-tags" class="giu" data-cuon-ngang="1">
+    <table id="tags"><colgroup><col style="width:6%"><col style="width:9%"><col style="width:7%"><col style="width:8%"><col style="width:7%"><col style="width:9%"><col style="width:9%"><col style="width:15%"><col style="width:14%"><col style="width:16%"></colgroup>
+      <thead><tr><th title="Số hiệu tag">ID</th><th title="decision_margin của detector">margin</th><th title="Số bit sửa lỗi (hamming)">ham</th>
+        <th title="Góc nhìn so với pháp tuyến tag (độ)">góc°</th><th title="Khoảng cách tới tag (m)">d m</th><th title="Sai số chiếu lại (px)">rms px</th>
+        <th title="Lệch độ cao so với bảng tag (mm)">Δz mm</th><th title="Tâm tag lệch điểm chính: dx, dy (px)">Δ tâm px</th>
+        <th title="Phơi sáng của vùng tag">vùng</th><th title="Kết quả lọc: ĐẠT / LOẠI và lý do">KQ</th></tr></thead>
+      <tbody></tbody></table>
+    <div id="pred"></div>
+    </div>
+    <h2 title="Tâm ống kính, KHÔNG phải tâm xe. 'tag N': tính thẳng từ 4 góc của 1 tag + bảng tag, không dùng extrinsic. 'pose xe + extrinsic': từ pose xe localize gộp. pitch theo quy ước yaml: âm = ngửa lên.">Vị trí CAMERA trong phòng</h2>
+    <div id="giu-cams" class="giu" data-cuon-ngang="1"><table id="cams"><colgroup><col style="width:28%"><col style="width:12%"><col style="width:12%"><col style="width:12%"><col style="width:12%"><col style="width:12%"><col style="width:12%"></colgroup>
+      <thead><tr><th>nguồn</th><th>x m</th><th>y m</th><th>z m</th><th>yaw°</th><th>pitch°</th><th>roll°</th></tr></thead>
+      <tbody></tbody></table></div>
+    <div id="pose"></div>
+    </div>
+    <section id="calib" data-khu="hc">
+      <h2 title="Bật lưới và Dấu tâm; lùi / tiến xe tới khi ô cam (điểm chính) nằm trong tâm tag – bảng 'Tag thấy được' báo GIỮA ẢNH khi |dx|, |dy| ≤ 10 px – tag cách ~1 m, rồi bấm Ghi mẫu. Mỗi mẫu = trung vị ≥ 30 khung, ghi data/&lt;ngày&gt;/cam_center_&lt;HHMMSS&gt;.csv. Đo ≥ 3 tag rồi chạy pi_nav/tools/cam_center_summary.py. Trang KHÔNG ghi apriltag.yaml; check_pose.py --fit vẫn chạy từ terminal.">Hiệu chuẩn extrinsic – mẫu tâm tag ở điểm chính <span id="ctr-pp" class="dim small" data-so="1"></span></h2>
+      <div class="ctl">
+        <label>khung/mẫu <input id="ctr-frames" type="number" min="30" max="120" value="30"></label>
+        <button type="button" id="ctr-sample">Ghi mẫu</button>
+        <span id="ctr-msg" class="dim"></span>
+      </div>
+      <div id="ctr-out"></div>
+      <h3 title="Hướng dẫn đo thước – một điểm đặt xe cho mỗi tag">Đặt xe theo bảng tag</h3>
+      <div class="cal-btns" id="cal-tags"></div>
+      <div class="cal-grid">
+        <div class="cal-box">
+          <div id="cal-info">Bấm nút Tag / mốc để xem</div>
+          <div id="pl-box" hidden>
+            <div id="pl-huong-hang" class="pl-hang" hidden><label>hướng mũi <select id="pl-huong">
+              <option value="0">0° (+x)</option><option value="90">90° (+y)</option>
+              <option value="180">180° (−x)</option><option value="-90">−90° (−y)</option></select></label></div>
+            <div class="pl-hang"><b title="Đo bằng thước từ mép NGOÀI lốp, tại điểm chạm sàn, tới tường −x (Lx, Rx) và tường −y (Ly, Ry). Trái / phải theo hướng mũi xe.">Kỳ vọng rìa bánh (mm)</b>
+              <label title="Bề rộng mép ngoài hai lốp">rộng <input id="pl-rong" type="number" min="50" max="600" step="1" value="192"></label></div>
+            <div class="tw" id="pl-kv"></div>
+            <div class="pl-hang pl-do">
+              <label>Lượt <input id="pl-luot" autocomplete="off"></label>
+              <label>Lx <input id="pl-Lx" type="number" inputmode="numeric"></label>
+              <label>Ly <input id="pl-Ly" type="number" inputmode="numeric"></label>
+              <label>Rx <input id="pl-Rx" type="number" inputmode="numeric"></label>
+              <label>Ry <input id="pl-Ry" type="number" inputmode="numeric"></label>
+              <label class="pl-ghi">ghi chú <input id="pl-ghi" autocomplete="off"></label>
+              <button type="button" id="pl-luu">Lưu</button>
+            </div>
+            <div id="pl-msg"></div>
+            <div class="tw pl-log" id="pl-log"></div>
+            <div class="pl-hang">
+              <button type="button" id="pl-xoa">Xoá dòng cuối</button>
+              <a id="pl-csv" href="/api/place/csv?loai=tag" download>Tải CSV</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <details id="gap-vis" data-khu="hc">
+      <summary title="Dự đoán tại điểm kế hoạch (chọn điểm bằng nút Tag ở trên)">Camera thấy tag nào</summary>
+      <div class="tw" id="cal-vis" data-cuon-ngang="1"></div>
+    </details>
+    <details id="gap-map" data-khu="hc">
+      <summary title="+x hướng LÊN, +y sang TRÁI; dấu trục ở gốc (0,0): mỗi nhánh dài 250 mm thật. Nút bước lưới: 1x = ô 250 mm, 0.1x = 25 mm, 0.01x = 2.5 mm. Xe xanh = tư thế kế hoạch, nón đỏ nhạt = tầm nhìn camera. Lăn chuột hoặc + / − để zoom, giữ chuột trái và kéo để di chuyển (điện thoại: kéo khi zoom > 1×), H = về mặc định.">Sơ đồ phòng – điểm đo hiệu chuẩn <span id="calmap-sel" class="dim small"></span></summary>
+    <section id="calmap">
+      <div class="map-wrap">
+        <svg id="cal-map" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="map-ctl">
+          <button type="button" id="map-in" title="Phóng to" aria-label="Phóng to">+</button>
+          <button type="button" id="map-out" title="Thu nhỏ" aria-label="Thu nhỏ">−</button>
+          <button type="button" id="map-home" title="Về mặc định: cả phòng vừa khung, gốc (0,0) ở giữa" aria-label="Về mặc định">H</button>
+          <button type="button" id="map-grid" class="grid-btn" aria-label="Bước lưới"
+            title="Bước lưới – bấm để đổi: 1x = ô 250 mm → 0.1x = ô 25 mm → 0.01x = ô 2.5 mm → 1x">1x<small>ô 250 mm</small></button>
+          <span id="map-zoom">zoom 1×</span>
+          <span id="map-unit"></span>
+        </div>
+        <div id="map-note" hidden></div>
+      </div>
+      <div class="dim small"><span id="map-axis"></span></div>
+    </section>
+    </details>
+    <details id="gap-extr" data-khu="hc">
+      <summary title="So nhanh; --fit mới là chuẩn. Cần nhập Vị trí xe THẬT">Extrinsic suy ra</summary>
+      <div id="extr"></div>
+    </details>
+    <details id="gap-verify" data-khu="hc">
+      <summary title="So pose localize với số đo thước. Cần nhập Vị trí xe THẬT">Kiểm chứng</summary>
+      <div id="verify"></div>
+    </details>
+    <details id="nhat-ky">
+      <summary>Nhật ký <span id="nk-so" class="dim small"></span></summary>
+      <button type="button" id="nk-xoa">Xoá nhật ký</button>
+      <ul id="nk-ds" data-so="1"></ul>
+    </details>
+  </section>
+</main>
+<script>window.TV_INFO = {{ info | tojson }};</script>
+<script src="/static/tip.js"></script>
+<script src="/static/nhatky.js"></script>
+<script src="/static/statline.js"></script>
+<script src="/static/v4l2panel.js"></script>
+<script src="/static/live.js"></script>
+<script src="/static/tagview.js"></script>
+<script src="/static/mapview.js"></script>
+<script src="/static/place.js"></script>
+<script src="/static/calib.js"></script>
+<script src="/static/locservice.js"></script>
+<script src="/static/xem.js"></script>
+<script src="/static/khu.js"></script>
+</body>
+</html>

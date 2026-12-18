@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AGV Map</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static_chung/v4l2panel.css">
+<link rel="stylesheet" href="/static_chung/ui_chung.css">
+</head>
+<body>
+<!-- Sprite biểu tượng (static/icons.svg) nhúng thẳng: không CDN, currentColor theo theme -->
+<div hidden id="icon-sprite">{{ icons | safe }}</div>
+<div id="app">
+
+  <!-- ===== Thanh trên ===== -->
+  <header id="topbar">
+    <button type="button" id="btn-drawer" class="ic-btn" title="Bật / tắt ngăn kéo (phím D)"
+      aria-label="Bật / tắt ngăn kéo"><svg class="ic" aria-hidden="true"><use href="#i-menu"></use></svg></button>
+    <b id="top-ten">AGV Map</b>
+    <span id="top-ver" class="mut small" title="Phiên bản đồ án">v{{ ver }}</span>
+    <span id="top-map" class="mut small" title="Bản đồ đang xem">· —</span>
+    <span id="top-mode" class="mode">—</span>
+    <span class="grow"></span>
+    <button type="button" id="btn-theme" class="ic-btn" title="Giao diện Sáng / Tối"
+      aria-label="Đổi giao diện Sáng / Tối"><svg class="ic" aria-hidden="true"><use href="#i-sun"></use></svg></button>
+    <span id="top-link" class="pill">—</span>
+  </header>
+
+  <div id="banner" class="hidden"></div>
+  <div id="live-lost" class="hidden"></div>
+  <div id="phong-bao" role="status" hidden></div>
+  <div id="map-khac" role="alert" hidden><span id="map-khac-chu"></span>
+    <button type="button" id="map-khac-ve">Về map đang dùng</button></div>
+
+  <!-- ===== Bản đồ toàn màn hình + ngăn kéo ===== -->
+  <div id="main-row">
+    <div id="canvas-wrap">
+      <canvas id="map-canvas"></canvas>
+      <!-- xác nhận đích (ctl.js): nổi trên bản đồ để vẫn thấy ô vừa đánh dấu, cả trên màn hẹp -->
+      <div id="ctl-confirm" hidden>
+        <p id="ctl-ask"></p>
+        <div class="btns"><button type="button" id="ctl-yes">Gửi GOTO</button>
+          <button type="button" id="ctl-no">Huỷ</button></div>
+      </div>
+      <!-- hộp hỏi của phong.js (chọn bản đồ, khôi phục nháp, xác nhận phòng): KHÔNG che cả trang -->
+      <div id="hoi-hop" hidden>
+        <p id="hoi-chu"></p>
+        <div id="hoi-nut" class="btns"></div>
+      </div>
+      <!-- thanh công cụ nhỏ cạnh hình đang chọn (shapes.js đặt vị trí) -->
+      <div id="shape-bar" class="hidden gon">
+        <button type="button" id="sb-lock" class="ic-btn" title="Khoá hình" aria-label="Khoá hình"
+          aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg></button>
+        <button type="button" id="sb-del" class="ic-btn" title="Xoá hình" aria-label="Xoá hình"><svg class="ic" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+        <label title="Màu nền" aria-label="Màu nền"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-palette"></use></svg><input type="color" id="sb-fill"></label>
+        <label title="Màu viền" aria-label="Màu viền"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-square"></use></svg><input type="color" id="sb-stroke"></label>
+        <label title="Độ trong suốt của màu nền (%)"><span class="u">%</span><input type="number" id="sb-alpha" min="0" max="100" step="5"></label>
+        <label title="Độ dày nét (mm thật)"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-line"></use></svg><input type="number" id="sb-width" min="1" max="500"><span class="u">mm</span></label>
+        <label title="Cỡ chữ của nhãn ô tự động, tính bằng mm trên bản đồ nên phóng theo zoom (20…400). Chỉ ô vật cản tự động mới có nhãn."><span class="u">A</span><input type="number" id="sb-chu" min="20" max="400" step="10"><span class="u">mm</span></label>
+      </div>
+      <div id="map-ctl">
+        <button type="button" id="btn-zoom-in" class="ic-btn" title="Phóng to" aria-label="Phóng to"><svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg></button>
+        <button type="button" id="btn-zoom-out" class="ic-btn" title="Thu nhỏ" aria-label="Thu nhỏ"><svg class="ic" aria-hidden="true"><use href="#i-minus"></use></svg></button>
+        <button type="button" id="btn-home" class="ic-btn" title="Vừa cả phòng (H)" aria-label="Vừa cả phòng"><svg class="ic" aria-hidden="true"><use href="#i-fit"></use></svg></button>
+        <button type="button" id="btn-center" class="ic-btn" title="Canh giữa vào xe" aria-label="Canh giữa vào xe"><svg class="ic" aria-hidden="true"><use href="#i-target"></use></svg></button>
+        <button type="button" id="btn-follow" title="Bám xe khi chạy (để quay video)" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-follow"></use></svg><span>Theo xe</span></button>
+      </div>
+    </div>
+
+    <aside id="drawer" class="drawer" aria-label="Bảng điều khiển bản đồ">
+      <div class="rail" data-ngoai="1">
+        <button type="button" class="rail-btn" data-panel="map" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-map"></use></svg><span>Bản đồ</span></button>
+        <button type="button" class="rail-btn" data-panel="draw" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-pencil"></use></svg><span>Vật cản</span></button>
+        <button type="button" class="rail-btn" data-panel="tag" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-square"></use></svg><span>Tag</span></button>
+        <button type="button" class="rail-btn" data-panel="show" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-layers"></use></svg><span>Hiển thị</span></button>
+        <button type="button" class="rail-btn" data-panel="evt" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-list"></use></svg><span>Sự kiện</span></button>
+        <button type="button" class="rail-btn" data-panel="v4l2" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-camera"></use></svg><span>V4L2</span></button>
+        <button type="button" class="rail-btn" data-panel="ctl" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-sliders"></use></svg><span>Điều khiển</span></button>
+        <button type="button" class="rail-btn" data-panel="sim" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg><span>Mô phỏng</span></button>
+      </div>
+      <div class="drawer-clip"><div class="drawer-inner">
+        <div class="drawer-head"><button type="button" id="drawer-close" class="drawer-close ic-btn"
+          title="Đóng (Esc)" aria-label="Đóng ngăn kéo"><svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+
+        <!-- Bản đồ -->
+        <div class="panel" data-panel="map" hidden>
+          <h2>Bản đồ</h2>
+          <div class="group">
+            <h3>Chọn bản đồ</h3>
+            <select id="map-select" data-cat="1" title="Chọn bản đồ"></select>
+            <div class="btns">
+              <button type="button" id="btn-new"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-plus"></use></svg><span>Mới</span></button>
+              <button type="button" id="btn-clone">Nhân bản</button>
+              <button type="button" id="btn-rename">Đổi tên</button>
+              <button type="button" id="btn-delete" class="danger"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-trash"></use></svg><span>Xoá</span></button>
+            </div>
+            <p id="map-lock" class="err small" hidden>Xe đang chạy</p>
+            <p class="mut small" id="map-info" data-so="1">—</p>
+          </div>
+          <div class="group">
+            <h3>Thiết kế</h3>
+            <p id="tk-so" class="mut small" data-so="1"></p>
+            <p id="tk-fw" class="canh small" hidden
+              title="Lưu được bình thường và mô phỏng được. Xe chỉ CHẠY THẬT khi diện tích chạy đúng bằng khung firmware, hoặc khi mã khung của bản đồ trùng phòng đang nạp trong xe (Xuất cấu hình phòng rồi build + nạp).">LƯU ĐƯỢC – nhưng khung khác firmware: chỉ mô phỏng, xe không chạy thật</p>
+            <div class="btns">
+              <button type="button" id="tk-sua" aria-pressed="false">Chỉnh sửa map</button>
+              <button type="button" id="tk-cn">Cập nhật map</button>
+              <button type="button" id="tk-tusua" disabled
+                title="Bám toàn bộ diện tích chạy về lưới ô 250 mm; nếu vẫn không hợp lệ thì lấy hình chữ nhật hợp lệ lớn nhất nằm trong khung bao hiện tại.">Tự sửa</button>
+              <button type="button" id="tk-xuat"
+                title="Sinh ESP32_AGV/include/config_room.h từ diện tích chạy của bản đồ đang dùng. Chỉ ghi một file mã nguồn trên Pi: xe KHÔNG đổi gì cho tới khi bạn tự build và nạp bằng Agvflash.">Xuất cấu hình phòng</button>
+            </div>
+            <details id="tk-nap" hidden><summary>Hướng dẫn nạp firmware</summary><div id="tk-nap-than"></div></details>
+            <p id="tk-huong" class="mut small" hidden
+              title="Kéo đỉnh / cạnh tường và diện tích chạy. Nhấp đúp lên cạnh tường: thêm đỉnh; lên cạnh diện tích chạy: khoét một ô 250 mm. Chuột phải vào đỉnh tường: xoá đỉnh; vào đỉnh diện tích chạy: bỏ bậc. Đỉnh tường bám lưới ô, đỉnh / cạnh tường, vật cản, tag, mốc trong 12 px. Ctrl+Z hoàn tác, Ctrl+Y làm lại.">Kéo đỉnh/cạnh; nhấp đúp thêm đỉnh; Ctrl+Z hoàn tác</p>
+            <p id="tk-lock" class="err small" hidden>Xe đang chạy</p>
+            <ul id="tk-loi" class="loi-list" data-so="1" hidden></ul>
+            <p id="tk-toa" class="mut small giu-cho" data-so="1"></p>
+            <div class="btns" id="tk-dinh-row" hidden
+              title="Toạ độ đỉnh diện tích chạy đang chọn (bấm vào đỉnh trên bản đồ để chọn). Số được bám về lưới ô 250 mm.">
+              <label class="row">x <input id="tk-dx" type="number" min="-9000" max="9000" step="250"><span class="u">mm</span></label>
+              <label class="row">y <input id="tk-dy" type="number" min="-9000" max="9000" step="250"><span class="u">mm</span></label>
+              <button type="button" id="tk-ddat">Đặt</button>
+            </div>
+            <p id="tk-msg" class="err small" hidden></p>
+            <!-- Bảng nhập số tường / diện tích chạy (bang_dinh.js), chỉ khi đang chỉnh sửa -->
+            <div id="tk-bang" hidden>
+              <div class="btns deu">
+                <button type="button" id="tkb-tab-tuong" aria-pressed="true">Tường</button>
+                <button type="button" id="tkb-tab-khung" aria-pressed="false">Diện tích chạy</button>
+              </div>
+              <div class="btns">
+                <button type="button" id="tkb-lui" title="Hoàn tác (Ctrl+Z), chung với kéo chuột" disabled>Hoàn tác</button>
+                <button type="button" id="tkb-toi" title="Làm lại (Ctrl+Y)" disabled>Làm lại</button>
+              </div>
+              <div id="tkb-hop" class="scroll" data-cuon-ngang="1"></div>
+            </div>
+            <p id="tk-nhap" class="mut small giu-cho" data-so="1"></p>
+            <div class="btns" id="tk-nhap-btns" hidden>
+              <button type="button" id="tk-khoi"
+                title="Mở lại bản nháp tường / diện tích chạy mà trình duyệt đã tự lưu cho bản đồ này.">Khôi phục bản nháp</button>
+              <button type="button" id="tk-xoanhap" class="danger"
+                title="Xoá bản nháp đã tự lưu của bản đồ này. Bản đã lưu trên máy chủ không đổi.">Bỏ bản nháp</button>
+            </div>
+            <p id="tk-phong" class="mut small giu-cho" data-so="1"></p>
+            <p id="tk-dung" class="mut small"></p>
+          </div>
+        </div>
+
+        <!-- Vật cản (data-panel="draw") -->
+        <div class="panel" data-panel="draw" hidden>
+          <h2>Vật cản</h2>
+          <div class="group">
+            <h3>Công cụ</h3>
+            <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
+              <p>Độ dày nét theo mm THẬT trên sàn (hình vẽ là vật thật trong phòng).</p>
+              <p><b>Di chuyển bản đồ: giữ CHUỘT PHẢI</b> (hoặc chuột giữa) rồi kéo – làm được ở mọi lúc, kể cả khi đang bật công cụ vẽ. Lăn chuột = zoom quanh con trỏ. Trên điện thoại: 1 ngón kéo chỗ trống = di chuyển, 2 ngón = zoom.</p>
+              <p><b>Chuột mặc định</b> (không công cụ nào bật): bấm vào hình = chọn, kéo hình = di chuyển hình. Kéo <b>chuột trái</b> ở chỗ trống <b>không làm gì</b>. <kbd>Ctrl</kbd>+<kbd>Z</kbd> hoàn tác, <kbd>Delete</kbd> xoá hình đang chọn.</p>
+              <p><b>Đa giác</b>: bấm từng điểm. Đoạn mới <b>cắt</b> một đoạn cũ của chính nó, hoặc bấm gần điểm đầu (≤ 10 px) → <b>tự khép</b> thành đa giác kín có tô nền. <kbd>Enter</kbd> hoặc nhấp đúp = kết thúc thành đường gấp khúc <b>hở</b>.</p>
+            </details>
+            <div class="btns">
+              <button type="button" id="btn-line" class="tool" data-tool="line"
+                title="Vẽ đoạn thẳng – bấm lần nữa (hoặc Esc) để tắt" aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-line"></use></svg><span>Đoạn thẳng</span></button>
+              <button type="button" id="btn-rect" class="tool" data-tool="rect"
+                title="Kéo ra hình chữ nhật; giữ Shift = vuông đúng – bấm lần nữa (hoặc Esc) để tắt"
+                aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-square"></use></svg><span>Hình vuông</span></button>
+              <button type="button" id="btn-poly" class="tool" data-tool="poly"
+                title="Đa giác: tự khép khi đoạn mới cắt đoạn cũ – bấm lần nữa (hoặc Esc) để tắt"
+                aria-pressed="false"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pentagon"></use></svg><span>Đa giác</span></button>
+            </div>
+            <label class="row">Độ dày <input id="line-width" type="number" min="1" max="500" value="50"><span class="u">mm</span></label>
+            <p class="mut small">Giữ chuột phải để kéo bản đồ</p>
+          </div>
+          <div class="group">
+            <h3>Chướng ngại</h3>
+            <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
+              <p>Lộ trình / "Đi ngay" trên web <b>né</b> các hình này, <b>cả hình đang ẩn</b>. Lệnh gõ terminal vẫn đi thẳng, không né. Lưu trên Pi theo bản đồ.</p>
+              <p>Ô tự động: khi xe dừng vì ToF hoặc chạm cản, thêm một ô 250 mm vào bản đồ đang dùng (ToF: ô trước mặt; cản trái / phải: ô bên trái / phải của ô đó). Lộ trình đang chạy không tự lập lại; ô có hiệu lực từ lệnh chạy kế tiếp.</p>
+            </details>
+            <p class="mut small">Lộ trình web né mọi hình, kể cả ẩn</p>
+            <p id="ctl-plan-msg" class="mut small"></p>
+            <ul id="ob-list"></ul>
+            <div class="btns"><button type="button" id="ob-auto-clear" disabled>Xoá ô tự động</button>
+              <button type="button" id="ob-clear" disabled>Xoá hết</button></div>
+            <p id="ob-msg" class="mut small"></p>
+          </div>
+        </div>
+
+        <!-- Tag AprilTag (1.8.0; khoá / bản nháp 1.8.2): bảng tag của apriltag.yaml (tags.js) -->
+        <div class="panel" data-panel="tag" hidden>
+          <h2>Tag</h2>
+          <div class="group">
+            <h3>Bảng tag</h3>
+            <div class="btns">
+              <button type="button" id="tag-edit" aria-pressed="false"
+                title="Mở khoá để sửa. Mọi thay đổi chỉ là bản nháp trên trang, chưa ghi file">Chỉnh sửa tag</button>
+              <button type="button" id="tag-update"
+                title="Ghi cả bản nháp vào apriltag.yaml (bấm hai lần để xác nhận)">Cập nhật tag</button>
+            </div>
+            <p id="tag-lock" class="err small" hidden></p>
+            <ul id="tag-list" class="khoa"></ul>
+            <div class="btns">
+              <button type="button" id="tag-new" title="Thêm một tag vào bản nháp" disabled>Thêm</button>
+              <button type="button" id="tag-del" class="danger" disabled>Xoá</button>
+              <button type="button" id="tag-undo" disabled>Hoàn tác lần cập nhật trước</button>
+            </div>
+            <p id="tag-msg" class="mut small"></p>
+          </div>
+          <!-- Thông tin tag (2.0.0): chi tiết tag đang chọn; nhấp đúp tag trên bản đồ cũng mở khối này -->
+          <div class="group">
+            <h3>Thông tin tag</h3>
+            <table id="tag-info"></table>
+          </div>
+          <div class="group" id="tag-form" hidden>
+            <h3 id="tag-form-ten">Thêm tag</h3>
+            <label class="row">ID <input id="tag-id" type="number" min="0" max="586" step="1" autocomplete="off">
+              <span id="tag-id-loi" class="err small"></span></label>
+            <label class="row">Tường <select id="tag-tuong" title="Tường dán tag"><option value="+x">+x</option>
+              <option value="-x">-x</option><option value="+y">+y</option><option value="-y">-y</option></select></label>
+            <div class="btns"><button type="button" id="tag-pick" aria-pressed="false"
+              title="Bật rồi đưa chuột lên bản đồ: ô vuông cỡ tag tự bám tường gần nhất; bấm để thả, Esc để huỷ">Chọn trên bản đồ</button></div>
+            <label class="row" title="Tâm tag, đo dọc theo tường: tường ±x là y, tường ±y là x. Tự kẹp trong chiều dài tường">Dọc tường
+              <input id="tag-doc" type="number" step="1" autocomplete="off"><span class="u">mm</span></label>
+            <label class="row" title="Sàn -> tâm ô đen viền ngoài">z <input id="tag-z" type="number" min="0" step="1" autocomplete="off"><span class="u">mm</span></label>
+            <label class="row" title="Cạnh viền đen ngoài cùng">size <input id="tag-size" type="number" min="1" step="0.5" value="168.5" autocomplete="off"><span class="u">mm</span></label>
+            <div class="btns"><button type="button" id="tag-save">Ghi vào bản nháp</button></div>
+          </div>
+        </div>
+
+        <!-- Hiển thị -->
+        <div class="panel" data-panel="show" hidden>
+          <h2>Hiển thị</h2>
+          <div class="group">
+            <h3>Lớp vẽ</h3>
+            <label class="row" title="Lưới ô 250 mm của vùng chạy, chỉ số ô (i,j) và dấu gốc (0,0)."><input type="checkbox" id="show-grid" checked> Lưới</label>
+            <label class="row" title="Vị trí, cỡ và hướng mặt các tag AprilTag theo apriltag.yaml."><input type="checkbox" id="show-tags" checked> Tag</label>
+            <div class="xe-hang">
+              <label class="row" title="Vị trí và hướng xe từ khung $ODO (xám = cũ hơn 1 s); gồm cả xe ảo của thẻ Mô phỏng."><input type="checkbox" id="show-vehicle" checked> Xe</label>
+              <button type="button" class="ic-btn" id="xe-gear" title="Hình xe" aria-label="Hình xe"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-gear"></use></svg></button>
+            </div>
+            <div id="xe-kieu" hidden>
+              <label>hình<select id="xe-hinh"><option value="tron">tròn</option><option value="chu_nhat">chữ nhật</option><option value="da_giac">đa giác</option></select></label>
+              <label>màu<input type="color" id="xe-mau"></label>
+              <label title="Độ trong suốt (%)">α<input type="number" id="xe-alpha" min="0" max="100" step="5"></label>
+              <div id="xe-cn" hidden>
+                <label title="Chiều dài phía trước trục bánh (mm)">trước mm<input type="number" id="xe-truoc" min="0" max="1000" step="5"></label>
+                <label title="Chiều dài phía sau trục bánh (mm)">sau mm<input type="number" id="xe-sau" min="0" max="1000" step="5"></label>
+                <label>rộng mm<input type="number" id="xe-rong" min="10" max="1000" step="5"></label>
+                <label title="Bán kính bo góc (mm)">bo góc mm<input type="number" id="xe-bo" min="0" max="500" step="5"></label>
+              </div>
+              <div id="xe-dg" hidden>
+                <div class="btns">
+                  <button type="button" id="xe-ve" aria-pressed="false"
+                    title="Dùng đúng công cụ Đa giác của thẻ Vật cản: bấm từng đỉnh quanh xe trên bản đồ; bấm gần đỉnh đầu (hoặc Enter / nhấp đúp) để xong. Sau đó kéo đỉnh để sửa, chuột phải lên đỉnh để xoá, nhấp đúp lên cạnh để thêm đỉnh. Gốc = tâm xe, +x = hướng mũi.">Vẽ trên bản đồ</button>
+                  <button type="button" id="xe-md" title="Trả đa giác về 4 đỉnh mặc định">Về mặc định</button>
+                </div>
+                <span id="xe-dg-msg" class="mut small mot-dong giu-cho" data-so="1"></span>
+              </div>
+            </div>
+            <label class="row" title="Hướng camera theo extrinsic (FOV ngang); hai tia biên kéo tới tường phòng, không phải tầm gửi được POSE (≈ 1,1 m). Cần bật Xe."><input type="checkbox" id="show-cone" checked> Nón cam</label>
+            <label class="row" title="Tag mà camera đáng ra thấy được ở pose này (tái dùng localize --predict)."><input type="checkbox" id="show-predict" checked> Tag dự đoán</label>
+            <label class="row" title="Vòng phạm vi xe quét tag khi dừng (tính từ tâm xe tới tâm tag trên sàn), theo ô Phạm vi quét ở thẻ Điều khiển. Cần bật Xe."><input type="checkbox" id="show-scan-r"> Phạm vi quét tag</label>
+            <label class="row" title="Node đã qua và đích node hiện tại; đường đi đầy đủ cần lệnh GET,PATH nên trang không có."><input type="checkbox" id="show-path" checked> Đường đi</label>
+            <label class="row" title="Chỗ AprilTag sửa pose (SET / BLEND / HOLD / JUMP); mũi tên phóng 6 lần khi lệch dưới 100 mm, lớn hơn vẽ đúng tỉ lệ thật."><input type="checkbox" id="show-fix" checked> POSE_FIX</label>
+            <label title="Cỡ chữ mặc định cho nhãn ô vật cản tự động (mm bản đồ, 20…400). Ô mới tạo dùng số này; đặt riêng cho một ô bằng thanh công cụ nổi khi chọn ô đó. Trình duyệt nhớ, không nằm trong bản đồ.">cỡ chữ nhãn<input type="number" id="ob-chu-md" min="20" max="400" step="10"><span class="u">mm</span></label>
+          </div>
+          <div class="group">
+            <h3 title="Kéo-thả để đổi thứ tự: trên cùng = vẽ sau cùng, đè các lớp dưới. Lớp xe / tag / nón cam / đường đi luôn nằm trên tất cả.">Lớp bản đồ</h3>
+            <ul id="layer-list" class="lop-list"></ul>
+            <div id="layer-warn" class="hidden"></div>
+          </div>
+          <div class="group">
+            <h3 title="Kéo-thả để đổi thứ tự: trên cùng = vẽ sau cùng. Luôn vẽ trên các lớp bản đồ.">Lớp lộ trình</h3>
+            <ul id="lt-list" class="lop-list">
+              <li draggable="true" class="gon" id="lt-lop-vt">
+                <div class="lay-hd">
+                  <span class="tay" title="Kéo để đổi thứ tự" aria-hidden="true"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-grip"></use></svg></span>
+                  <label class="lay-ten" title="Vị trí đầu (xuất phát) và vị trí đích (mốc đang tới). Tắt chỉ ẩn hình."><input type="checkbox" id="vt-hien" checked> Vị trí</label>
+                  <button type="button" class="ic-btn" id="lt-gear-vt" title="Thuộc tính của lớp" aria-label="Thuộc tính của lớp Vị trí"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-gear"></use></svg></button>
+                </div>
+                <div class="lay-kieu">
+                <div class="lt-hang">
+                  <label><input type="checkbox" id="vt-dau-hien" checked> Vị trí đầu</label>
+                  <label>hình<select id="vt-dau-hinh"><option value="tron">tròn</option><option value="vuong">vuông</option><option value="tam_giac">tam giác</option><option value="ghim">kim ghim</option><option value="co">cờ</option><option value="chu_thap">chữ thập</option></select></label>
+                  <label>màu<input type="color" id="vt-dau-mau"></label>
+                  <label title="Cỡ thật trên sàn (mm): co giãn cùng bản đồ">cỡ mm<input type="number" id="vt-dau-co" min="20" max="500" step="10"></label>
+                  <label title="Độ trong suốt (%)">α<input type="number" id="vt-dau-alpha" min="0" max="100" step="5"></label>
+                </div>
+                <div class="lt-hang">
+                  <label><input type="checkbox" id="vt-dich-hien" checked> Vị trí đích</label>
+                  <label>hình<select id="vt-dich-hinh"><option value="tron">tròn</option><option value="vuong">vuông</option><option value="tam_giac">tam giác</option><option value="ghim">kim ghim</option><option value="co">cờ</option><option value="chu_thap">chữ thập</option></select></label>
+                  <label>màu<input type="color" id="vt-dich-mau"></label>
+                  <label title="Cỡ thật trên sàn (mm): co giãn cùng bản đồ">cỡ mm<input type="number" id="vt-dich-co" min="20" max="500" step="10"></label>
+                  <label title="Độ trong suốt (%)">α<input type="number" id="vt-dich-alpha" min="0" max="100" step="5"></label>
+                  <label title="Nhãn sai … mm cạnh vị trí đích khi xe tới"><input type="checkbox" id="vt-dich-sai" checked> sai … mm</label>
+                </div>
+                </div>
+              </li>
+              <li draggable="true" class="gon" id="lt-lop-moc">
+                <div class="lay-hd">
+                  <span class="tay" title="Kéo để đổi thứ tự" aria-hidden="true"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-grip"></use></svg></span>
+                  <label class="lay-ten" title="Mốc a, b, c… của thẻ Điều khiển. Tắt chỉ ẩn hình."><input type="checkbox" id="moc-hien" checked> Mốc</label>
+                  <button type="button" class="ic-btn" id="lt-gear-moc" title="Thuộc tính của lớp" aria-label="Thuộc tính của lớp Mốc"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-gear"></use></svg></button>
+                </div>
+                <div class="lay-kieu">
+                  <label>hình<select id="moc-hinh"><option value="tron">tròn</option><option value="vuong">vuông</option><option value="tam_giac">tam giác</option><option value="ghim">kim ghim</option><option value="co">cờ</option><option value="chu_thap">chữ thập</option></select></label>
+                  <label>màu<input type="color" id="moc-mau"></label>
+                  <label title="Cỡ thật trên sàn (mm): co giãn cùng bản đồ">cỡ mm<input type="number" id="moc-co" min="20" max="500" step="10"></label>
+                  <label title="Độ trong suốt (%)">α<input type="number" id="moc-alpha" min="0" max="100" step="5"></label>
+                  <label title="Nhãn chữ a, b, c… trên mốc"><input type="checkbox" id="moc-chu" checked> nhãn a, b, c</label>
+                  <label title="Vẽ mờ các mốc không còn hoạt động (xe đã đi qua trong lượt chạy)"><input type="checkbox" id="moc-mo"> mờ mốc không hoạt động</label>
+                </div>
+              </li>
+              <li draggable="true" class="gon" id="lt-lop-dk">
+                <div class="lay-hd">
+                  <span class="tay" title="Kéo để đổi thứ tự" aria-hidden="true"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-grip"></use></svg></span>
+                  <label class="lay-ten" title="Đường xe sẽ đi theo bộ lập đường (theo hàng / cột, vòng qua ô bị chặn). Chặng không có đường: đỏ."><input type="checkbox" id="lt-dk-hien" checked> Lộ trình dự kiến</label>
+                  <button type="button" class="ic-btn" id="lt-gear-dk" title="Thuộc tính của lớp" aria-label="Thuộc tính của lớp Lộ trình dự kiến"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-gear"></use></svg></button>
+                </div>
+                <div class="lay-kieu">
+                  <label>màu<input type="color" id="lt-dk-mau"></label>
+                  <label>nét<select id="lt-dk-net"><option value="lien">liền</option><option value="dut">đứt</option><option value="cham">chấm</option></select></label>
+                  <label title="Độ dày (px)">dày<input type="number" id="lt-dk-day" min="1" max="20" step="1"></label>
+                  <label title="Độ trong suốt (%)">α<input type="number" id="lt-dk-alpha" min="0" max="100" step="5"></label>
+                </div>
+              </li>
+              <li draggable="true" class="gon" id="lt-lop-xc">
+                <div class="lay-hd">
+                  <span class="tay" title="Kéo để đổi thứ tự" aria-hidden="true"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-grip"></use></svg></span>
+                  <label class="lay-ten" title="Đường xe ĐÃ đi theo $ODO đã hiệu chỉnh."><input type="checkbox" id="lt-xc-hien" checked> Quỹ đạo xe</label>
+                  <button type="button" class="ic-btn" id="lt-gear-xc" title="Thuộc tính của lớp" aria-label="Thuộc tính của lớp Quỹ đạo xe"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-gear"></use></svg></button>
+                </div>
+                <div class="lay-kieu">
+                  <label title="Lượt lộ trình: cả lượt chạy hiện tại / gần nhất (máy chủ giữ). N giây gần nhất: mọi chuyển động, kể cả lệnh terminal.">chế độ<select id="qd-che-do"><option value="lo">Lượt lộ trình</option><option value="giay">N giây gần nhất</option><option value="tat">Tắt</option></select></label>
+                  <label title="Số giây của chế độ N giây gần nhất">N<input id="trail-s" type="number" min="0" max="300" value="20">s</label>
+                  <label>màu<input type="color" id="lt-xc-mau"></label>
+                  <label>nét<select id="lt-xc-net"><option value="lien">liền</option><option value="dut">đứt</option><option value="cham">chấm</option></select></label>
+                  <label title="Độ dày (px)">dày<input type="number" id="lt-xc-day" min="1" max="20" step="1"></label>
+                  <label title="Độ trong suốt (%)">α<input type="number" id="lt-xc-alpha" min="0" max="100" step="5"></label>
+                  <button type="button" id="btn-trail-clear" title="Xoá đường đang hiển thị, cả ở máy chủ"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-trash"></use></svg><span>Xoá</span></button>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Sự kiện -->
+        <div class="panel" data-panel="evt" hidden>
+          <h2>Sự kiện</h2>
+          <div class="group">
+            <h3 title="10 của $EVT / $NAK / $CSV + trả lời của ESP cho lệnh">Sự kiện gần nhất</h3>
+            <ul id="live-events"></ul>
+          </div>
+          <div class="group">
+            <h3 title="10 dòng gần nhất: bắt đầu / huỷ / dừng / khoá">Nhật ký lộ trình</h3>
+            <ul id="ctl-notes"></ul>
+          </div>
+        </div>
+
+        <!-- V4L2 -->
+        <div class="panel" data-panel="v4l2" hidden>
+          <h2>Camera V4L2</h2>
+          <div class="group">
+            <p id="v4l2-nap" hidden></p>
+            <p id="v4l2-lock" hidden></p>
+            <p id="v4l2-lech" hidden></p>
+            <div id="v4l2-ctrls"></div>
+            <div class="v4-hang">
+              <input id="v4l2-note" placeholder="ghi chú" aria-label="Ghi chú" autocomplete="off">
+              <button type="button" id="v4l2-save">Lưu cấu hình hiện tại</button>
+              <button type="button" id="v4l2-load">Tải cấu hình đang chọn</button>
+            </div>
+            <p id="v4l2-msg"></p>
+            <div id="v4l2-confirm" hidden></div>
+            <div id="v4l2-list" class="hist"></div>
+            <div id="v4l2-apply-out"></div>
+          </div>
+        </div>
+
+        <!-- Điều khiển -->
+        <div class="panel" data-panel="ctl" hidden>
+          <h2>Điều khiển</h2>
+          <div class="group">
+            <h3>Lệnh điều khiển</h3>
+            <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
+              <p>Web chỉ gửi GOTO, GO, PAUSE, STOP (lộ trình có Xoay hoặc quét tag: thêm TURN), chỉ khi bấm nút, chỉ từ 127.0.0.1 hoặc Tailscale (100.x). Đang canh nhịp sống: mất > 3 s khi RUN thì tự PAUSE.</p>
+              <p><b>RUN / STOP</b> là khoá lệnh của web. Xanh "RUN": xe được nhận lệnh, bấm để gửi STOP và khoá. Đỏ "STOP": web đã khoá, bấm chỉ mở khoá. Lệnh gõ terminal vẫn tới xe. STOP trên web không phải dừng khẩn cấp.</p>
+              <p><b>PAUSE</b>: tạm dừng xe tại chỗ; lộ trình giữ nguyên, "Chạy mốc hiện tại" để đi tiếp. Đã STOP / huỷ: POSE rồi bấm nút đó.</p>
+              <p><b>POSE</b>: đặt pose tay (<code>pose x y θ</code> như Agvterm), hỏi lại một lần. Ô x, y, θ dùng chung với "Vị trí thực tế"; "Chọn ô" lấy tâm ô bấm trên bản đồ. Chỉ khi web không khoá và xe IDLE / DONE / PAUSE; x, y trong khung chạy của bản đồ đang dùng; làm tròn 1 mm, 0,1°.</p>
+              <p><b>MỐC</b>: bật rồi bấm ô trên bản đồ để thêm mốc vào lộ trình (chưa gửi gì tới xe); bấm lại để thôi.</p>
+              <p><b>Quét tag khi dừng</b>: tới mốc / điểm rẽ mà chưa có POSE, xe xoay tại chỗ về từng tag trong phạm vi quét (gần trước) rồi chờ POSE; không quay về hướng cũ. Sát tường thì bỏ tag đó. "Chờ ở mốc" = 0 thì không quét.</p>
+              <p><b>LOOP TOUR</b>: "Chạy lộ trình" chạy lặp theo số vòng (từ 2) hoặc liên tục; mốc cuối phải trùng mốc đầu. STOP / Huỷ lộ trình để dừng hẳn, PAUSE để tạm dừng; mất liên lạc với trang thì xe PAUSE; pin yếu thì xong vòng đang chạy rồi dừng.</p>
+            </details>
+            <p id="ctl-st" class="mut small">chờ trạng thái máy chủ…</p>
+            <div id="ctl-warn" hidden></div>
+            <div class="ctl-stop-row">
+              <button type="button" id="ctl-stop" class="khoa" disabled title="STOP" aria-label="STOP"
+                ><svg class="ic" aria-hidden="true"><use href="#i-stop-locked"></use></svg><span id="ctl-stop-text">STOP</span></button>
+              <div class="ctl-ghi">
+                <p id="ctl-lock" class="mut small"></p>
+                <p class="small"><b>Dừng khẩn cấp: công tắc pin</b></p>
+                <p id="ctl-vat" class="err small mot-dong" hidden></p>
+                <p id="vtt-canh" class="err small mot-dong" hidden></p>
+              </div>
+            </div>
+            <div class="ctl-cot">
+              <button type="button" id="ctl-pose" disabled title="Đặt pose tay: pose x y θ">POSE</button>
+              <div class="vtt-hang ctl-pose-o">
+                <label>x (mm)<input type="number" id="ctl-px" autocomplete="off" step="any"></label>
+                <label>y (mm)<input type="number" id="ctl-py" autocomplete="off" step="any"></label>
+                <label>θ (độ)<input type="number" id="ctl-pth" autocomplete="off" min="-180" max="180" step="any"></label>
+              </div>
+              <label class="row" id="ctl-pose-goc-hang" hidden>θ nhanh <select id="ctl-pose-goc"><option value="0">0°</option>
+                <option value="90">90°</option><option value="180">180°</option><option value="-90">−90°</option></select></label>
+              <button type="button" id="ctl-pose-chon" aria-pressed="false" title="Bấm rồi bấm ô trên bản đồ: lấy x, y tâm ô">Chọn ô</button>
+              <div id="ctl-pose-xn" hidden><span id="ctl-pose-hoi" class="small"></span>
+                <div class="ctl-doi"><button type="button" id="ctl-pose-co">Xác nhận</button>
+                  <button type="button" id="ctl-pose-khong">Huỷ</button></div></div>
+              <p id="ctl-pose-note" class="ctl-chu">—</p>
+              <label class="ctl-cho-nhan" for="ctl-cho">Chờ ở mốc (ms) <span id="ctl-cho-dang" data-so="1">—</span></label>
+              <input type="number" id="ctl-cho" min="0" max="2000" step="1" autocomplete="off">
+              <div class="ctl-doi"><button type="button" id="ctl-cho-dat" disabled>Đặt</button>
+                <button type="button" id="ctl-cho-md" disabled>Mặc định</button></div>
+              <p class="ctl-cho-giai">0 = không chờ hiệu chỉnh AprilTag ở mốc; áp dụng từ lượt chạy sau</p>
+              <p id="ctl-cho-note" class="ctl-chu">—</p>
+              <button type="button" id="ctl-pause" disabled title="Tạm dừng xe tại chỗ">PAUSE</button>
+              <button type="button" id="ctl-pick" disabled aria-pressed="false" title="Bật rồi bấm ô để thêm mốc">MỐC</button>
+              <button type="button" id="ctl-loop" disabled aria-pressed="false">LOOP TOUR</button>
+              <p id="ctl-loop-note" class="ctl-chu">—</p>
+              <div id="ctl-vong-row" hidden>
+                <label class="row" title="Từ 2 trở lên">Số vòng <input type="number" id="ctl-vong" min="2" step="1" value="2"
+                  autocomplete="off"></label>
+                <label class="row"><input type="checkbox" id="ctl-lientuc" autocomplete="off"> Lặp liên tục</label>
+              </div>
+              <label class="row" title="Dừng ở mốc / điểm rẽ chưa có POSE: xoay tại chỗ tìm tag trong phạm vi quét"><input
+                type="checkbox" id="ctl-quet" disabled autocomplete="off"> Quét tag khi dừng</label>
+              <label class="ctl-cho-nhan" for="ctl-quet-r" title="Từ tâm xe tới tâm tag">Phạm vi quét (m)</label>
+              <input type="number" id="ctl-quet-r" min="0.3" max="3.0" step="0.1" autocomplete="off" disabled>
+              <div class="ctl-doi"><button type="button" id="ctl-quet-r-dat" disabled>Đặt</button>
+                <button type="button" id="ctl-quet-r-md" disabled>Mặc định</button></div>
+              <p id="ctl-quet-note" class="ctl-chu">—</p>
+            </div>
+            <p id="ctl-msg" class="mut small"></p>
+          </div>
+          <div class="group">
+            <h3>Lộ trình <span class="mut small" title="Tối đa 26 mốc">(≤ 26)</span></h3>
+            <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
+              <p>Bật "MỐC" rồi bấm ô để thêm mốc – chưa gửi gì tới xe. Lộ trình lưu trên Pi.</p>
+              <p>"Xoay": tới mốc rồi quay thêm số độ này (+ = ngược chiều kim đồng hồ, −180…180; 0 = không quay). Chỉ áp dụng khi "Chạy lộ trình", không áp dụng cho "Đi ngay".</p>
+            </details>
+            <p class="mut small">Bật MỐC rồi bấm ô để thêm</p>
+            <ul id="ctl-list"></ul>
+            <div class="btns">
+              <p id="ctl-khung" class="err small" hidden>Khung tuỳ chỉnh: chỉ mô phỏng</p>
+              <div class="ctl-doi ctl-chay"><button type="button" id="ctl-run" disabled>Chạy từ mốc đầu</button>
+                <button type="button" id="ctl-tiep" disabled title="Chưa có chặng dừng">Chạy mốc hiện tại</button></div>
+              <button type="button" id="ctl-cancel" hidden>Huỷ lộ trình</button>
+              <button type="button" id="ctl-clear" disabled>Xoá hết</button>
+            </div>
+            <p id="ctl-td" class="small mot-dong giu-cho" data-so="1"></p>
+            <p id="ctl-route-st" class="small"></p>
+          </div>
+          <div class="group" id="vtt">
+            <h3>Vị trí thực tế</h3>
+            <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
+              <p><b>Đặt</b> gửi lệnh <code>pose x y θ</code> như gõ trong Agvterm (chỉ khi DONE / IDLE / PAUSE, hỏi lại một lần, trong khung chạy). Lộ trình đang chạy: chỉ đặt được lúc PAUSE. Web đang khoá (STOP đỏ) thì không đặt được.</p>
+              <p>Camera đang thấy tag thì POSE kế tiếp có thể kéo pose về chỗ camera thấy, kể cả sau khi đặt tay.</p>
+              <p><b>Đo</b>: Lx, Ly, Rx, Ry = từ mép ngoài lốp trái / phải (chỗ chạm sàn) tới tường −x và tường −y (mm). Lưu vào data/&lt;ngày&gt;/vi_tri_thuc.csv.</p>
+              <p><b>Bảng</b>: sai số so với thước (vi_tri_thuc.csv + do_lo_trinh.csv); hướng tb có dấu. Chỉ để xem, không đổi tham số nào.</p>
+            </details>
+            <p id="vtt-cam-st" class="mut small mot-dong">Camera: —</p>
+            <div class="vtt-hang">
+              <label>x<input type="number" id="vtt-x" autocomplete="off" step="1"></label>
+              <label>y<input type="number" id="vtt-y" autocomplete="off" step="1"></label>
+              <label>θ°<input type="number" id="vtt-th" autocomplete="off" min="-180" max="180" step="0.1"></label>
+            </div>
+            <label class="row" id="vtt-goc-hang" hidden>θ nhanh <select id="vtt-goc"><option value="0">0°</option>
+              <option value="90">90°</option><option value="180">180°</option><option value="-90">−90°</option></select></label>
+            <div class="btns">
+              <button type="button" id="vtt-cam" disabled>Lấy từ camera</button>
+              <button type="button" id="vtt-chon" aria-pressed="false">Chọn ô</button>
+              <button type="button" id="vtt-dat" disabled>Đặt</button>
+            </div>
+            <div class="btns" id="vtt-xn" hidden><span id="vtt-hoi" class="small"></span>
+              <button type="button" id="vtt-co">Xác nhận</button><button type="button" id="vtt-khong">Huỷ</button></div>
+            <p id="vtt-msg" class="mut small"></p>
+            <div class="vtt-hang">
+              <label>Lượt<input type="text" id="vtt-luot" maxlength="20"></label>
+              <label>Hướng mũi<select id="vtt-huong"><option value="0">0°</option><option value="90">90°</option>
+                <option value="180">180°</option><option value="-90">−90°</option></select></label>
+            </div>
+            <div class="vtt-hang vtt-4">
+              <label>Lx<input type="number" id="vtt-Lx" min="0"></label>
+              <label>Ly<input type="number" id="vtt-Ly" min="0"></label>
+              <label>Rx<input type="number" id="vtt-Rx" min="0"></label>
+              <label>Ry<input type="number" id="vtt-Ry" min="0"></label>
+            </div>
+            <div class="vtt-hang"><label>Ghi chú<input type="text" id="vtt-ghi" maxlength="200"></label></div>
+            <div class="btns">
+              <button type="button" id="vtt-luu">Lưu</button>
+              <button type="button" id="vtt-kq-dat" hidden disabled>Đặt pose = thực tế</button>
+            </div>
+            <p id="vtt-kq" class="small"></p>
+            <table id="vtt-tk"></table>
+            <p class="small"><a href="/api/vitri/thong-ke.csv" download>Tải thống kê</a></p>
+          </div>
+        </div>
+
+        <!-- Mô phỏng: chỉ vẽ xe ảo, KHÔNG gửi gì tới ESP (lotrinh_ve.js) -->
+        <div class="panel" data-panel="sim" hidden>
+          <h2>Mô phỏng</h2>
+          <div class="group">
+            <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
+              <p>Xe ảo chạy theo lộ trình, Xoay, số vòng của thẻ Điều khiển. <b>Không gửi gì tới xe.</b> Mô phỏng, thời gian chỉ ước lượng (v 140 mm/s, quay tại chỗ tối đa 1,5 rad/s).</p>
+              <p><b>Chạy</b>: chạy liên tục tới hết lộ trình (theo số vòng). <b>Bước</b>: nhảy ngay tới bước kế tiếp trong danh sách (không chờ thời gian). <b>Dừng</b>: dừng tại vị trí hiện tại.</p>
+            </details>
+            <p class="mut small">Chỉ vẽ xe ảo, không gửi lệnh</p>
+            <p id="sim-khoa" class="small mot-dong"></p>
+            <div class="btns deu">
+              <button type="button" id="sim-chay" class="ic-btn" disabled title="Chạy mô phỏng tới hết lộ trình" aria-label="Chạy mô phỏng"><svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg></button>
+              <button type="button" id="sim-buoc" class="ic-btn" disabled title="Bước kế tiếp (nhảy ngay)" aria-label="Bước kế tiếp"><svg class="ic" aria-hidden="true"><use href="#i-step"></use></svg></button>
+              <button type="button" id="sim-dung" class="ic-btn" disabled title="Dừng tại vị trí hiện tại" aria-label="Dừng mô phỏng"><svg class="ic" aria-hidden="true"><use href="#i-pause"></use></svg></button>
+            </div>
+            <p id="sim-chang" class="small"></p>
+            <p id="sim-tong" class="small"></p>
+          </div>
+          <div class="group">
+            <h3>Danh sách hành động</h3>
+            <p id="sim-vong" class="small"></p>
+            <ol id="sim-ds"></ol>
+          </div>
+        </div>
+      </div></div>
+    </aside>
+  </div>
+
+  <!-- màn hẹp: PAUSE / STOP cố định, ngoài ngăn kéo và hộp hỏi (ctl.js) -->
+  <div id="noi-lenh">
+    <button type="button" id="noi-pause" disabled title="Tạm dừng xe tại chỗ">PAUSE</button>
+    <button type="button" id="noi-stop" disabled
+      title="Gửi STOP và khoá lệnh của web. Không phải dừng khẩn cấp: dùng công tắc pin">STOP</button>
+  </div>
+
+  <!-- ===== Thanh trạng thái dưới ===== -->
+  <div id="status-bar">
+    <span id="cursor-pos">—</span>
+    <span id="cell-info">—</span>
+    <span id="agv-state">—</span>
+    <span class="sep"></span>
+    <span id="live-mode">—</span>
+    <span id="live-pose">pose —</span>
+    <span id="live-batt">—</span>
+    <span id="live-tof">ToF —</span>
+    <span id="live-age">—</span>
+    <span id="live-clients">—</span>
+    <span id="live-tags">—</span>
+    <span id="view-zoom">—</span>
+  </div>
+</div>
+<!-- phủ toàn trang trong lúc ghi bảng tag và chờ agv-loc / Agvtag nạp lại (tags.js) -->
+<div id="tk-busy" role="alert" hidden><div class="spin"></div><p>Đang cập nhật map…</p></div>
+<div id="tag-busy" role="alert" hidden><div class="spin"></div><p id="tag-busy-chu">Đang cập nhật bảng tag…</p></div>
+<script>
+const SIM_MODE = {{ 'true' if sim else 'false' }};
+const O_TOI_DA = {{ o_toi_da }};        // MAX_GRID của firmware (config.h)
+</script>
+<script src="/static_chung/tip.js"></script>
+<script src="/static/icons.js"></script>
+<script src="/static/viewmath.js"></script>
+<script src="/static/theme.js"></script>
+<script src="/static/geom.js"></script>
+<script src="/static/layers.js"></script>
+<script src="/static/shapes.js"></script>
+<script src="/static/map.js"></script>
+<script src="/static/bang_dinh.js"></script>
+<script src="/static/live.js"></script>
+<script src="/static_chung/v4l2panel.js"></script>
+<script src="/static/ui.js"></script>
+<script src="/static/ctl.js"></script>
+<script src="/static/vitri.js"></script>
+<script src="/static/lotrinh_ve.js"></script>
+<script src="/static/tags.js"></script>
+<script src="/static/phong.js"></script>
+</body>
+</html>

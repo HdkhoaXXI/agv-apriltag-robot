@@ -1,0 +1,37 @@
+.pio/
+.vscode/
+__pycache__/
+*.pyc
+docs/bao_cao_tuan/
+*.docx
+~$*.docx
+data/**/calib_poses.html
+data/v4l2/
+export/
+pi_nav/config/apriltag_web_*.yaml
+pi_nav/config/tag_undo.json
+# Log chay may, ban sao luu, goi nen (file .log do luong can giu: git add -f)
+*.log
+*.bak
+*.bak_*
+*.bak.*
+*.tar.gz
+# Cau hinh rieng cua may, khoa, mat khau
+pi_link/restore/
+*netplan*.yaml
+50-cloud-init.yaml
+wpa_supplicant*.conf
+*.nmconnection
+.env
+*.pem
+*.key
+pi_map/cho_on_dinh.local.json
+pi_map/lo_trinh_tien_do.local.json
+# Cau hinh cong cu rieng cua may
+*.local.md
+
+# log do sut ap (tools/power_log.py)
+logs/
+
+# log tu kiem khi khoi dong (may tu sinh)
+data/tu_kiem/

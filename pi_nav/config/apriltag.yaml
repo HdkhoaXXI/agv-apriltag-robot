@@ -1,0 +1,110 @@
+# Cấu hình định vị AprilTag (pi_nav). Mọi cỡ / vị trí / hướng tag và extrinsic camera CHỈ nằm ở đây.
+# BẢN ĐỒ CHÍNH THỨC (quy tắc dự án, PLAN 5.15), hệ trục ROS: gốc (0,0) = điểm xuất phát của xe, hướng +x;
+# x tới trước, y sang trái, z lên, yaw dương ngược chiều kim đồng hồ.
+
+family: tag36h11
+calibration_npz: ~/calibration_logs/calib_run_231026_221520/camera_calibration.npz   # bản đã duyệt (human_verified)
+image_size: [640, 480]            # phải trùng npz và khung hình thực; sai -> từ chối chạy
+
+# BẢN ĐỒ 2026-11-14: gốc (0,0) DỜI CHỖ trên sàn (gốc cũ bị xoá), vùng chạy TRỐNG – không có vật cản.
+# Vùng chạy (m) = cùng số với ESP32_AGV/include/config.h (MAP_X/Y_MIN/MAX_MM); dùng để loại pose ngoài vùng
+# (±0,10 m, như cổng RANGE của firmware ±100 mm) và lập bảng --coverage / --grid.
+map:
+  x_min_m: -1.510                 # biên lập đường; tường thật −1,522 (đo lại 2026-11-19) – giữ 1,510 cho an toàn, N11
+  x_max_m:  1.355                 # TƯỜNG THẬT (đo 2026-11-14)
+  y_min_m: -1.000                 # GIỚI HẠN TẠM – KHÔNG phải tường; mở rộng vùng chạy sau này: sửa ở đây + config.h
+  y_max_m:  1.200                 # GIỚI HẠN PHẦN MỀM, không còn tường ở đây (đổi sa bàn 02/12/2026: tường +y ở 1,208 đã dỡ, tường mới 1,805)
+  y_is_wall: false                # chỉ để ghi chú: biên y là giới hạn tạm (lề an toàn vẫn áp như tường)
+  # Phòng THẬT – CHỈ dùng kiểm tra bảng tag lúc nạp (tag phải nằm trên / sát biên phòng, pháp tuyến chỉ vào phòng).
+  # ID3 nằm trên tường thật y = −1,577 m, xa hơn biên tạm −1,0. Bỏ trống -> lấy bằng vùng chạy.
+  # Số đo phòng 2026-11-19 (vuông góc từ gốc (0,0) tới mặt tường): −x −1522, −y −1577, +x +1355.
+  # ĐỔI SA BÀN 02/12/2026: tường +y cũ ở y = +1,208 ĐÃ DỠ; tường +y mới ở y = +1,805. Ba tường còn lại giữ nguyên.
+  # Vùng chạy phía +y GIỮ y_max_m = 1,200 (firmware không đổi).
+  room_x_min_m: -1.522        # TƯỜNG THẬT (đo lại 2026-11-19, vuông góc từ gốc)
+  room_x_max_m:  1.355        # TƯỜNG THẬT (đo lại 2026-11-19)
+  room_y_min_m: -2.312        # TƯỜNG THẬT (đo lại 2026-11-19, khớp số 2026-11-13)
+  room_y_max_m:  1.805        # TƯỜNG THẬT MỚI (đổi sa bàn 02/12/2026; tường cũ 1,208 đã dỡ)
+  obstacles: []                   # [x_min, x_max, y_min, y_max] – hiện KHÔNG có vật cản; thêm lại khi mở rộng bản đồ
+  cell_m: 0.25                    # ô lưới: i = floor((x+1,51)/0,25), j = floor((y+1,0)/0,25) – như firmware
+  margin_m: 0.20                  # lề an toàn quanh biên / vật cản (MAP_MARGIN_M) – ô vi phạm lề không tính trong --grid
+  view_blockers: []               # chỉ số vật cản CHE tầm nhìn tag khi dự đoán (danh sách vật cản đang rỗng)
+
+# Nguồn ảnh: dịch vụ camlive (KHÔNG mở /dev/video trực tiếp)
+camlive_url: http://127.0.0.1:8081
+
+# T_base_cam: camera so với tâm trục 2 bánh (trên mặt sàn). Camera nhìn theo +x của xe, NGỬA LÊN 11,1°.
+# ĐÃ HIỆU CHUẨN – người dùng chốt 2026-11-21 (bước 9). Tag size giữ 168,5 mm (6 tag không in lại).
+#   x / y / z: ĐO THƯỚC 2026-11-21 (trung điểm trục 2 bánh -> tâm mặt kính; lệch ngang < 2 mm).
+#     Số cũ 2026-11-16 (x 155, z 280, pitch −15°) đã BỎ.
+#   roll / pitch / yaw: TB 4 mẫu "tâm tag ở ĐIỂM CHÍNH" (ID6, ID3, ID5 ×2 – data/2026-11-21), tính với
+#     x / y / z CỐ ĐỊNH theo số đo thước: pitch −11,09° ±0,65°, roll −1,12° ±0,45°, yaw −0,08° ±0,64°.
+#     pitch TRÙNG thước thuỷ −11°. Cách tính + phân tích phần dư: data/2026-11-21/README.md.
+#   Ngửa 11,1° -> chỉ thấy trọn tag khi camera cách tường gắn tag >= ~0,5 m (gần hơn: tag ra khỏi mép TRÊN khung).
+camera_extrinsic:
+  x_m: 0.143    # 03/12: thước tâm cam - tâm trục 143 mm (bỏ số bù 0.096 của 28/11)
+  y_m: 0.000    # giữa thân xe (ĐO THƯỚC 2026-11-21: lệch ngang < 2 mm)
+  z_m: 0.255    # 03/12: TB 3 mẫu tag ID5/ID4/ID3 (0.261/0.233/0.271)
+  roll_deg: 0.7   # 03/12: TB 3 mẫu (+1.4/+0.6/+0.1), phân tán ±0.65°
+  pitch_deg: -14.8 # 03/12: TB 3 mẫu (-14.1/-15.2/-15.0); dương = chúi xuống
+  yaw_deg: 0.0   # dương = lệch sang trái
+
+detector:
+  nthreads: 2
+  quad_decimate: 1.0              # như Camtag
+
+filters:
+  max_hamming: 0
+  min_margin: 30                  # decision_margin tối thiểu
+  max_view_deg: 60                # góc nhìn lệch pháp tuyến tag tối đa
+  max_dist_per_size: 18.0         # khoảng cách tối đa = hệ số × cạnh tag (168,5 mm -> 3,0 m) – TODO đo lại tầm tin cậy
+  max_reproj_px: 2.0              # sai số chiếu lại 4 góc tối đa
+  max_dz_m: 0.20                  # |độ cao tag tính được − z_m cấu hình| tối đa (bắt nhầm cỡ tag / nhầm ID)
+  corner_sigma_px: 0.3            # nhiễu vị trí góc tag giả định (px) để tính độ bất định ±mm / ±°
+  joint_max_rms_px: 8.0           # rms chiếu lại sau tối ưu chung vượt mức này -> bỏ khung (nhầm ID / toạ độ tag sai)
+  conf_ref_mm: 30.0               # độ tin cậy = 1 / (1 + (σ_mm/30)² + (σ_độ/2)²): 0,5 khi 1σ chạm tiêu chí 30 mm / 2°
+  conf_ref_deg: 2.0
+  tag_disagree_mm: 200            # nhiều tag: bỏ tag lệch quá mức này so với trung vị
+  edge_warn_px: 20                # góc tag cách mép khung < mức này -> cảnh báo sắp mất tag (xe quá gần tường)
+  gate_mm: 300                    # cổng ngoại lai so với lần chấp nhận trước
+  gate_deg: 20
+  gate_speed_mm_s: 200            # nới cổng theo thời gian trôi qua (= TEST_MAX_SPEED_MM_S)
+  gate_rate_deg_s: 60
+  gate_accept_after: 3            # >= 3 khung liên tiếp cùng nhất quán -> chấp nhận (xe bị nhấc / trượt)
+
+limits:
+  fps: 2                          # 1..10 (5 -> 2 ngày 18/12/2026: khớp send.max_hz)
+  rss_limit_mb: 400               # RAM tiến trình vượt -> thoát (Pi không có swap)
+  min_avail_mb: 200               # RAM trống hệ thống dưới mức này -> giảm còn 1 fps + cảnh báo
+
+send:
+  sock: ~/agv_link/esp.sock
+  max_hz: 2.5                     # PLAN 3.5: POSE tối đa 2 Hz THỰC TẾ = limits.fps (2); 2.5 chỉ là biên chống lệch nhịp (18/12/2026: max_hz 2.0 + fps 2 chỉ gửi 64 % số lần dò)
+  min_conf: 0.5                   # độ tin cậy tối thiểu để gửi
+  still_v_mm_s: 50                # giai đoạn 1: chỉ gửi khi xe gần đứng yên theo $ODO
+  still_w_mrad_s: 200
+
+# ĐỔI SA BÀN 02/12/2026: tường +y cũ (y = +1,208) đã dỡ, ID6 (85, 1208, 470) GỠ BỎ; thêm ID7 trên tường +y mới
+# (y = +1,805): tâm x = −192, z = 455 (sàn -> tâm ô đen viền ngoài), size 168,5. ID1–ID5 giữ nguyên vị trí.
+# Các ghi chú về ID6 dưới đây là LỊCH SỬ (extrinsic chốt 21/11 được suy từ mẫu có ID6).
+# BẢNG TAG – toạ độ theo GỐC MỚI 2026-11-14; x/y pháp tuyến cập nhật theo số đo phòng 2026-11-19
+# (tag dán SÁT tường -> toạ độ pháp tuyến của tag = toạ độ tường); hướng mặt giữ như bản đo 2026-11-13
+# (thước dây; A4 dán đứng, nghiêng < 2°; viền trắng 19 mm).
+# z_mm (sàn -> TÂM ô đen viền ngoài) ĐO TAY LẠI: ID1 443, ID2 478, ID3 464, ID4 465, ID5 481 (19/11);
+# ID6 470 (ĐO LẠI 2026-11-22, chuẩn: sàn -> tâm ô đen viền ngoài; số 485,5 của 21/11 và 510 của 19/11 đều SAI).
+#   Lưu ý: camera_extrinsic (chốt 21/11) suy từ 4 mẫu, trong đó mẫu ID6 tính với z = 485,5 -> roll/pitch của nó
+#   hơi lệch. Người dùng chốt 2026-11-22: KHÔNG hiệu chuẩn lại extrinsic, chờ bài kiểm chứng 3 điểm quyết định.
+# ID1 z = 463 (ĐO LẠI 2026-11-21, chuẩn – số 443 ghi cùng ngày là sai). Với z = 463 thì pitch suy từ ID1 chỉ còn
+# lệch +1,10° so với thước thuỷ (trong ngưỡng ±1,5°, ngang ID5): **ID1 KHÔNG dán nghiêng**, lệch +2,26° trước đây
+# chỉ do z tag sai 20 mm. ID1 đã được NHẬN LẠI vào bộ hiệu chuẩn extrinsic (người dùng chốt 2026-11-21) –
+# không cần --tags để loại nó nữa.
+# size_mm = cạnh VIỀN ĐEN ngoài cùng (trung bình 168,5 mm). x/y/z_mm = tâm tag trên bản đồ (z = cao so với sàn).
+# xt, yt, zt = trục tag trong hệ bản đồ theo quy ước AprilTag (đứng trong phòng nhìn vào tag: xt sang phải,
+# yt xuống dưới, zt đi VÀO tường). R_map_tag = [xt yt zt] (cột) – lúc nạp kiểm tra trực chuẩn và det = +1.
+# Pháp tuyến chỉ vào phòng = −zt. Tag cao hơn camera 170–196 mm (z tag 455…481 – camera 285): xe tới quá gần tường thì tag ra khỏi mép trên khung.
+tags:
+  - {id: 7, size_mm: 168.5, x_mm:   -210, y_mm:   1805, z_mm: 760, xt: [ 1,  0,  0], yt: [ 0,  0, -1], zt: [ 0,  1,  0]}   # tường +y; sửa trên web 2026-12-09 16:25
+  - {id: 1, size_mm: 168.5, x_mm:  -1522, y_mm:   1010, z_mm: 463, xt: [ 0,  1,  0], yt: [ 0,  0, -1], zt: [-1,  0,  0]}   # tường -x; sửa trên web 2026-12-03 23:54
+  - {id: 2, size_mm: 168.5, x_mm:  -1522, y_mm:    -10, z_mm: 429, xt: [ 0,  1,  0], yt: [ 0,  0, -1], zt: [-1,  0,  0]}   # tường -x; sửa trên web 2026-12-04 00:16
+  - {id: 3, size_mm: 168.5, x_mm:   -110, y_mm:  -1577, z_mm: 464, xt: [-1,  0,  0], yt: [ 0,  0, -1], zt: [ 0, -1,  0]}   # tường -y; sửa trên web 2026-12-04 00:36
+  - {id: 4, size_mm: 168.5, x_mm:   1355, y_mm:   -550, z_mm: 465, xt: [ 0, -1,  0], yt: [ 0,  0, -1], zt: [ 1,  0,  0]}   # tường +x; sửa trên web 2026-12-04 00:29
+  - {id: 5, size_mm: 168.5, x_mm:   1355, y_mm:    537, z_mm: 481, xt: [ 0, -1,  0], yt: [ 0,  0, -1], zt: [ 1,  0,  0]}   # tường +x; sửa trên web 2026-12-04 00:19

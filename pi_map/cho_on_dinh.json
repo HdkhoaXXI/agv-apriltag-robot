@@ -1,0 +1,10 @@
+{
+  "_ghi_chu": "Sequencer cho o moc / diem re (ban 1.7.0). Dung yen: |v| <= v_mm_s va |w| <= w_mrad_s lien tuc t_on_ms; sau do cho POSE_FIX SET/BLEND toi da t_max_ms.",
+  "_nguon": "data/2026-11-13 + 2026-11-21 (odom CSV, PWM = 0 qua 0,2 s: v = 0, |w| <= 17,5 mrad/s); t_on = POSE_FIX_STILL_MS 500 ms cua firmware; t_max 3000 -> 1500 (1.8.1): 2 luot 1.7.0 POSE toi sau <= 374 ms hoac khong toi",
+  "v_mm_s": 10,
+  "w_mrad_s": 30,
+  "t_on_ms": 500,
+  "t_max_ms": 1500,
+  "quet_tag": true,
+  "quet_tag_r_m": 1.0
+}

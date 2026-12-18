@@ -1,0 +1,25 @@
+# agv-tag.service: trang chan doan AprilTag (cong 8083). Cai / go: tools/pi_setup/install_web_services.sh
+[Unit]
+Description=AGV Live - xem camera, chan doan AprilTag (cong 8083, doc MJPEG camlive)
+After=agv-link.service camlive.service
+Wants=agv-link.service camlive.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/codes_AGV/pi_nav/tagview
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/pi/codes_AGV/pi_nav/tagview/app.py --port 8083
+Restart=always
+RestartSec=2
+# Nhe: chi xu ly khi co nguoi mo trang; gioi han RAM (Pi khong duoc de tranh chap voi localize)
+# Tu 2026-11-26: --fps mac dinh = 0 = KHONG gioi han (chay theo nhip camlive ~15 fps).
+# Muon gioi han lai thi them --fps N vao ExecStart. App tu dat nice +10 (be_nice) ke ca khi chay tay.
+MemoryMax=400M
+Nice=10
+CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

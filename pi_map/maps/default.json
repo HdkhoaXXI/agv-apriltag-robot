@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "map_format": 2,
+  "name": "Phòng thử mặc định",
+  "created": "2026-12-09T16:25:51",
+  "modified": "2026-12-09T16:25:51",
+  "readonly": true,
+  "bounds": {
+    "x_min_mm": -1510,
+    "x_max_mm": 1355,
+    "y_min_mm": -1000,
+    "y_max_mm": 1200,
+    "x_is_wall": true,
+    "y_is_wall": false
+  },
+  "room": {
+    "x_min_mm": -1522,
+    "x_max_mm": 1355,
+    "y_min_mm": -1577,
+    "y_max_mm": 1805
+  },
+  "layers": [
+    {
+      "id": "hinh_ve",
+      "ten": "Hình vẽ",
+      "hien": true,
+      "bounds": null,
+      "kieu": null,
+      "luoi": false
+    },
+    {
+      "id": "bien_gioi_han",
+      "ten": "Biên giới hạn",
+      "hien": false,
+      "bounds": null,
+      "luoi": false,
+      "kieu": {
+        "nen": null,
+        "khung": null,
+        "net": "dut",
+        "day": 2,
+        "alpha": 1.0,
+        "mau_ngoai": null,
+        "mau_cam": null
+      }
+    },
+    {
+      "id": "dien_tich_chay",
+      "ten": "Diện tích chạy",
+      "hien": true,
+      "bounds": {
+        "x_min_mm": -1510,
+        "x_max_mm": 1355,
+        "y_min_mm": -1000,
+        "y_max_mm": 1200
+      },
+      "kieu": {
+        "nen": null,
+        "khung": null,
+        "net": "lien",
+        "day": 2,
+        "alpha": 0.1,
+        "chan": null,
+        "chan_alpha": 0.25
+      },
+      "luoi": true
+    },
+    {
+      "id": "dien_tich_that",
+      "ten": "Diện tích thật",
+      "hien": true,
+      "bounds": {
+        "x_min_mm": -1522,
+        "x_max_mm": 1355,
+        "y_min_mm": -1577,
+        "y_max_mm": 1805
+      },
+      "kieu": {
+        "nen": null,
+        "khung": null,
+        "net": "dut",
+        "day": 2,
+        "alpha": 0.08
+      },
+      "luoi": false
+    }
+  ],
+  "obstacles": [],
+  "grid": {
+    "cell_mm": 250,
+    "margin_mm": 200,
+    "turn_clear_mm": 350,
+    "cells_x": 11,
+    "cells_y": 8,
+    "classification": [
+      [
+        "blocked",
+        "blocked",
+        "blocked",
+        "blocked",
+        "blocked",
+        "blocked",
+        "blocked",
+        "blocked"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "plan_ok",
+        "no_turn"
+      ],
+      [
+        "blocked",
+        "no_turn",
+        "no_turn",
+        "no_turn",
+        "no_turn",
+        "no_turn",
+        "no_turn",
+        "no_turn"
+      ]
+    ]
+  },
+  "tags": [
+    {
+      "id": 7,
+      "x_mm": -210,
+      "y_mm": 1805,
+      "z_mm": 760,
+      "size_mm": 168.5,
+      "zt": [
+        0,
+        1,
+        0
+      ],
+      "yaw_deg": -90.0
+    },
+    {
+      "id": 1,
+      "x_mm": -1522,
+      "y_mm": 1010,
+      "z_mm": 463,
+      "size_mm": 168.5,
+      "zt": [
+        -1,
+        0,
+        0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "id": 2,
+      "x_mm": -1522,
+      "y_mm": -10,
+      "z_mm": 429,
+      "size_mm": 168.5,
+      "zt": [
+        -1,
+        0,
+        0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "id": 3,
+      "x_mm": -110,
+      "y_mm": -1577,
+      "z_mm": 464,
+      "size_mm": 168.5,
+      "zt": [
+        0,
+        -1,
+        0
+      ],
+      "yaw_deg": 90.0
+    },
+    {
+      "id": 4,
+      "x_mm": 1355,
+      "y_mm": -550,
+      "z_mm": 465,
+      "size_mm": 168.5,
+      "zt": [
+        1,
+        0,
+        0
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": 5,
+      "x_mm": 1355,
+      "y_mm": 537,
+      "z_mm": 481,
+      "size_mm": 168.5,
+      "zt": [
+        1,
+        0,
+        0
+      ],
+      "yaw_deg": 180.0
+    }
+  ],
+  "camera_extrinsic": {
+    "x_m": 0.143,
+    "y_m": 0.0,
+    "z_m": 0.255,
+    "pitch_deg": -14.8,
+    "yaw_deg": 0.0
+  },
+  "origin": {
+    "x_mm": 0,
+    "y_mm": 0,
+    "th_deg": 0
+  },
+  "source": {
+    "config_h": "ESP32_AGV/include/config.h",
+    "apriltag_yaml": "pi_nav/config/apriltag.yaml"
+  }
+}

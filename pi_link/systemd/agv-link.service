@@ -1,0 +1,20 @@
+[Unit]
+Description=agv-link: ket noi UART Pi <-> ESP32 (USB / GPIO14-15)
+After=systemd-udev-settle.service local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=pi
+Group=pi
+SupplementaryGroups=dialout
+ExecStart=/usr/bin/python3 /home/pi/codes_AGV/pi_link/bin/agvlink run
+Restart=always
+RestartSec=2
+# daemon gui WATCHDOG=1 moi 2 s; treo qua 10 s -> systemd giet va khoi dong lai
+WatchdogSec=10
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

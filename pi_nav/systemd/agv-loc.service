@@ -1,0 +1,28 @@
+# agv-loc.service: dinh vi AprilTag (localize.py --send) - GUI POSE THAT xuong ESP32.
+# Tu chay khi Pi khoi dong (nguoi dung duyet 03/12/2026 11:10, thay luat "agv-loc khong tu chay khi bat may").
+# Cai / go: tools/pi_setup/install_web_services.sh (nguoi dung tu chay). Tat: sudo systemctl stop agv-loc
+# Wants=agv-link: MOI lan dich vu nay (re)start thi agv-link cung duoc bat - dung no truoc khi nap code.
+[Unit]
+Description=agv-loc: dinh vi AprilTag -> POSE (localize.py --send)
+After=agv-link.service camlive.service
+Wants=agv-link.service camlive.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/codes_AGV/pi_nav
+Environment=PYTHONUNBUFFERED=1
+# Cho camlive tra loi HTTP (toi da ~30 lan). After= chi dam bao THU TU khoi dong, khong dam bao san sang.
+# Cong 8081 = camlive_url trong pi_nav/config/apriltag.yaml.
+ExecStartPre=/bin/sh -c 'i=0; until /usr/bin/curl -fsS -m 2 -o /dev/null http://127.0.0.1:8081/api/status; do i=$$((i+1)); [ $$i -ge 30 ] && exit 1; sleep 1; done'
+ExecStart=/usr/bin/python3 /home/pi/codes_AGV/pi_nav/localize.py --send
+# SIGINT -> localize.py dong esp.sock tu te (nhu Ctrl+C)
+KillSignal=SIGINT
+Restart=always
+RestartSec=2
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

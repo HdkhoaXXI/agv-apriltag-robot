@@ -1,0 +1,3 @@
+# /etc/sudoers.d/agv-loc  (chu so huu root:root, quyen 0440) - CAI THU CONG, kiem bang: visudo -cf <file>
+# Tai khoan chay tagview duoc chay DUNG MOT lenh, khong mat khau. Khong stop / restart / disable.
+pi ALL=(root) NOPASSWD: /usr/bin/systemctl start agv-loc.service

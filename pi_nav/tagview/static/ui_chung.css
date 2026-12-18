@@ -1,0 +1,18 @@
+/* Chuẩn UI dùng chung AGV Map + Agvtag (docs/UI_GUIDE.md). Một bản duy nhất; pi_map nạp qua /static_chung.
+   Màu lấy từ token của từng trang (--card của AGV Map, --panel của Agvtag). */
+:root {
+  --o-so: 84px;          /* ô số: đủ "-1577", "-180.0" */
+  --o-so-gon: 76px;      /* ô số trong menu gọn: đủ "1000" */
+  --tip-rong: 320px;
+}
+.tip-noi {
+  position: fixed; z-index: 1000; left: 0; top: 0; box-sizing: border-box; pointer-events: none;
+  width: max-content; max-width: min(var(--tip-rong), calc(100vw - 8px));
+  max-height: calc(100vh - 8px); overflow: hidden; margin: 0; padding: 6px 8px;
+  font-size: 12px; line-height: 1.35; font-weight: 400; text-align: left; white-space: pre-line;
+  color: var(--fg); background: var(--card, var(--panel)); border: 1px solid var(--line); border-radius: 6px;
+}
+.tip-noi[hidden] { display: none !important; }
+/* dòng cảnh báo / trạng thái một dòng: giữ chỗ cả khi trống để không đẩy nút bên dưới */
+.giu-cho { height: 1.35em; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.giu-cho[hidden] { display: block !important; visibility: hidden; }
