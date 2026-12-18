@@ -59,9 +59,9 @@ More detail (Vietnamese): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), release 
 | AprilTag lateral error | about 10–41 mm depending on the tag |
 
 <p align="center">
-  <img src="media/pid_step.png" width="32%" alt="PID step response">
-  <img src="media/odometry_square.png" width="32%" alt="Odometry square test">
-  <img src="media/nav_goto.png" width="32%" alt="Go-to-goal run">
+  <img src="media/pid_step_en.png" width="32%" alt="PID step response">
+  <img src="media/odometry_square_en.png" width="32%" alt="Odometry square test">
+  <img src="media/nav_goto_en.png" width="32%" alt="Go-to-goal run">
 </p>
 
 ## Where to look in the code
