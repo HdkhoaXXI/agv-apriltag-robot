@@ -7,6 +7,8 @@ Module này chỉ:
     MỌI tag, kể cả tag bị loại (localize chỉ giữ góc của tag được nhận);
   - dịch mã loại của localize ('margin', 'nghieng', ...) thành câu có số đo + ngưỡng (`reason_text`) và liệt kê
     thêm các ngưỡng KHÁC cũng bị vượt (`all_violations`, chỉ để hiển thị – không đổi kết quả của localize);
+  - chỉ ra tag mà trang NHẬN nhưng dịch vụ gửi POSE sẽ LOẠI (`dich_vu_bo` – trang chạy `lenient=True` nên
+    nới tầm / cạnh tag / mép khung so với `localize.py --send`);
   - chiếu 3 trục tag (`axes_uv`), suy vị trí CAMERA trong phòng từ 1 tag (`camera_pose_from_tag`);
   - thống kê phơi sáng (`exposure_stats`, `region_stats`) và vẽ overlay (`draw_overlay`).
 """
@@ -151,6 +153,20 @@ def all_violations(o, filters, tag):
     if "order" in o and o["order"] is None:
         out.append("xoay_45")
     return out
+
+
+# Ngưỡng mà DỊCH VỤ định vị (`localize.py --send`) áp, nhưng trang chẩn đoán KHÔNG áp vì gọi pipeline với
+# `lenient=True` (xem `localize._solve_tag`). Vì thế một tag "ĐẠT" trên trang vẫn có thể bị dịch vụ loại –
+# đúng tình huống 22/12/2026: ID2 ở 1,89 m hiện pose trên trang nhưng agv-loc ghi `bo:xa`, không gửi POSE nào.
+LENIENT_BO = ("cat_mep", "nho", "gan", "xa")
+
+
+def dich_vu_bo(o, filters, tag):
+    """Mã lọc khiến DỊCH VỤ gửi POSE loại tag này trong khi trang (lenient) vẫn nhận.
+    [] = dịch vụ cũng nhận, hoặc tag đã bị chính trang loại (đã có lý do riêng). Chỉ hiển thị."""
+    if tag is None or "reject" in o:
+        return []
+    return [v for v in all_violations(o, filters, tag) if v in LENIENT_BO]
 
 
 # ------------------------------------------------------------------------- tâm tag ↔ điểm chính (cx, cy)
@@ -408,6 +424,9 @@ def describe(loc, cfg, und, res, dets, robot=None):
         row["reason_short"], row["reason"] = reason_text(o, f, tag, res)
         row["also"] = [] if tag is None else [v for v in all_violations(o, f, tag) if v != o.get("reject")]
         row["also_text"] = [reason_text({**o, "reject": v}, f, tag)[1] for v in row["also"]]
+        # Tag trang NHẬN nhưng dịch vụ gửi POSE sẽ loại (trang chạy lenient=True) – chỉ hiển thị.
+        row["dich_vu_bo"] = dich_vu_bo(o, f, tag)
+        row["dich_vu_bo_text"] = [reason_text({**o, "reject": v}, f, tag)[1] for v in row["dich_vu_bo"]]
         row["edge_warn"] = (row["edge_px"] is not None and row["edge_px"] < f["edge_warn_px"])
         ctr = tag_center_uv(corners)                      # tâm tag (giao 2 đường chéo) + lệch so với (cx, cy)
         off = None if ctr is None else (ctr[0] - cx0, ctr[1] - cy0)
@@ -445,7 +464,9 @@ def describe(loc, cfg, und, res, dets, robot=None):
     out = {"tags": tags_out, "n_det": len(dets), "n_used": res["n_used"], "pose": None, "camera": None,
            "conf": _f(res["conf"], 3), "rms": _f(res["rms"], 2), "sig_mm": _f(res["sig_mm"], 0),
            "sig_deg": _f(res["sig_deg"], 1), "amb": bool(res["amb"]), "exposure": _exp,
-           "principal": [round(cx0, 2), round(cy0, 2)], "center_tol_px": CENTER_TOL_PX}
+           "principal": [round(cx0, 2), round(cy0, 2)], "center_tol_px": CENTER_TOL_PX,
+           # số tag mà DỊCH VỤ gửi POSE cũng nhận; 0 = pose dưới đây chỉ để chẩn đoán, dịch vụ không gửi gì
+           "n_dich_vu": sum(1 for t in tags_out if t["accepted"] and not t.get("dich_vu_bo"))}
     if res["pose"] is not None:
         x, y, th = res["pose"]
         out["pose"] = {"x": round(x, 4), "y": round(y, 4), "yaw": round(math.degrees(th), 2)}

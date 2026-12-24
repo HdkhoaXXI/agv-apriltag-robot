@@ -16,6 +16,7 @@ from pathlib import Path
 
 import test_lap_duong as ld            # đặt đường dẫn + hàng rào phần cứng  # noqa: F401
 import app as webapp
+import quyen_thu
 import ctl_lotrinh
 import esp_ctl
 import esp_frames
@@ -262,7 +263,7 @@ class TestVatCanChiPiNe(unittest.TestCase):
         self.addCleanup(setattr, webapp.map_store, "USER_DIR", cu)
         webapp.PHONG_FILE = str(Path(self.d.name) / "config_room.h")
         self.addCleanup(setattr, webapp, "PHONG_FILE", None)
-        self.cl = webapp.app.test_client()
+        self.cl = quyen_thu.may()
 
     def _xuat(self):
         j = self.cl.post("/api/phong/xuat", json={"ten": "lab"}).get_json()
@@ -321,7 +322,7 @@ class TestApi(unittest.TestCase):
         self.addCleanup(setattr, webapp, "PHONG_FILE", None)
         webapp.KHO_FW = str(Path(self.d.name) / "kho")
         self.addCleanup(setattr, webapp, "KHO_FW", None)
-        self.cl = webapp.app.test_client()
+        self.cl = quyen_thu.may()
 
     def test_ban_do_ten_co_dau_xuat_duoc_header_ascii(self):
         tep = "phòng_thử_mặc_định_sao.json"

@@ -97,7 +97,7 @@ class TestTrangJs(unittest.TestCase):
                 c.eval(fh.read())
         j = lambda e: json.loads(c.eval("JSON.stringify(%s)" % e))
         self.assertEqual(j("__els['cal-tags'].children.map(function (b) { return [b.textContent, b.className || '']; })"),
-                         [["Tag 5", ""], ["a", "moc"]])
+                         [["Tag 5", ""], ["a", "moc"], ["Tự do", "moc"]])
         c.eval("__els['cal-tags'].children[1].onclick()")
         self.assertIn("<td>1983</td><td>1952</td><td>1791</td><td>1952</td>", j("__els['pl-kv'].innerHTML"))
         self.assertIn("bánh trái phía +x", j("__els['pl-kv'].innerHTML"))
@@ -198,6 +198,11 @@ class TestApi(unittest.TestCase):
         body = {"diem": "a", "Lx": 1, "Ly": 2, "Rx": 3, "Ry": 4, "rong": 192, "o_i": 1, "o_j": 1}
         self.assertEqual(self.c.post("/api/place/save", json=body).status_code, 409)      # mốc đã đổi
         self.assertFalse(os.path.exists(tv.S.data_root))
+
+class TestCssHidden(unittest.TestCase):
+    def test_pl_hang_hidden_khong_bi_flex_de(self):
+        css = open(os.path.join(TV, "static", "tagview.css"), encoding="utf-8").read()
+        self.assertRegex(css, r"\.pl-hang\[hidden\][^{]*\{\s*display:\s*none")
 
 
 if __name__ == "__main__":

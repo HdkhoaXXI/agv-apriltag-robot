@@ -25,7 +25,9 @@ de ESP co dien khi Pi tat (bat Pi truoc, tat Pi sau).
 BAUD NAP mac dinh 115200 (ban 5.20, truoc la 460800 roi lui 115200): suon len cua tin hieu qua
 pull-up 10 kom cua module co hang so thoi gian ~0,5 us, so voi bit time 2,17 us o 460800 la qua cham;
 o 115200 bit time 8,68 us - thua bien. Co `--baud-fast` (thu 460800 roi lui) DA BO 2026-12-09:
-chua lan nao duoc dung tu khi ban 5.20 chot 115200 - muon doi baud thi sua BAUDS o duoi.
+chua lan nao duoc dung tu khi ban 5.20 chot 115200. TU 2026-12-20 baud mac dinh la
+BAUD_NAP_MAC_DINH (do bang tools/baud_soak.py), doi duoc bang `flash_baud` trong pi_link/config.ini
+hoac co `--baud <n>`; bauds_nap() la CHO DUY NHAT sinh danh sach baud.
 
 Trinh tu duong GPIO (KHONG DOI o ban 5.20, chi doi so chan; moi nhanh loi / Ctrl+C deu nha chan +
 chay lai agv-link - xem run_gpio()):
@@ -36,15 +38,21 @@ chay lai agv-link - xem run_gpio()):
        -> cho 50 ms -> `read_mac` XAC NHAN da vao DOWNLOAD (chua vao thi len bac dai hon)
        (do 22:00 ngay 28/11: bac 2000 va 3000 ms deu ra "Invalid head of packet (0x24)" = ESP VAN
         CHAY APP; bac 5000 ms chi DAT NHO NGUOI DUNG NHAN NUT EN TAY -> xem --en-manual)
+       -> het thang: Pi giu IO0 LOW, nha EN, roi THEO DOI UART toi da 60 s de TU BIET nguoi dung da
+          bam nut EN (banner bootloader). KHONG bao gio cho go phim: het gio -> rc = 5.
     -> esptool (cong UART4, --before no_reset --after no_reset, 115200)
-    -> RESET CUOI (esp_boot.reset_and_verify): mo cong + xa bo dem -> IO0 nha (INPUT pull-up)
-       -> EN LOW >= 100 ms -> tha EN
+    -> RESET CUOI (esp_boot.reset_and_verify): IO0 nha (INPUT pull-up) + DOC LAI muc that o chan
+       (tu 2026-12-20, `io0_cao_gate`: IO0 phai o muc CAO TRUOC khi nha EN - con LOW thi canh bao
+        ro, vi ESP lay mau IO0 luc het reset se vao lai DOWNLOAD va IM LANG)
+       -> mo cong + xa bo dem -> EN LOW >= 100 ms -> tha EN
        -> giu IO0 HIGH them 300 ms -> nha IO0; roi doc log khoi dong tren cong UART4 1,5 s
        (dong "rst:.../boot:0x.." cua ROM + dong $BOOT cua firmware). DOWNLOAD (boot:0x3), im lang,
        hoac khung cua phien DANG CHAY (t_ms lon, khong co $BOOT) -> nhay EN lai voi XUNG DAI HON
        (500 -> 1000 -> 2000 ms; `--en-pulse <ms>` de ep mot do dai cho CA HAI buoc). So do 28/11:
        xung 100 ms KHONG reset duoc ESP VE APP, trong khi `--hold-en` (giu lau) thi duoc va VOM tai
        ESP_EN = 0,21 V. Vay hai buoc can hai do dai nguoc nhau - khong gop lam mot.
+       Het thang ma van khong reset duoc -> nha EN ve INPUT roi THEO DOI UART toi da 60 s de tu biet
+       nguoi dung da bam nut EN ($BOOT / rst:0x..). Khong hoi Enter; het gio -> KHONG DAT (rc = 3/4).
     -> `--reset-only` (tu ban 1.1.0): DAT chi khi co BANG CHUNG VUA BOOT. agv-link len PROTO khong
        phai bang chung - mot phien cu dang chay cung len PROTO (loi 1 ngay 2026-11-28).
     -> EN/IO0 ve INPUT keo len -> start agv-link -> cho PROTO.
@@ -63,11 +71,38 @@ import subprocess
 import sys
 import time
 
-# Ban 5.20: nap o 115200 (xem dau file). Nhieu baud trong tuple = thang lui (thu lan luot);
-# tu 2026-12-09 chi con MOT baud, va co `--baud-fast` da bo.
-BAUDS = (115200,)
+# ---------------------------------------------------------------- BAUD NAP (MOT CHO DUY NHAT)
+# Nhieu baud trong tuple = thang lui (thu lan luot). Gia tri nay la MAC DINH CUA CODE; `pi_link/config.ini`
+# ghi de duoc bang khoa `flash_baud` trong muc [gpio] (doc qua agvlink.config), va `--baud <n>` ghi de
+# tiep tren dong lenh. KHONG viet so baud o bat ky cho nao khac.
+#
+# 2026-12-20 (nguoi dung yeu cau): nang 115200 -> 921600 theo SO DO, thay cho phep TINH cu.
+# Lich su: ban 5.20 ha 460800 -> 115200 bang uoc luong suon len qua pull-up 10 kom (muc 13.7); hai lan
+# 460800 that bai ngay 18/11 (muc 11) deu that bai LUON O 115200 nen khong phai bang chung ve baud.
+# So do that: `ESP32_AGV/tools/baud_soak.py` ngay 20/12 (data/2026-12-20/baud_soak/README.md):
+# 7 nac tu 115200 den 2000000, hai chieu, 3 luot/nac = 42/42 DAT, KHONG nac nao loi.
+# VI SAO CHON 921600 CHU KHONG PHAI 2000000 (nac cao nhat da thu):
+#   chieu GHI bao hoa tu 921600 tro len - 6,7 / 6,8 / 6,9 s o 921600 / 1500000 / 2000000, tuc nut co
+#   chai da roi khoi UART sang xoa-ghi flash + nen + CPU cua Pi. Len cao hon KHONG nhanh hon mot giay
+#   nao, chi bot le an toan tren mot duong day da co tien su "trang thai bien". 921600 la DAU GOI cua
+#   duong cong, va con 3 nac DA THU TOT o tren lam le.
+# Diem quan trong ve esptool v4.11: voi `--before no_reset` thi no LUON bat tay o 115200 roi moi
+# `change_baud()` cho phan truyen khoi, nen baud cao khong anh huong buoc dong bo.
+BAUD_LUI = 115200                  # luoi an toan: baud da chay suot tu ban 5.20
+BAUD_NAP_MAC_DINH = 921600
+BAUDS = (BAUD_NAP_MAC_DINH, BAUD_LUI)   # thang lui mac dinh; bauds_nap() moi la noi quyet dinh that
+PROTO_POLL_S = 0.25                # nhip hoi `agvlink status` khi cho PROTO (TRAN van PROTO_TIMEOUT_S)
+DICH_VU_POLL_S = 0.2               # nhip doc lai `is-active` sau khi stop 4 dich vu
 USB_GLOB = "/dev/serial/by-id/*CP210*"
 SERVICE = "agv-link"
+# Dich vu web / dinh vi: CA BA deu `Wants=agv-link.service` + `Restart=always` (pi_map/systemd/agv-map.service,
+# pi_nav/tagview/systemd/agv-tag.service, pi_nav/systemd/agv-loc.service). Mot lan chung (re)start giua luc nap la
+# agv-link bi KEO DAY -> mo cong serial, va voi `esp_reset_gpio = yes` thi daemon cung nhay EN/IO0 theo trinh tu
+# rieng => hai tien trinh cung lai GPIO22/17. Trieu chung 20/12/2026: reset ve app IM_LANG o ca bac 5 s, phai bam
+# nut EN tay (agv-map hom do co restart that luc 15:18:47 vi SEGV). Quy trinh nap da bat buoc dung ba dich vu nay
+# truoc khi nap, nhung script khong tu lam va khong kiem -> tu 20/12/2026 lam o day.
+SERVICES_WEB = ("agv-loc", "agv-map", "agv-tag")
+SERVICES_ALL = SERVICES_WEB + (SERVICE,)      # THU TU DUNG: web truoc (het duong keo day), agv-link sau
 # 60 s (2026-12-16): agv-link thuc te len PROTO sau ~28-30 s (flash-lock + mo cong + on dinh); 25 s bao KHONG DAT gia.
 PROTO_TIMEOUT_S = 60.0
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # ~/codes_AGV
@@ -114,6 +149,17 @@ def _load_cfg():
     GPIO_PORT_TEXT = GPIO_PORT or "<cong UART4: CHUA TIM DUOC>"
 
 
+def bauds_nap(baud=None):
+    """Thang baud cua esptool: `--baud` > `flash_baud` trong config.ini > BAUD_NAP_MAC_DINH.
+
+    Luon ket thuc bang 115200 lam LUOI AN TOAN (thang lui): mot baud cao that bai thi van nap duoc
+    bang baud da chay suot tu ban 5.20. Day la CHO DUY NHAT sinh ra danh sach baud.
+    """
+    chon = baud or (getattr(_CFG, "flash_baud", 0) if _CFG is not None else 0) or BAUD_NAP_MAC_DINH
+    chon = int(chon)
+    return (chon,) if chon == BAUD_LUI else (chon, BAUD_LUI)
+
+
 # Gia tri khoi dau (de import module khong phu thuoc thu tu dinh nghia); _load_cfg() ghi de o cuoi file.
 PINS = gpiomux.DEFAULT_PINS
 PIN_EN = PINS.en                   # Pi-GPIO22 -> R52 (0 om) -> ESP_EN   (LOW = giu reset)
@@ -129,6 +175,21 @@ BOOT_READ_S = esp_boot.BOOT_READ_S # doc log khoi dong sau khi nhay EN
 BOOT_RETRY_MAX = esp_boot.BOOT_RETRY_MAX
 SETTLE_S = 0.05                    # cho ROM bootloader san sang truoc khi esptool noi
 PROBE_BAUD = 115200               # baud cua lenh DOC NHE kiem tra da vao DOWNLOAD (khong nap)
+
+# ---------------------------------------------------------------- CHO NGUOI DUNG BAM NUT EN
+# Yeu cau nguoi dung 2026-12-20: sau khi go `y` thi KHONG duoc hoi gi nua. Truoc day che do EN tay
+# dung `input()` ("bam Enter") - do la mot cho DUNG CHO NGUOI GO PHIM, va khi chay khong co tty thi
+# phai bo han che do do. Nay thay bang: Pi THEO DOI UART va TU PHAT HIEN nguoi dung da bam nut EN
+#   - thay banner bootloader ("waiting for download" / boot:0x3) -> nap tiep ngay;
+#   - thay khung app / `$BOOT` (duong reset cuoi)                -> coi nhu da ve app;
+#   - het gio                                                    -> bao loi ro, rc khac 0, KHONG treo.
+EN_TAY_TIMEOUT_S = 60.0            # toi da cho nguoi dung bam nut EN
+EN_TAY_LAT_S = 0.2                 # moi lat doc UART bay nhieu giay (cong giu MO suot ca lan cho)
+EN_TAY_NHAC_S = 10.0               # nhac lai "con bao nhieu giay" moi bay nhieu giay
+# Lop TRONG (manual_download / final_reset / gpio_sequence) mac dinh 0 = KHONG cho tay: nho vay test
+# don vi khong bao gio mo cong serial that (quy tac "TEST KHONG DUOC CHAM PHAN CUNG"). run_gpio va
+# main() moi la noi truyen EN_TAY_TIMEOUT_S that su - cung kieu nhu `remember` (mac dinh None).
+CHO_TAY_MAC_DINH_S = 0.0
 EspPins = esp_boot.EspPins         # boc gpiomux: 4 chan cua bo (ban 5.20: 8/9/17/22)
 
 
@@ -443,13 +504,19 @@ def _probe_result(v):
     return int(v), ""
 
 
-def systemctl(runner, action):
-    return runner(["sudo", "systemctl", action, SERVICE])
+def systemctl(runner, action, service=SERVICE):
+    return runner(["sudo", "systemctl", action, service])
 
 
-def service_active():
-    r = subprocess.run(["systemctl", "is-active", SERVICE], capture_output=True, text=True)
-    return r.stdout.strip() == "active"
+def service_active(service=SERVICE):
+    """True khi unit dang chay (ke ca `activating` - no sap mo cong / sap lai chan)."""
+    r = subprocess.run(["systemctl", "is-active", service], capture_output=True, text=True)
+    return r.stdout.strip() in ("active", "activating", "reloading")
+
+
+def services_active(names=SERVICES_ALL, is_active=service_active):
+    """Ten cac unit dang chay, THEO DUNG thu tu `names`. Unit chua cai -> `is-active` tra `inactive`/`unknown`."""
+    return [n for n in names if is_active(n)]
 
 
 def link_status():
@@ -462,22 +529,141 @@ def link_status():
     return st if isinstance(st, dict) and "error" not in st else None
 
 
-def wait_proto(status_fn=link_status, timeout=PROTO_TIMEOUT_S, sleep=time.sleep, now=time.monotonic):
-    """Cho agv-link bao state UP + mode PROTO. Tra ve (True, st) | (False, st_cuoi)."""
+def wait_proto(status_fn=link_status, timeout=PROTO_TIMEOUT_S, sleep=time.sleep, now=time.monotonic,
+               nhip=PROTO_POLL_S):
+    """Cho agv-link bao state UP + mode PROTO. Tra ve (True, st) | (False, st_cuoi).
+
+    TRAN giu nguyen `PROTO_TIMEOUT_S`; chi nhip hoi ngan lai (2026-12-20): truoc day hoi 1 s/lan nen
+    trung binh phi 0,5 s sau khi agv-link DA len PROTO. `status_fn` chi doc `status.json`, khong mo
+    cong serial, nen hoi day hon khong ton gi.
+    """
     t0 = now()
     st = None
-    while now() - t0 < timeout:
+    while True:
         st = status_fn()
         if st and st.get("state") == "UP" and st.get("mode") == "PROTO":
             return True, st
-        sleep(1.0)
-    return False, st
+        if now() - t0 >= timeout:
+            return False, st
+        sleep(nhip)
 
 
 # ---------------------------------------------------------------- trinh tu
 
+def doc_uart_lat(port=None, logf=None):
+    """Tra ve (doc, dong): `doc()` doc MOT LAT ngan tren cong UART (cong giu mo giua cac lat).
+
+    Dung cho `cho_bam_en()`: phai doc lien tuc hang chuc giay ma khong bo mat byte nao, nen cong
+    duoc mo MOT LAN roi doc tung lat `EN_TAY_LAT_S`. `ping_at = None` -> KHONG gui `$PING` nao
+    (dang cho nguoi dung bam EN, co the ESP dang o ROM bootloader - gui gi vao do cung vo nghia).
+    `dong()` PHAI duoc goi truoc khi chay esptool / start lai agv-link (mot tien trinh / mot cong).
+    """
+    rdr = esp_boot.BootLogReader(port or GPIO_PORT, seconds=EN_TAY_LAT_S, ping_at=None,
+                                 log=logf or err)
+    rdr.before_reset()              # mo cong + xa byte cu (rac cua esptool o baud khac)
+    return (lambda: rdr.read(EN_TAY_LAT_S)), rdr.close
+
+
+def cho_bam_en(doc, nhan=(esp_boot.DOWNLOAD,), timeout_s=EN_TAY_TIMEOUT_S, logf=None,
+               clock=time.monotonic, nhac_s=EN_TAY_NHAC_S):
+    """Theo doi UART toi da `timeout_s` giay de PHAT HIEN nguoi dung da bam nut EN tren board.
+
+    KHONG cho go phim (khong `input()`): chi doc UART. `doc()` tra ve chuoi vua doc duoc cua mot lat
+    ngan; cong do nguoi goi mo/dong (xem `doc_uart_lat`). Van ban duoc CONG DON roi phan loai bang
+    `esp_boot.classify_boot` - cong don la co y: truoc khi bam EN thi tren cong dang la khung app cu
+    (t_ms lon -> APP_CHAY), sau khi bam moi co banner ROM / `$BOOT`, va `boot_time_of()` lay t_ms NHO
+    NHAT nen khung moi (t_ms nho) van ket luan duoc VUA_BOOT.
+
+    Tra ve (ket_luan, van_ban, giay). Chi dung lai som khi `ket_luan` nam trong `nhan`; het gio thi
+    tra ve ket luan cuoi cung doc duoc (nguoi goi bao loi) - KHONG BAO GIO treo.
+    """
+    lg = logf or log
+    t0 = clock()
+    buf = ""
+    moc = 0.0
+    kind = esp_boot.IM_LANG
+    while True:
+        try:
+            buf += doc() or ""
+        except Exception as e:      # noqa: BLE001 - doc UART la phu tro, khong duoc nem ra ngoai
+            (logf or err)("loi khi doc UART trong luc cho nut EN: %r" % (e,))
+            return kind, buf, clock() - t0
+        kind = esp_boot.classify_boot(buf)
+        da = clock() - t0
+        if kind in nhan:
+            return kind, buf, da
+        if da >= timeout_s:
+            return kind, buf, da
+        if nhac_s and da >= moc:
+            lg("dang cho nut EN: con %.0f s (doc duoc: %s)"
+               % (max(0.0, timeout_s - da), esp_boot.boot_summary(buf, max_lines=1)))
+            moc = da + nhac_s
+
+
+def io0_cao_gate(pins, logf=None, errf=None):
+    """Tha IO0 len CAO va DOC LAI muc that - goi NGAY TRUOC moi lan nhay EN cua reset cuoi.
+
+    Vi sao (su co 2026-12-20): nap flash rc = 0 nhung ESP ket o bootloader, phai bam EN tay.
+    Trinh tu trong `esp_boot.reset_steps()` VAN la `boot_release` -> `en_low` -> ... -> `en_release`
+    (IO0 duoc tha len CAO truoc khi nha EN, dung nhu yeu cau), nhung truoc day KHONG AI DOC LAI
+    muc that o chan IO0: neu chan van o LOW (chan bi giu / ro xuong GND, nhu GPIO15 ro ~16 kom va
+    GPIO23 ro ~31 kom ngay 18/11) thi ESP lay mau IO0 = LOW luc het reset -> vao lai DOWNLOAD va
+    IM LANG (stub cua esptool khong in gi) - dung trieu chung da gap.
+
+    Ham nay tha IO0 (INPUT + pull-up) roi `wait_level(IO0, 1)`; muc khong len duoc thi BAO RO chu
+    KHONG tu lai OUTPUT HIGH (luat 2026-11-18: lai HIGH qua day 0 om la nguy hiem neu ai do bam nut
+    BOOT). Tra ve (ok, mo_ta). `pins` gia (test) khong co `boot_level` -> bo qua, coi nhu dat.
+    """
+    lg, eg = logf or log, errf or err
+    pins.boot_release()                 # IO0 ve INPUT + pull-up (nhu trinh tu chung)
+    doc = getattr(pins, "boot_level", None)
+    if doc is None:
+        return True, "khong doc duoc muc (ban gia)"
+    try:
+        lev, n, dt = doc(1)
+    except Exception as e:              # noqa: BLE001 - doc muc la phu tro, khong duoc lam do reset
+        eg("khong doc duoc muc chan IO0: %r - van nhay EN" % (e,))
+        return True, "loi doc muc: %r" % (e,)
+    mo_ta = "IO0 = %d sau %.1f ms (%d lan doc)" % (lev, dt * 1000, n)
+    if lev == 1:
+        lg("truoc khi nhay EN: %s - ESP se lay mau IO0 = HIGH -> boot firmware" % mo_ta)
+        return True, mo_ta
+    eg("CANH BAO: %s - IO0 VAN O LOW du da tha len pull-up. ESP se lay mau IO0 = LOW luc het reset "
+       "-> vao lai che do DOWNLOAD (im lang). Kiem chan GPIO%d (ro xuong GND / nut BOOT bi bam / "
+       "day cham HV4 cua module)." % (mo_ta, pins.pins.boot if hasattr(pins, "pins") else PIN_BOOT))
+    return False, mo_ta
+
+
+def cho_reset_tay(pins, doc, timeout_s=EN_TAY_TIMEOUT_S, logf=None, errf=None,
+                  clock=time.monotonic, en_idle_high=False):
+    """Thang xung EN khong an -> cho NGUOI DUNG bam nut EN, tu phat hien qua UART (khong hoi Enter).
+
+    AN TOAN: chan EN cua Pi phai ve INPUT (keo len) TRUOC khi nguoi dung bam nut - nut EN noi EN
+    xuong GND, neu Pi dang lai OUTPUT HIGH (co `en_hold_high`) thi chan Pi bi chap xuong dat
+    (> 16 mA). IO0 phai o muc CAO (nha, keo len) de ESP boot FIRMWARE chu khong vao DOWNLOAD.
+
+    Tra ve (ok, ket_luan, giay). ok = True khi doc duoc bang chung VUA BOOT.
+    """
+    lg, eg = logf or log, errf or err
+    pins.boot_release()             # IO0 len CAO -> bam EN se boot firmware
+    pins.en_release()               # EN ve INPUT keo len -> bam nut an toan
+    lg("EN TAY: chan EN cua Pi da ve INPUT (keo len), IO0 o muc CAO - BAM va NHA nut EN tren board "
+       "(KHONG can bam Enter, toi da %.0f s)." % timeout_s)
+    kind, _txt, giay = cho_bam_en(doc, nhan=(esp_boot.VUA_BOOT,), timeout_s=timeout_s, logf=lg,
+                                  clock=clock)
+    if kind == esp_boot.VUA_BOOT:
+        lg("EN TAY: ESP DA KHOI DONG LAI (%s) sau %.1f s - coi nhu da ve app." % (kind, giay))
+        en_up(pins, en_idle_high)   # tra chan EN ve trang thai cuoi phien (en_hold_high -> HIGH)
+        return True, kind, giay
+    eg("EN TAY: het %.0f s ma KHONG thay ESP khoi dong lai (ket luan cuoi: %s). Khong treo nua - "
+       "bao KHONG DAT." % (timeout_s, kind))
+    en_up(pins, en_idle_high)
+    return False, kind, giay
+
+
 def final_reset(pins, sleeper=time.sleep, reader=None, en_idle_high=False, strict=False,
-                pulse_s=None, steps_s=None, remember=None, info=None):
+                pulse_s=None, steps_s=None, remember=None, info=None,
+                cho_tay_s=CHO_TAY_MAC_DINH_S, doc_tay=None, clock=time.monotonic):
     """Reset cuoi: nhay EN (IO0 nha len pull-up), doc log khoi dong, DOWNLOAD/im lang -> nhay lai.
 
     `strict = True` (`--reset-only`, tu ban 1.1.0): chi DAT khi co bang chung VUA BOOT ($BOOT, hoac
@@ -488,25 +674,59 @@ def final_reset(pins, sleeper=time.sleep, reader=None, en_idle_high=False, stric
     Tu 2026-11-18 (viec mo N8): cong duoc MO TRUOC khi nhay EN va giua cua so doc co gui 1 $PING
     -> khong bo mat log ROM / $BOOT, va firmware im lang (hwtest) van tra loi duoc.
     `reader` (ham tra ve chuoi) chi dung trong test / khi goi tu ngoai.
+
+    Tu 2026-12-20: NGAY TRUOC moi lan nhay EN, `io0_cao_gate()` tha IO0 len CAO va DOC LAI muc that
+    (xem ham do) - khong doi trinh tu chan, chi them mot phep doc + canh bao.
+
+    `cho_tay_s > 0`: het thang xung ma van khong reset duoc -> CHO NGUOI DUNG BAM NUT EN, tu phat
+    hien qua UART (`cho_reset_tay`), khong hoi Enter, het gio thi bao KHONG DAT. Mac dinh o day la 0
+    (xem CHO_TAY_MAC_DINH_S): chi `run_gpio` / `main` moi bat, de test khong mo cong that.
     """
     rdr = None
     if reader is None:
         rdr = esp_boot.BootLogReader(GPIO_PORT, seconds=BOOT_READ_S, log=err)
-        read_fn, before = rdr.read, rdr.before_reset
+        # 2026-12-20: `read_som` thay `read` - cung TRAN BOOT_READ_S, nhung thoat ngay khi da thay
+        # `$BOOT` / dau ROM (thuong ~0,2-0,4 s) thay vi luon ngoi het 1,5 s.
+        read_fn, before = rdr.read_som, rdr.before_reset
     else:
         read_fn, before = reader, None
+    io0 = {"ok": True, "mo_ta": ""}
+
+    def truoc_khi_nhay_en():
+        # 1) IO0 len CAO + doc lai muc  2) xa bo dem cong (lam SAU cung, sat luc nhay EN)
+        io0["ok"], io0["mo_ta"] = io0_cao_gate(pins)
+        if before is not None:
+            before()
+
     try:
         ok, tries = esp_boot.reset_and_verify(
                 pins, read_fn, log=log, sleeper=sleeper, retries=BOOT_RETRY_MAX,
-                before_reset=before, en_idle_high=en_idle_high, strict=strict, pulse_s=pulse_s,
+                before_reset=truoc_khi_nhay_en, en_idle_high=en_idle_high, strict=strict,
+                pulse_s=pulse_s,
                 steps_s=(steps_s if steps_s is not None else esp_boot.EN_PULSE_RESET_STEPS_S))
+        tay = None
+        if not ok and cho_tay_s:
+            # Het thang tu dong -> cho NGUOI DUNG bam nut EN (khong hoi Enter, toi da cho_tay_s giay).
+            doc = doc_tay if doc_tay is not None else (
+                    (lambda: rdr.read(EN_TAY_LAT_S)) if rdr is not None else None)
+            if doc is not None:
+                ok, tay, _giay = cho_reset_tay(pins, doc, timeout_s=cho_tay_s, clock=clock,
+                                               en_idle_high=en_idle_high)
     finally:
         if rdr is not None:
             rdr.close()         # PHAI dong truoc khi start lai agv-link (1 tien trinh / cong)
     if info is not None:
         info["reset_dat"] = bool(ok)
         info["reset_lan"] = len(tries)
-    if ok:
+        info["io0_truoc_en"] = io0["mo_ta"]
+        if tay is not None:
+            info["reset_tay"] = bool(ok)
+    if ok and tay is not None:
+        # DAT nho NGUOI DUNG bam nut EN: bac xung cuoi cung KHONG he an -> khong duoc ghi no vao file
+        # nho bac (lan sau se bat dau tu bac do va lai that bai) - cung luat nhu duong NAP (E3).
+        if remember:
+            remember(esp_boot.RESET, esp_boot.MANUAL)
+    elif ok:
         pw = tries[-1][3] if tries else None
         if pw:
             log("reset ve app: DAT o bac %.0f ms (lan %d/%d)" % (pw * 1000, len(tries), len(tries)))
@@ -519,13 +739,31 @@ def final_reset(pins, sleeper=time.sleep, reader=None, en_idle_high=False, stric
         if esp_boot.APP_CHAY in [k for _, k, _, _ in tries]:
             err("ESP KHONG RESET: doc duoc khung cua phien DANG CHAY (t_ms lon, khong co $BOOT) sau "
                 "%d lan nhay EN - da thu giu EN LOW: %s. Duong EN phia phan cung DA DAT (do 28/11: "
-                "`--hold-en` cho 0,21 V va ESP reset), nen hay thu xung dai hon: `Agvflash "
-                "--reset-only --en-pulse 3000`" % (len(tries), daThu))
+                "`--hold-en` cho 0,21 V va ESP reset), nen hay thu xung dai hon: `%s`"
+                % (len(tries), daThu, goi_y_xung_dai_hon(tries)))
         else:
             err("khong doc duoc log khoi dong sau %d lan nhay EN (%s; da thu %s) - se ket luan theo "
                 "agv-link" % (len(tries), "; ".join("lan %d %s" % (n, k) for n, k, _, _ in tries),
                               daThu))
+        if not io0["ok"]:
+            err("NGHI NGUYEN NHAN: %s truoc lan nhay EN cuoi -> ESP vao lai DOWNLOAD (im lang). "
+                "Xem dong CANH BAO IO0 o tren." % io0["mo_ta"])
+        elif esp_boot.IM_LANG in [k for _, k, _, _ in tries]:
+            err("IO0 da duoc xac nhan o muc CAO truoc khi nha EN (%s), nen IM LANG nghi la ESP "
+                "KHONG he reset (van dang chay stub cua esptool trong DOWNLOAD - stub khong in gi): "
+                "thu `%s`, hoac bam nut EN tay roi `Agvflash --reset-only`."
+                % (io0["mo_ta"], goi_y_xung_dai_hon(tries)))
     return ok
+
+
+def goi_y_xung_dai_hon(tries, buoc_ms=2000.0, toi_da_ms=12000.0):
+    """Lenh goi y khi reset khong an: xung DAI HON bac dai nhat DA THU (khong goi y bac ngan hon).
+
+    Truoc 2026-12-20 cau goi y viet cung `--en-pulse 3000`, trong khi bac da thu co the la 5000 ms
+    -> goi y mot bac NGAN HON cai vua that bai.
+    """
+    da = max([pw * 1000 for _, _, _, pw in tries] or [esp_boot.EN_PULSE_S * 1000])
+    return "Agvflash --reset-only --en-pulse-reset %.0f" % min(da + buoc_ms, toi_da_ms)
 
 
 def enter_download(pins, probe, sleeper=time.sleep, en_idle_high=False, steps_s=None, logf=None,
@@ -569,11 +807,15 @@ def enter_download(pins, probe, sleeper=time.sleep, en_idle_high=False, steps_s=
 
 
 # ---------------------------------------------------------------- E3: EN TAY (nguoi dung nhan nut)
-MANUAL_PROMPT = "NHAN va NHA nut EN tren board, roi bam Enter"
+# 2026-12-20: KHONG CON CHO GO ENTER. Truoc day day la `input("")` - vua treo khi chay khong co tty,
+# vua trai yeu cau "tu dong hoan toan sau khi go y". Nay Pi THEO DOI UART va tu biet nguoi dung da
+# bam nut EN (banner ROM "waiting for download"), roi xac nhan lai bang `read_mac` nhu moi khi.
+MANUAL_PROMPT = "BAM va NHA nut EN tren board (KHONG can bam Enter)"
 
 
-def manual_download(pins, probe, sleeper=time.sleep, logf=None, prompt=None, gate=None):
-    """E3: vao DOWNLOAD bang cach NGUOI DUNG NHAN NUT EN tren board (Pi chi giu IO0 LOW).
+def manual_download(pins, probe, sleeper=time.sleep, logf=None, gate=None,
+                    cho_tay_s=CHO_TAY_MAC_DINH_S, doc_tay=None, clock=time.monotonic):
+    """E3: vao DOWNLOAD bang cach NGUOI DUNG BAM NUT EN tren board (Pi chi giu IO0 LOW).
 
     Can thiet vi so do 22:00 ngay 28/11: bac EN 2000 va 3000 ms deu KHONG reset duoc chip
     (read_mac doc ra 0x24 = app dang chay), bac 5000 ms chi DAT NHO NGUOI DUNG NHAN EN TAY.
@@ -582,20 +824,37 @@ def manual_download(pins, probe, sleeper=time.sleep, logf=None, prompt=None, gat
     Pi lai OUTPUT HIGH (co `en_hold_high`) ma nguoi dung bam nut EN (noi EN xuong GND) thi chan Pi
     bi chap xuong dat - dong vuot 16 mA. IO0 phai GIU LOW suot luc do: ESP doc IO0 luc het reset.
 
+    `cho_tay_s > 0`: theo doi UART toi da bay nhieu giay de thay banner bootloader (`cho_bam_en`),
+    cong duoc DONG LAI truoc khi chay `probe()` - mot tien trinh moi duoc giu cong. Het gio van chay
+    `probe()` dung MOT lan: ROM bootloader im lang, nguoi dung co the da bam EN truoc khi cua so cho
+    mo ra, va `read_mac` la phep DOC (khong ghi, khong xoa) nen thu la an toan.
+    `cho_tay_s = 0` (mac dinh cua lop trong, xem CHO_TAY_MAC_DINH_S): khong theo doi, chi probe ngay.
+
     Tra ve (ok, rc, ket_luan_E2).
     """
     lg = logf or log
-    ask = prompt or input
     pins.uart_gpio()
-    pins.boot_low()                 # IO0 LOW va GIU NGUYEN
+    pins.boot_low()                 # IO0 LOW va GIU NGUYEN (ESP lay mau IO0 luc het reset)
     pins.en_release()               # EN ve INPUT keo len -> nut EN tren board bam duoc an toan
     lg("EN TAY: Pi dang giu IO0 = LOW, chan EN cua Pi da ve INPUT (keo len) - bam nut EN an toan.")
-    lg(MANUAL_PROMPT)
-    try:
-        ask("")
-    except (EOFError, KeyboardInterrupt):
-        lg("EN TAY: nguoi dung huy (khong co Enter) - khong nap gi.")
-        return False, -1, "HUY"
+    lg(MANUAL_PROMPT + (" - toi da %.0f s" % cho_tay_s if cho_tay_s else ""))
+    kind_uart = None
+    if cho_tay_s and doc_tay is None and not GPIO_PORT:
+        err("khong co cong UART4 -> khong theo doi duoc nut EN, chi thu read_mac mot lan.")
+        cho_tay_s = 0
+    if cho_tay_s:
+        doc, dong = (doc_tay, None) if doc_tay is not None else doc_uart_lat()
+        try:
+            kind_uart, _txt, giay = cho_bam_en(doc, nhan=(esp_boot.DOWNLOAD,), timeout_s=cho_tay_s,
+                                               logf=lg, clock=clock)
+        finally:
+            if dong is not None:
+                dong()              # PHAI dong cong truoc khi esptool noi chuyen
+        if kind_uart == esp_boot.DOWNLOAD:
+            lg("EN TAY: thay ESP vao BOOTLOADER sau %.1f s -> xac nhan bang read_mac." % giay)
+        else:
+            lg("EN TAY: het %.0f s ma khong thay banner bootloader (ket luan: %s) - van thu read_mac "
+               "dung MOT lan (ROM co the dang im lang)." % (cho_tay_s, kind_uart))
     sleeper(SETTLE_S)
     if gate is not None and not gate("truoc read_mac (EN tay)"):
         return False, -1, "UART_BI_GIU"
@@ -606,29 +865,14 @@ def manual_download(pins, probe, sleeper=time.sleep, logf=None, prompt=None, gat
         return True, rc, kind
     for ln in probe_lines(kind, rc):
         lg(ln)
-    lg("EN TAY: van chua vao DOWNLOAD - thu nhan nut EN LAU hon (giu ~1 s roi nha) va chay lai.")
+    lg("EN TAY: van chua vao DOWNLOAD - bam nut EN LAU hon (giu ~1 s roi nha) va chay lai.")
     return False, rc, kind
-
-
-def manual_moi(isatty=None, logf=None):
-    """Sau khi het thang tu dong: co nen MOI nguoi dung chuyen sang EN tay khong?
-
-    Chi moi khi dang co ban dieu khien that (stdin la tty) - chay trong script / CI thi chi in
-    goi y, khong bao gio treo cho `input()`.
-    """
-    lg = logf or log
-    tty = isatty if isatty is not None else sys.stdin.isatty()
-    if tty:
-        lg("Het thang tu dong -> chuyen sang CHE DO EN TAY (nhu lan nap 22:00 ngay 28/11).")
-        return True
-    lg("Het thang tu dong. Khong co ban dieu khien (stdin khong phai tty) nen KHONG the cho nhan nut"
-       " EN - chay lai voi `Agvflash --en-manual <env>` khi co nguoi ngoi truoc xe.")
-    return False
 
 
 def gpio_sequence(pins, flash, sleeper=time.sleep, reader=None, en_idle_high=False, pulse_s=None,
                   probe=None, nap_steps_s=None, reset_steps_s=None, remember=None, gate=None,
-                  en_manual=False, prompt=None, isatty=None, info=None):
+                  en_manual=False, info=None, cho_tay_s=CHO_TAY_MAC_DINH_S, doc_tay=None,
+                  clock=time.monotonic):
     """Nhay chan + nap. `flash()` phai tra ve rc (0 = dat). Chi lo phan CHAN, khong dung dich vu.
 
     Thu tu co y: IO0 LOW TRUOC khi nha EN (ESP doc IO0 luc het reset) -> download mode.
@@ -674,13 +918,10 @@ def gpio_sequence(pins, flash, sleeper=time.sleep, reader=None, en_idle_high=Fal
             if tried:
                 err("KHONG VAO DUOC che do DOWNLOAD sau %d bac xung EN - da thu: %s."
                     % (len(tried), daThu))
-            if not (en_manual or manual_moi(isatty=isatty)):
-                err("KHONG ghi flash (ghi mu se duoc 'Invalid head of packet'). Thu: "
-                    "`Agvflash --en-manual <env>` (nhan nut EN tay), `Agvflash --en-pulse-nap 8000 "
-                    "<env>`, hoac kiem duong EN bang `Agvflash --hold-en 3`")
-                nfo["nap_dat"] = False
-                return 5
-            mok, mrc, mkind = manual_download(pins, probe, sleeper=sleeper, prompt=prompt, gate=gate)
+            log("Het thang tu dong -> chuyen sang CHE DO EN TAY (nhu lan nap 22:00 ngay 28/11): "
+                "KHONG hoi Enter, Pi theo doi UART de tu biet ban da bam nut.")
+            mok, mrc, mkind = manual_download(pins, probe, sleeper=sleeper, gate=gate,
+                                              cho_tay_s=cho_tay_s, doc_tay=doc_tay, clock=clock)
             nfo["nap_tay"] = True
             nfo["nap_dat"] = bool(mok)
             if not mok:
@@ -700,7 +941,8 @@ def gpio_sequence(pins, flash, sleeper=time.sleep, reader=None, en_idle_high=Fal
     rc = flash()
     nfo["nap_rc"] = rc
     if not final_reset(pins, sleeper=sleeper, reader=reader, en_idle_high=en_idle_high,
-                       steps_s=reset_steps_s, remember=remember, info=nfo) and rc == 0:
+                       steps_s=reset_steps_s, remember=remember, info=nfo,
+                       cho_tay_s=cho_tay_s, doc_tay=doc_tay, clock=clock) and rc == 0:
         rc = 3                      # nap dat nhung CHUA xac nhan boot -> run_gpio cho PROTO quyet dinh
     return rc
 
@@ -734,16 +976,22 @@ def reset_dry_lines(en_idle_high=None, pulse_s=None, args=None):
     return ["[--dry-run] -- reset cuoi (esp_boot.reset_and_verify, THANG RIENG cua duong RESET) --",
             "[--dry-run] GPIO%d (IO0) -> nha INPUT + pull-up (R53 = 0 om; KHONG lai HIGH tu 2026-11-18)"
             % PIN_BOOT,
+            "[--dry-run] DOC LAI muc GPIO%d (IO0) truoc MOI lan nhay EN (tu 2026-12-20): con LOW thi "
+            "CANH BAO ro - ESP se vao lai DOWNLOAD" % PIN_BOOT,
             "[--dry-run] mo %s 115200 + xa bo dem TRUOC khi nhay EN (doc xuyen qua reset)" % GPIO_PORT_TEXT,
             "[--dry-run] GPIO%d (EN)  -> OUTPUT LOW, giu %s, roi %s" % (PIN_EN, xung, en_up_text),
             "[--dry-run] giu GPIO%d (IO0) HIGH them %.0f ms -> nha (INPUT keo len)"
             % (PIN_BOOT, BOOT_HOLD_S * 1000),
-            "[--dry-run] doc %s %.1f s: dong rst:/boot:0x.. cua ROM + dong $BOOT cua firmware"
-            % (GPIO_PORT_TEXT, BOOT_READ_S),
+            "[--dry-run] doc %s toi da %.1f s: dong rst:/boot:0x.. cua ROM + dong $BOOT cua firmware"
+            " (DUNG NGAY khi thay, thuong ~0,2-0,4 s)" % (GPIO_PORT_TEXT, BOOT_READ_S),
             "[--dry-run] boot:0x3 (DOWNLOAD), im lang, hoac khung cua phien DANG CHAY (t_ms lon, "
             "khong co $BOOT) -> nhay EN lai o bac DAI HON",
+            "[--dry-run] het thang -> GPIO%d (EN) ve INPUT keo len roi THEO DOI UART toi da %.0f s de"
+            " tu biet ban da bam nut EN ($BOOT / rst:0x..); KHONG hoi Enter, het gio -> KHONG DAT"
+            % (PIN_EN, EN_TAY_TIMEOUT_S),
             "[--dry-run] --reset-only: chi DAT khi co bang chung VUA BOOT (ban 1.1.0)",
-            "[--dry-run] bac nao AN se duoc ghi vao %s (lan sau bat dau tu do)"
+            "[--dry-run] bac nao AN se duoc GHI LAI vao %s (chi de xem lai; tu 2026-12-20 KHONG con"
+            " cat thang - lan sau van bat dau tu bac ngan nhat)"
             % esp_boot.pulse_state_path()]
 
 
@@ -773,13 +1021,17 @@ def dry_run_lines(target, build_dir, path, port, cmds, en_idle_high=None, pulse_
     manual = bool(getattr(args, "en_manual", False))
     out += ["[--dry-run] KIEM UART (E1): quet /proc xem ai dang giu %s - chi agv-link thi di tiep,"
             " tien trinh KHAC -> DUNG (rc=6), in PID + ten, KHONG tu kill" % GPIO_PORT_TEXT,
-            "[--dry-run] sudo systemctl stop %s" % SERVICE,
+            "[--dry-run] sudo systemctl stop %s (web truoc, agv-link sau; `Wants=agv-link` + `Restart=always`"
+            " nen chung keo agv-link day giua luc nap)" % " ".join(SERVICES_ALL),
+            "[--dry-run] doc lai `is-active` ca %d - con cai nao chay thi KHONG NAP (rc=1)" % len(SERVICES_ALL),
             "[--dry-run] GPIO%d/%d -> %s (TXD4/RXD4 cua UART4)" % (PINS.tx, PINS.rx, gpiomux.UART_ALT)]
     if manual:
         out += ["[--dry-run] -- vao DOWNLOAD bang EN TAY (--en-manual: BO thang tu dong) --",
                 "[--dry-run] GPIO%d (IO0) -> OUTPUT LOW (giu LOW suot ca buoc kiem tra)" % PIN_BOOT,
                 "[--dry-run] GPIO%d (EN)  -> INPUT keo len (de bam nut EN tren board an toan)" % PIN_EN,
-                "[--dry-run] in \"%s\" roi cho Enter" % MANUAL_PROMPT,
+                "[--dry-run] in \"%s\"" % MANUAL_PROMPT,
+                "[--dry-run] THEO DOI UART toi da %.0f s de tu biet ban da bam nut EN (banner"
+                " bootloader); KHONG cho go phim, het gio -> rc=5" % EN_TAY_TIMEOUT_S,
                 "[--dry-run] cho %.0f ms" % (SETTLE_S * 1000)]
     else:
         out += ["[--dry-run] -- vao DOWNLOAD (THANG RIENG cua duong NAP, %d bac) --" % len(napSteps),
@@ -794,15 +1046,17 @@ def dry_run_lines(target, build_dir, path, port, cmds, en_idle_high=None, pulse_
                 "[--dry-run]   %s" % " ".join(probe_cmd),
                 "[--dry-run] doc ra 0x24 ('$') -> ESP DANG CHAY APP (xung EN khong reset duoc);"
                 " im lang / byte khac -> ket luan khac (E2)",
-                "[--dry-run] rc != 0 -> CHUA vao: nhay EN o bac dai hon; het thang -> MOI NHAN EN TAY"
-                " (--en-manual), khong duoc thi rc=5 va KHONG ghi flash",
+                "[--dry-run] rc != 0 -> CHUA vao: nhay EN o bac dai hon; het thang -> TU chuyen sang"
+                " EN TAY (theo doi UART %.0f s, khong hoi Enter), khong duoc thi rc=5 va KHONG ghi"
+                " flash" % EN_TAY_TIMEOUT_S,
                 "[--dry-run] rc = 0 -> KIEM UART LAI (E1) ngay truoc write_flash, roi moi ghi:"]
     out += ["[--dry-run] %s" % " ".join(c) for c in cmds]
     out += reset_dry_lines(en_idle_high, pulse_s=pulse_s, args=args)
     out += ["[--dry-run] GPIO%d (EN) %s khi xong" % (
                 PIN_EN, "GIU OUTPUT HIGH - agv-link tiep quan (en_hold_high)" if en_idle_high
                 else "ve INPUT keo len"),
-            "[--dry-run] sudo systemctl start %s" % SERVICE,
+            "[--dry-run] sudo systemctl start <nhung dich vu script nay da dung> (nguoc thu tu: agv-link truoc,"
+            " web sau; cai von da tat thi DE NGUYEN)",
             "[--dry-run] KHOA NAP: xoa (loi / Ctrl+C / SIGTERM cung xoa) - agv-link moi mo cong",
             "[--dry-run] cho state UP + mode PROTO (toi da %.0f s)" % PROTO_TIMEOUT_S,
             "[--dry-run] in TONG KET (E4): khoa, UART, bac nao / tay hay tu dong, thoi gian, ket luan"]
@@ -846,6 +1100,8 @@ def summary_lines(info):
                           i.get("reset_lan") or 1))
         else:
             out.append("Reset ve app: KHONG xac nhan duoc sau %d lan nhay EN" % (i.get("reset_lan") or 0))
+        if i.get("io0_truoc_en"):
+            out.append("IO0 truoc khi nha EN: %s" % i["io0_truoc_en"])
     if i.get("test_ket_qua") is not None:
         out.append("Kiem tra UART0 (--test): %s" % i["test_ket_qua"])
     if i.get("giay") is not None:
@@ -854,34 +1110,55 @@ def summary_lines(info):
     return out
 
 
-def with_service_stopped(runner, body, is_active=service_active, sleeper=time.sleep):
-    """stop agv-link -> body() -> LUON start lai (ke ca loi / Ctrl+C) - giong tools/flash_usb.sh."""
-    log("sudo systemctl stop %s" % SERVICE)
-    stopped = True      # dat truoc: stop loi giua chung van phai co gang start lai
+def with_service_stopped(runner, body, is_active=service_active, sleeper=time.sleep,
+                         services=SERVICES_ALL):
+    """stop CA BON dich vu (agv-loc, agv-map, agv-tag roi agv-link) -> body() -> LUON bat lai (ke ca loi / Ctrl+C).
+
+    Vi sao ca bon: xem khoi `SERVICES_WEB` o dau file - ba dich vu web `Wants=agv-link` + `Restart=always`, mot lan
+    chung restart giua luc nap la agv-link bi keo day va cung lai GPIO22/17.
+
+    Hang rao: sau khi stop, DOC LAI `is-active` ca bon; con MOT cai chay thi KHONG NAP (rc = 1). Trinh tu chan va
+    thang xung EN khong doi gi.
+
+    Chi bat lai dung nhung unit MA SCRIPT NAY DA DUNG: cai nao von da tat thi de nguyen (vd `agv-loc` = localize.py
+    --send - tu bat len la xe bat dau nhan lenh POSE, tat dinh vi phai lam o terminal).
+    """
+    da_dung = []        # dat truoc: stop loi giua chung van phai co gang bat lai
     try:
-        if systemctl(runner, "stop") != 0:
-            err("stop %s loi - khong nap." % SERVICE)
-            return 1
-        for _ in range(10):
-            if not is_active():
+        for ten in services:
+            if not is_active(ten):
+                log("%s: da khong chay - bo qua" % ten)
+                continue
+            log("sudo systemctl stop %s" % ten)
+            da_dung.append(ten)
+            if systemctl(runner, "stop", ten) != 0:
+                err("stop %s loi - khong nap." % ten)
+                return 1
+        # TRAN giu nguyen ~5 s; chi hoi day hon (2026-12-20): truoc day 10 x 0,5 s nen trung binh
+        # phi 0,25 s sau khi ca bon DA inactive. `is-active` khong mo cong serial nen hoi day khong ton gi.
+        for _ in range(int(5.0 / DICH_VU_POLL_S)):
+            if not services_active(services, is_active):
                 break
-            sleeper(0.5)
-        if is_active():
-            err("%s van dang chay - khong nap." % SERVICE)
+            sleeper(DICH_VU_POLL_S)
+        con = services_active(services, is_active)
+        if con:
+            err("van dang chay: %s - khong nap. Dung tay roi thu lai: sudo systemctl stop %s"
+                % (", ".join(con), " ".join(con)))
             return 1
+        log("ca %d dich vu da dung (%s)" % (len(services), ", ".join(services)))
         return body()
     finally:
-        if stopped:
-            log("sudo systemctl start %s" % SERVICE)
-            if systemctl(runner, "start") != 0:
-                err("KHONG chay lai duoc %s - tu chay: sudo systemctl start %s" % (SERVICE, SERVICE))
+        for ten in reversed(da_dung):           # bat lai nguoc thu tu: agv-link truoc, web sau
+            log("sudo systemctl start %s" % ten)
+            if systemctl(runner, "start", ten) != 0:
+                err("KHONG chay lai duoc %s - tu chay: sudo systemctl start %s" % (ten, ten))
 
 
 def run_gpio(flash_bauds, runner=run_cmd, pins_factory=open_pins, sleeper=time.sleep,
              wait=wait_proto, reset_only=False, is_active=service_active, reader=None,
              en_idle_high=None, pulse_s=None, probe=None, nap_steps_s=None, reset_steps_s=None,
-             remember=None, scanner=None, en_manual=False, prompt=None, isatty=None,
-             now=time.monotonic, khoa=None, verify=None):
+             remember=None, scanner=None, en_manual=False,
+             now=time.monotonic, khoa=None, verify=None, cho_tay_s=EN_TAY_TIMEOUT_S, doc_tay=None):
     """Duong GPIO. `flash_bauds` = danh sach ham nap theo thu tu (mac dinh 1 muc: 115200).
 
     `en_idle_high = None` -> doc co `en_hold_high` trong pi_link/config.ini (mac dinh `no` tu ban 5.20).
@@ -889,6 +1166,8 @@ def run_gpio(flash_bauds, runner=run_cmd, pins_factory=open_pins, sleeper=time.s
     de mac dinh la None cho nen test khong bao gio ghi vao ~/agv_link cua nguoi dung.
     `verify(pins, info)` (chi `--test`): chay trong luc agv-link con DUNG, sau khi nap xong; tra ve
     rc (0 = PASS). Co `verify` thi KHONG cho agv-link len PROTO (firmware thu khong noi giao thuc).
+    `cho_tay_s` (mac dinh `EN_TAY_TIMEOUT_S` = 60 s): het thang xung EN -> cho NGUOI DUNG BAM NUT EN,
+    tu phat hien qua UART, KHONG hoi Enter (2026-12-20). `doc_tay` chi de test thay viec mo cong that.
     """
     if en_idle_high is None:
         en_idle_high = en_hold_high_cfg()
@@ -923,7 +1202,8 @@ def run_gpio(flash_bauds, runner=run_cmd, pins_factory=open_pins, sleeper=time.s
                 # strict: `--reset-only` chi DAT khi co bang chung VUA BOOT (ban 1.1.0, loi 1).
                 rc = 0 if final_reset(pins, sleeper=sleeper, reader=reader,
                                       en_idle_high=en_idle_high, strict=True, pulse_s=pulse_s,
-                                      steps_s=reset_steps_s, remember=remember, info=info) else 4
+                                      steps_s=reset_steps_s, remember=remember, info=info,
+                                      cho_tay_s=cho_tay_s, doc_tay=doc_tay) else 4
             else:
                 def flash():
                     for i, f in enumerate(flash_bauds):
@@ -937,7 +1217,7 @@ def run_gpio(flash_bauds, runner=run_cmd, pins_factory=open_pins, sleeper=time.s
                                    en_idle_high=en_idle_high, pulse_s=pulse_s, probe=probe,
                                    nap_steps_s=nap_steps_s, reset_steps_s=reset_steps_s,
                                    remember=remember, gate=gate, en_manual=en_manual,
-                                   prompt=prompt, isatty=isatty, info=info)
+                                   info=info, cho_tay_s=cho_tay_s, doc_tay=doc_tay)
                 if verify is not None and rc in (0, 3):
                     # rc 3 = nap dat nhung log boot chua xac nhan: firmware thu khong co $BOOT,
                     # nen ket luan do `verify` (doc "AGV_TEST alive") quyet dinh.
@@ -1133,7 +1413,7 @@ def hold_pin_low(which, seconds, runner=run_cmd, pins_factory=open_pins, sleeper
                 close()
 
     rc = with_service_stopped(runner, body, is_active=is_active, sleeper=sleeper)
-    log("sudo systemctl start agv-link (da xong)")
+    log("da bat lai cac dich vu vua dung (da xong)")
     return rc
 
 
@@ -1175,17 +1455,20 @@ def steps_of(args, kind, state_path=None):
 def remember_pulse(kind, ms, state_path=None):
     """Ghi bac da an vao ~/agv_link/en_pulse_last.json. That bai chi canh bao, khong lam do viec nap.
 
-    `ms` = esp_boot.MANUAL (E3): ghi nhan "an duoc nho NHAN NUT EN TAY" - lan sau VAN leo thang tu
-    dau, vi mot bac tu dong chua bao gio an.
+    `ms` = esp_boot.MANUAL (E3): ghi nhan "an duoc nho NHAN NUT EN TAY".
+
+    Tu 2026-12-20 file nay chi con de XEM LAI (chan doan): `esp_boot.pulse_steps_ms` khong con cat
+    thang theo no, nen moi lan nap deu bat dau tu bac ngan nhat du da tung phai dung 5000 ms.
     """
     if esp_boot.save_last_pulse_ms(kind, ms, state_path):
         if ms == esp_boot.MANUAL:
-            log("da ghi '%s' cho duong %s (%s): bac an duoc nho NHAN EN TAY -> lan sau van leo thang"
-                " tu dau" % (esp_boot.MANUAL, kind,
+            log("da ghi '%s' cho duong %s (%s): bac an duoc nho NHAN EN TAY"
+                % (esp_boot.MANUAL, kind,
                              esp_boot.pulse_state_path() if state_path is None else state_path))
         else:
-            log("da nho bac %.0f ms cho duong %s (%s) - lan sau bat dau tu day"
-                % (ms, kind, esp_boot.pulse_state_path() if state_path is None else state_path))
+            log("da ghi lai bac %.0f ms cho duong %s (%s) - chi de xem lai, lan sau van leo tu bac"
+                " ngan nhat" % (ms, kind,
+                                esp_boot.pulse_state_path() if state_path is None else state_path))
     else:
         err("khong ghi duoc bac xung vao %s (chi mat toi uu hoa, khong anh huong lan nay)"
             % (esp_boot.pulse_state_path() if state_path is None else state_path))
@@ -1310,7 +1593,7 @@ def ghi_lan_nap(rc, ban, env, dry_run=False, ghi=None):
 
 # Co DA BO 2026-12-09 (nguoi dung duyet): bao bang mot cau ro rang thay vi loi argparse kho hieu.
 CO_DA_BO = {
-    "--baud-fast": "ban 5.20 da chot nap o 115200; muon doi baud thi sua BAUDS trong flash_gpio.py",
+    "--baud-fast": "thay bang `--baud <n>` (hoac `flash_baud` trong pi_link/config.ini)",
     "--boot-test": "viec no lam nay nam trong buoc 'doc nhe xac nhan DOWNLOAD' cua chinh duong nap;"
                    " do chan thi dung --hold-io0 / --hold-en",
 }
@@ -1326,7 +1609,8 @@ def main_test(args):
     py = os.path.join(pio_dir, "penv", "bin", "python")
     esptool = os.path.join(pio_dir, "packages", "tool-esptoolpy", "esptool.py")
     files = flash_files(build_dir, pio_dir)
-    cmds = [esptool_cmd(py, esptool, GPIO_PORT or GPIO_PORT_TEXT, b, files) for b in BAUDS]
+    bauds = bauds_nap(getattr(args, "baud", None))
+    cmds = [esptool_cmd(py, esptool, GPIO_PORT or GPIO_PORT_TEXT, b, files) for b in bauds]
     probe_cmd = esptool_probe_cmd(py, esptool, GPIO_PORT or GPIO_PORT_TEXT)
 
     if args.dry_run:
@@ -1395,7 +1679,7 @@ def main(argv=None):
         help_all=True,
         vi_du_them=[("Agvflash --test", "build + nap firmware toi thieu, doc UART0 -> PASS/FAIL"),
                     ("Agvflash --en-pulse-nap 8000 fm1.5.2", "xung EN 8 s de vao DOWNLOAD"),
-                    ("Agvflash --en-manual fm1.5.2", "bo thang tu dong: NHAN NUT EN tay roi bam Enter"),
+                    ("Agvflash --en-manual fm1.5.2", "bo thang tu dong: ban BAM NUT EN, Pi tu nhan ra"),
                     ("Agvflash --reset-only --en-pulse-reset 5000", "reset voi xung EN 5 s")],
         luu_y_them=[
             "--test: build env %s (ma nguon blank_test/src), nap qua GPIO, reset," % TEST_ENV,
@@ -1407,11 +1691,15 @@ def main(argv=None):
             "Ban hong sha256 / nguoi dung khong go 'y' -> KHONG cham chan nao.",
             "Nap xong ghi ~/agv_link/%s - can cu de --firmware danh dau ban dang chay."
             % fwstore.NAP_CUOI_NAME,
-            "Tu dung agv-link truoc esptool va chay lai sau, ke ca khi loi.",
+            "Tu dung agv-loc, agv-map, agv-tag, agv-link truoc esptool va bat lai sau, ke ca khi loi;",
+            "  con mot cai dang chay -> KHONG nap (rc = 1). Cai von da tat thi de nguyen.",
             "Kiem ai dang giu cong UART truoc khi cham chan; tien trinh khac -> DUNG (rc = 6).",
             "Duong NAP va duong RESET co THANG XUNG EN RIENG (muc 13.16).",
             "Truoc khi ghi flash: mot lenh esptool DOC NHE xac nhan ESP DA vao DOWNLOAD.",
-            "Het thang xung -> moi NHAN EN TAY (--en-manual); khong nhan duoc thi KHONG ghi (rc = 5).",
+            "Het thang xung -> TU doi sang EN TAY: theo doi UART %.0f s cho ban bam nut EN" % EN_TAY_TIMEOUT_S,
+            "  (KHONG hoi Enter, khong treo); khong thay thi KHONG ghi flash (rc = 5).",
+            "Reset cuoi cung vay: thang xung khong an -> cho ban bam EN %.0f s roi moi bao KHONG DAT."
+            % EN_TAY_TIMEOUT_S,
             "Bac xung an duoc nho o ~/agv_link/%s; bac nhan tay ghi '%s', khong nho."
             % (esp_boot.PULSE_STATE_NAME, esp_boot.MANUAL),
             "KHOA NAP ~/agv_link/%s: Agvflash thu hai chay song song -> TU CHOI (rc = %d)."
@@ -1430,6 +1718,9 @@ def main(argv=None):
           help="Nap firmware thu toi thieu qua GPIO, doc UART0 -> PASS/FAIL")
     ap.add_argument("--reset-only", action="store_true",
                     help="Chi nhay EN roi cho PROTO (khong nap)")
+    an_co(ap, "--baud", type=int, default=None,
+          help="Baud esptool khi nap (mac dinh: %d, do bang tools/baud_soak.py; %d luon la buoc lui)"
+               % (BAUD_NAP_MAC_DINH, BAUD_LUI))
     # MOT dong tro giup cho hai co: "--usb, --gpio". Hai co van hoat dong rieng y nhu cu
     # (args.usb / args.gpio), chi gop lai khi IN tro giup cho ngan.
     ap.add_argument("--usb", "--gpio", action=_Duong, dest="duong",
@@ -1443,7 +1734,7 @@ def main(argv=None):
     an_co(ap, "--en-pulse", type=float, metavar="MS",
           help="Ep xung EN (ms) cho CA HAI duong; hai co rieng o tren uu tien hon")
     an_co(ap, "--en-manual", action="store_true",
-          help="Bo thang xung tu dong: nguoi dung NHAN NUT EN tren board roi bam Enter")
+          help="Bo thang xung tu dong: ban BAM NUT EN, Pi theo doi UART de tu biet (khong hoi Enter)")
     an_co(ap, "--hold-io0", type=float, metavar="SECONDS",
           help="Keo IO0 LOW N giay (khong nhay EN) de do VOM tren ESP_IO0")
     an_co(ap, "--hold-en", type=float, metavar="SECONDS",
@@ -1502,10 +1793,13 @@ def main(argv=None):
                         " lan nap khac -> DUNG (rc=%d)" % (flashlock.lock_path(), RC_KHOA),
                         "[--dry-run] KIEM UART (E1): ai dang giu %s (chi agv-link thi di tiep)"
                         % GPIO_PORT_TEXT,
-                        "[--dry-run] sudo systemctl stop %s" % SERVICE,
+                        "[--dry-run] sudo systemctl stop %s (web truoc, agv-link sau) roi doc lai `is-active`"
+                        " ca %d - con cai nao chay thi KHONG RESET (rc=1)"
+                        % (" ".join(SERVICES_ALL), len(SERVICES_ALL)),
                         "[--dry-run] GPIO%d/%d -> %s" % (PINS.tx, PINS.rx, gpiomux.UART_ALT)]
                        + reset_dry_lines(args=args)
-                       + ["[--dry-run] sudo systemctl start %s" % SERVICE,
+                       + ["[--dry-run] sudo systemctl start <nhung dich vu script nay da dung>"
+                          " (cai von da tat thi de nguyen)",
                           "[--dry-run] KHOA NAP: xoa (loi / Ctrl+C / SIGTERM cung xoa) - agv-link moi mo cong",
                           "[--dry-run] cho state UP + mode PROTO (toi da %.0f s, in thoi gian da cho)" % PROTO_TIMEOUT_S]):
                 print(ln)
@@ -1556,7 +1850,8 @@ def main(argv=None):
     py = os.path.join(pio_dir, "penv", "bin", "python")
     esptool = os.path.join(pio_dir, "packages", "tool-esptoolpy", "esptool.py")
     files = flash_files(build_dir, pio_dir)
-    cmds = [esptool_cmd(py, esptool, GPIO_PORT or GPIO_PORT_TEXT, b, files) for b in BAUDS]
+    bauds = bauds_nap(getattr(args, "baud", None))
+    cmds = [esptool_cmd(py, esptool, GPIO_PORT or GPIO_PORT_TEXT, b, files) for b in bauds]
     probe_cmd = esptool_probe_cmd(py, esptool, GPIO_PORT or GPIO_PORT_TEXT)
 
     if args.dry_run:

@@ -13,6 +13,7 @@
   let khu = null;
   try { khu = localStorage.getItem(KHOA); } catch (e) {}
   if (location.hash === "#xem") khu = "xm";                 // chuyển hướng từ cổng 8081
+  if (location.hash === "#hc") khu = "hc";                  // liên kết từ AGV Map (Đo thực tế)
   mo(khu === "ch" || khu === "hc" ? khu : "xm", false);
 
   // mục gập / mở: mặc định gập, nhớ trạng thái

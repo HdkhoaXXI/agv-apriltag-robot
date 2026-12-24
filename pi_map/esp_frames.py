@@ -18,6 +18,7 @@ Bảng khung dùng được cho trang bản đồ:
 | ``$EVT,t_ms,POSE_JUMP,dx_mm,dy_mm,dth_mrad,n`` | POSE lệch lớn | khi xảy ra | sự kiện (đỏ) |
 | ``$EVT,t_ms,PAUSE,lý_do,pathIdx`` | lý do PAUSE | khi xảy ra | thanh trạng thái |
 | ``$EVT,t_ms,ROOM,tên,mã,x_min,x_max,y_min,y_max,n_hình`` | phòng đang nạp (1.6.0) | sau `$BOOT` / khi hỏi | khoá / mở chạy thật |
+| ``$EVT,t_ms,SCAN_CFG,mã_quét,số_điểm,số_vòng`` · ``SCAN_START\\|PAUSE,lý_do\\|GO\\|STOP,lý_do\\|ABORT,lý_do\\|DONE`` · ``SCAN_DUNG,vòng,điểm,hướng_độ`` · ``SCAN_DI`` · ``SCAN_SKIP,vòng,điểm,hướng,lý_do`` | firmware QUÉT TAG 1.9.0 (env new_scan) | 5 s / khi xảy ra | thẻ SCAN: ghi ảnh tag theo SCAN_DUNG … SCAN_DI |
 | ``$EVT,t_ms,LIMIT,L\\|R`` · ``TOF_FAIL`` · ``LOWBAT,mV`` · ``BATT_CRIT,mV`` · ``PI_LOST`` · ``PI_BACK,giây``
   · ``BAT3S_LOW,mV`` · ``BAT3S_CRIT,mV`` (pin 3S, bản 5.23) | an toàn | khi xảy ra | danh sách sự kiện |
 | ``$CSV,NAV,t_ms,x,y,th_độ,pha,node,đích_x,đích_y,pwmL,pwmR`` | ĐÍCH node hiện tại (mm) | 10 Hz khi RUN | điểm đích đang đi tới, pha |
@@ -53,7 +54,9 @@ _EVT_FIELDS = {
     "PAUSE": (("why", str), ("path_idx", int)),
     # Lệnh TURN quay xong (firmware 1.5.0): góc yêu cầu, góc thực, sai số = thực - yêu cầu (mrad).
     "TURN_DONE": (("req_mrad", int), ("act_mrad", int), ("err_mrad", int)),
-    "LIMIT": (("side", str),),
+    # Trường "dir" THÊM Ở CUỐI 2026-12-20 (khung xe 4 cản, firmware suy hướng lúc chạm):
+    # F / B / CCW / CW / 0. Firmware cũ chỉ gửi 1 trường -> dir = None ("không rõ").
+    "LIMIT": (("side", str), ("dir", str)),
     "TOF_FAIL": (),
     "LOWBAT": (("mv", int),),
     "BATT_CRIT": (("mv", int),),
@@ -69,11 +72,17 @@ _EVT_FIELDS = {
     # $BOOT KHÔNG đổi. pi_map so `ma` với mã khung của bản đồ đang dùng để quyết cho chạy thật hay không.
     "ROOM": (("ten", str), ("ma", str), ("x_min_mm", int), ("x_max_mm", int),
              ("y_min_mm", int), ("y_max_mm", int), ("obst_n", int)),
+    # FIRMWARE QUÉT TAG (1.9.0, env new_scan). Chỉ firmware đó phát; firmware thường không bao giờ có các khung này.
+    "SCAN_CFG": (("ma_quet", str), ("so_diem", int), ("so_vong", int)),      # nhắc lại mỗi 5 s
+    "SCAN_START": (), "SCAN_GO": (), "SCAN_DONE": (), "SCAN_DI": (),
+    "SCAN_PAUSE": (("why", str),), "SCAN_STOP": (("why", str),), "SCAN_ABORT": (("why", str),),
+    "SCAN_DUNG": (("vong", int), ("diem", int), ("huong_deg", int)),
+    "SCAN_SKIP": (("vong", int), ("diem", int), ("huong_deg", int), ("why", str)),
 }
 
 # Mã sự kiện nên tô ĐỎ trên trang.
 EVT_BAD = ("POSE_JUMP", "PAUSE", "LIMIT", "TOF_FAIL", "BATT_CRIT", "PI_LOST", "I2C_LOST",
-           "BAT3S_CRIT")
+           "BAT3S_CRIT", "SCAN_ABORT")
 
 
 def _num(txt, cast=int, default=None):

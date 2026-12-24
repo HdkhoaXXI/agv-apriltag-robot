@@ -32,8 +32,8 @@ constexpr int PIN_MOTOR_L_IN1 = 25;   // MB1 (motor B = banh trai) - so do 2026-
 constexpr int PIN_MOTOR_L_IN2 = 26;   // MB2
 constexpr int MOTOR_TIMER_R = 0;      // MCPWM_TIMER_0
 constexpr int MOTOR_TIMER_L = 1;      // MCPWM_TIMER_1
-constexpr int MOTOR_L_INVERT = 0;     // TODO do lai (buoc 4)
-constexpr int MOTOR_R_INVERT = 0;     // TODO do lai (buoc 4)
+constexpr int MOTOR_L_INVERT = 0;     // khung moi, do 2026-12-20 (t03 cal L: lenh tien -> banh tien)
+constexpr int MOTOR_R_INVERT = 1;     // khung moi, do 2026-12-20 (t03 cal R: lenh tien -> banh LUI -> dao)
 // new_t05 sweep B 2026-11-16, pin 12,1 V, ke banh: <=24% (61) = 0 rpm, 26% (66) = 0,27 rpm.
 // Dat ngay duoi nguong bat dau quay: 25,1% = 64/255 (u=1% -> 0 rpm, u=2% -> ~66 duty bat dau quay).
 constexpr int MOTOR_DEADBAND_L = 64;  // sweep B 2026-11-16
@@ -54,8 +54,8 @@ constexpr bool ENC_L_PULLUP = false;  // GPIO34/39 khong co
 // Ca 4 pha: R keo len 10k ngoai (R40-R43), encoder cap 3V3 tu LD1117 (so do). Van do VOM truoc buoc 3 (PLAN 4.4)
 constexpr float ENC_CPR_L = 1760.0f;  // so dem / vong o giai ma 4x. new_t03 2026-11-16: 10 vong tay -> 17685 (lech 0,5%) -> giu
 constexpr float ENC_CPR_R = 1760.0f;  // new_t03 2026-11-16: 10 vong tay -> |-17747| (lech 0,8%) -> giu
-constexpr int ENC_L_INVERT = 0;       // new_t03_encoder_bench 2026-11-16 (quay tay): count tang khi banh tien
-constexpr int ENC_R_INVERT = 1;       // new_t03_encoder_bench 2026-11-16 (quay tay): 10 vong tien -> R = -17747 -> dao dau
+constexpr int ENC_L_INVERT = 1;       // khung moi 2026-12-20 (quay tay ve phia camera: count am -> dao; truoc 0)
+constexpr int ENC_R_INVERT = 0;       // khung moi 2026-12-20 (quay tay ve phia camera: count am -> dao; truoc 1)
 constexpr uint16_t ENC_GLITCH_APB = 100; // 1,25 us. TODO do lai (buoc 3-4)
 
 // ---------- Co khi ----------

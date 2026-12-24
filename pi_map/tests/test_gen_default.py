@@ -88,7 +88,11 @@ class TestGenDefault(unittest.TestCase):
 
 
 class TestSaBanThat(unittest.TestCase):
-    """Cấu hình THẬT theo sa bàn 02/12/2026: ID6 gỡ, thêm ID7, tường +y 1805; vùng chạy +y vẫn 1200."""
+    """Cấu hình THẬT: bảng tag theo SỐ THƯỚC 20/12/2026 (10 tag), tường +y 1805; vùng chạy +y vẫn 1200.
+
+    `self.sinh` sinh từ apriltag.yaml **ở HEAD** (hàng rào của `tests/__init__.py`), nên sau mỗi lần sửa bảng
+    tag thì test này chỉ xanh lại khi đã commit – đó là ý đồ: default.json trên đĩa và yaml phải đi cùng nhau.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -99,15 +103,15 @@ class TestSaBanThat(unittest.TestCase):
     def test_bang_tag_va_tuong(self):
         for ten, d in (("sinh moi", self.sinh), ("default.json", self.tren_dia)):
             with self.subTest(nguon=ten):
-                self.assertEqual(sorted(t["id"] for t in d["tags"]), [1, 2, 3, 4, 5, 7])
+                self.assertEqual(sorted(t["id"] for t in d["tags"]), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
                 self.assertEqual(d["room"]["y_max_mm"], 1805)
                 self.assertEqual(d["bounds"]["y_max_mm"], 1200)
 
     def test_tag_id7_position(self):
         t7 = [t for t in self.sinh["tags"] if t["id"] == 7]
         self.assertEqual(len(t7), 1)
-        # z 453 -> 760: đo lại, sửa trên web 09/12/2026 16:25 (người dùng xác nhận là số đo thực)
-        self.assertEqual((t7[0]["x_mm"], t7[0]["y_mm"], t7[0]["z_mm"]), (-210, 1805, 760))
+        # Số thước 20/12/2026: (−370; 1800; 450) – thay bản cũ (−210; 1805; 760), lệch 349 mm.
+        self.assertEqual((t7[0]["x_mm"], t7[0]["y_mm"], t7[0]["z_mm"]), (-370, 1800, 450))
 
     def test_default_json_khop_nguon(self):
         """default.json trên đĩa phải được sinh lại sau mỗi lần đổi config.h / apriltag.yaml."""

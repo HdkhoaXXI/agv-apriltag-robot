@@ -125,7 +125,9 @@ def save_route(data: Dict[str, Any]) -> None:
 # (lap_duong.py, qua app.hinh_chan) đọc nó để né. Chưa có tệp thì dùng `shapes` nằm trong file bản đồ (dữ liệu cũ).
 HINH_LOAI = ("line", "rect", "poly")
 HINH_MAX = 500
-TU_DONG = ("ToF", "cản", "cản T", "cản P")
+# Nhãn ô tự động. "cản T" / "cản P" là của bản trước 2026-12-20 (chỉ 2 cản trước) – GIỮ LẠI để bản đồ
+# người dùng đã lưu vẫn đọc được. Khung 4 cản thêm "cản TT/TP/ST/SP" và "cản ?" (không suy được hướng).
+TU_DONG = ("ToF", "cản", "cản T", "cản P", "cản ?", "cản TT", "cản TP", "cản ST", "cản SP")
 CHU_MIN_MM = 20                  # cỡ chữ nhãn (mm bản đồ) - khớp OB_CHU_MIN_MM / OB_CHU_MAX_MM của shapes.js
 CHU_MAX_MM = 400
 

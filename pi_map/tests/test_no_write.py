@@ -48,7 +48,7 @@ class TestKhongGhiSocket(unittest.TestCase):
         """Không `x.send(...)` / `x.write(...)` ở bất kỳ file mã nào của pi_map.
 
         (pi_map chỉ ghi file bản đồ bằng `Path.write_text` của `map_store` – xem danh sách miễn.)"""
-        mien = {("map_store.py", "write_text"), ("gen_default.py", "write_text"), ("cho_pose.py", "write_text"), ("td_luu.py", "write_text"), ("xuat_phong.py", "write_text"), (CTL_FILE, "sendall")}
+        mien = {("map_store.py", "write_text"), ("gen_default.py", "write_text"), ("cho_pose.py", "write_text"), ("td_luu.py", "write_text"), ("xuat_phong.py", "write_text"), ("xuat_quet.py", "write_text"), ("quet_tag.py", "write_text"), (CTL_FILE, "sendall")}
         xau = []
         for name, src in py_files():
             for node in ast.walk(ast.parse(src, name)):
@@ -83,7 +83,7 @@ class TestKhongGhiSocket(unittest.TestCase):
         goi = [n.func.attr for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)
                and isinstance(n.func, ast.Attribute) and (n.func.attr in WRITE_NAMES)]
         self.assertEqual(goi, ["sendall"])
-        self.assertIn('COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN")', src)
+        self.assertIn('COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN")', src)
         ma = chi_ma(src)
         for tu in ("SHUT_WR", "shutdown", "os . write"):
             self.assertNotIn(tu, ma)

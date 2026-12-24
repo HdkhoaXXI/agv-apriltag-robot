@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "pi_nav"
 
 import tests  # noqa: F401, E402  (cô lập trạng thái máy thật)
 import app as webapp
+import quyen_thu
 import ctl_watch
 import esp_ctl
 import live_state
@@ -184,7 +185,7 @@ class TestApi(Base):
         webapp.CTL = ctl_watch.Deadman(self.ctl, self.state)    # KHÔNG start(): không luồng nền
         webapp.CTL.khoa = False
         self.addCleanup(setattr, webapp, "CTL", old)
-        self.c = webapp.app.test_client()
+        self.c = quyen_thu.may()
 
     def post(self, path, body=None, ip="127.0.0.1", **kw):
         if "data" not in kw:
@@ -218,7 +219,7 @@ class TestApi(Base):
         self.zero_bytes()
 
     def test_goto_doi_o_sang_tam(self):
-        j = self.post("goto", {"i": 1, "j": 1, "cid": "a"}).get_json()
+        j = self.post("goto", {"i": 1, "j": 1}).get_json()
         self.assertEqual((j["ok"], j["ma_loi"], j["info"]), (True, "", "7,4,3"))
         self.post("goto", {"i": 9, "j": 6})
         self.assertEqual([f[2:] for f in self.link.frames()], [["-1135", "-625"], ["865", "625"]])

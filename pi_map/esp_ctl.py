@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """ĐƯỜNG GHI DUY NHẤT của pi_map tới ``~/agv_link/esp.sock`` (Pha 2, người dùng duyệt 2026-12-03).
 
-- Chỉ 5 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, chỉ lộ trình dùng). Tên khác (hoặc tham số sai) bị từ chối NGAY
-  trong module: không nối socket, không ghi byte nào.
+- Chỉ 6 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, chỉ lộ trình dùng) và ``SCAN`` (bản 2.3.0, người dùng
+  yêu cầu 2026-12-18: CHỈ ``SCAN START`` / ``SCAN STOP``, chỉ do nút SCAN / TAGOK gửi; chỉ firmware QUÉT TAG hiểu, firmware thường
+  trả NAK UNK). Tên khác (hoặc tham số sai) bị từ chối NGAY trong module: không nối socket, không ghi byte nào.
 - ``GOTO`` chỉ nhận đúng TÂM của 54 ô lập đường được (= ``gridPlanOk`` của firmware).
 - ``TURN`` chỉ nhận một số nguyên mrad trong ±``TURN_MAX_MRAD`` (= ±180°, + = ngược chiều kim đồng hồ).
 - Mỗi lệnh một kết nối riêng (kết nối thứ hai, tách khỏi lớp đọc ``esp_listen``), gửi ĐÚNG MỘT khung,
@@ -31,7 +32,8 @@ import esp_frames  # noqa: F401  (thêm pi_link vào sys.path)
 from agvlink import protocol
 from esp_listen import LineSplitter
 
-COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN")
+COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN")
+SCAN_ARGS = ("START", "STOP")
 TURN_MAX_MRAD = 3142           # = config.h
 SEQ_MOD = 60000
 ACK_TIMEOUT_S = 1.0
@@ -93,6 +95,8 @@ def _args_ok(name, args):
         return len(args) == 2 and all(type(a) is int for a in args) and tuple(args) in CENTERS
     if name == "TURN":
         return len(args) == 1 and type(args[0]) is int and -TURN_MAX_MRAD <= args[0] <= TURN_MAX_MRAD
+    if name == "SCAN":
+        return len(args) == 1 and args[0] in SCAN_ARGS
     return not args
 
 

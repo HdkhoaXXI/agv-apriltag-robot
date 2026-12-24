@@ -41,9 +41,14 @@ PROMPT = "> "
 # firmware: them lenh o firmware ma quen them o day -> test FAIL.
 LENH_FW = frozenset("stop pause go goto path pose fake fix v dwell tof bt mbt pl vmax acc dec wb gkcw vbat nf "
                     "info help pwr i2c vtest planbench".split())
+# Tu dau cua lenh go tay chi co o ENV THU (t03/t05/t06/t07/t09 + scan.cpp) va o env quet. Cung gui NGUYEN VAN nhu
+# LENH_FW - truoc ban 1.10.0 phai go `raw <lenh>` moi gui duoc. Env khong co lenh do thi firmware tu bao khong hieu.
+# test_agvterm doi chieu voi ma firmware: them lenh o env thu ma quen them o day -> test FAIL.
+LENH_THU = frozenset("zero enc cal cpr lech report done ms n y pwm db pid spd step sweep calib fwd jog real realdeg "
+                     "gb gk gw sq stat lap pin scan".split())
 # Ten khung giao thuc (protocol.cpp CMDS): `raw <TEN,...>` cua cac ten nay duoc them seq + CS.
 KHUNG = frozenset("PING STOP CLR MAPCLR OBS PATHCLR WP PLAN GO PAUSE SPD VEL WHL PWM PID POSE GOTO TURN CAL TLM "
-                  "GET BEEP PIOFF".split())
+                  "GET BEEP PIOFF SCAN".split())
 
 MAU = {"$ACK": "32", "$NAK": "31", "$EVT": "33"}     # xanh / do / vang; loai khac de nguyen
 
@@ -117,13 +122,13 @@ def tu_choi(tu):
 
 def translate(line, seq):
     """Dong nguoi dung go -> (bytes_gui hoac None, thong_bao_loi hoac None). Khong xu ly lenh ':'.
-    Tu dau phai co trong LENH_FW (hoac `turn` / `raw`), neu khong thi KHONG gui."""
+    Tu dau phai co trong LENH_FW / LENH_THU (hoac `turn` / `raw`), neu khong thi KHONG gui."""
     line = line.strip()
     if not line:
         return None, None
     word, _, rest = line.replace("\t", " ").partition(" ")
     rest = rest.strip()
-    if word not in LENH_FW and word not in ("turn", "raw"):
+    if word not in LENH_FW and word not in LENH_THU and word not in ("turn", "raw"):
         return None, tu_choi(word)
     if not line.isascii() or not line.isprintable():
         return None, "KHONG gui: chi nhan ASCII in duoc (go khong dau)"
@@ -236,6 +241,12 @@ HELP_NHOM = (
                    ("i2c", "bo dem loi I2C"),
                    ("planbench", "do thoi gian lap duong xau nhat (khong chay xe)"),
                    ("vtest air|floor|acc|brake|stop|abort", "bai thu van toc"))),
+    ("Env thu (chi env do moi hieu)", (("zero | enc | cal | cpr | lech | report | ms | n | y | done | pwm",
+                                        "t03 encoder (kê bánh)"),
+                                       ("db | pid | spd | step | sweep", "t05 vong toc do"),
+                                       ("calib | fwd | jog | real | realdeg", "t06 move"),
+                                       ("gb | gk | gw | sq | stat", "t07 odometry"),
+                                       ("lap | pin", "t09 power"), ("scan [start|pause|go|stop]", "env quet new_scan"))),
     ("Cuc bo", ((":q", "thoat (Ctrl+C cung thoat; KHONG dung xe)"), (":note <text>", "ghi chu vao file CSV sau"),
                 (":pin <V>", "ap pin ghi vao file CSV sau"), (":odo on|off", "hien $ODO/$STA (mac dinh off)"),
                 (":pwr on|off", "hien $PWR 1 Hz (mac dinh off)"),
@@ -400,7 +411,8 @@ def build_parser():
         luu_y=["Chi noi esp.sock, khong mo cong serial. Lenh go o day KHONG bi nut khoa web chan.",
                "Ctrl+C / :q chi thoat chuong trinh, KHONG dung xe. Dung khan cap = cong tac pin.",
                "Tu dau khong co trong bang :help thi KHONG gui; gui nguyen van thi dung `raw ...`.",
-               "Lenh rieng cua env thu (sweep, lap, pin, jog, sq...): go `raw <lenh>`.",
+               "Lenh env thu (zero, enc, cal, sweep, lap, jog, sq...) go thang duoc: nhom \"Env thu\"",
+               "  cua :help. Lenh ngoai bang van phai di qua `raw <lenh>`.",
                "Sua dong: <- -> Home End, Backspace, Del, Ctrl+U; mui ten len / xuong = lich su.",
                "LOG NGUOI DUNG (Agvterm ghi): data/<ngay>/term/term_<HHMMSS>.log = lenh go + ACK/NAK/",
                "  EVT/LOG co gio; term_<HHMMSS>.csv = $CSV (khoi thu 2, 3... them _2, _3).",

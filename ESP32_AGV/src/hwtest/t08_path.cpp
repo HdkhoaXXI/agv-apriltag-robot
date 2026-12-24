@@ -76,6 +76,9 @@
 #include "grid.h"
 #include "nav.h"
 #include "room.h"
+#if SCAN_FW
+#include "scan.h"
+#endif
 #include "path_plan.h"
 #include "protocol.h"
 #include "power.h"
@@ -172,6 +175,9 @@ static void info() {
 static void help() {
     linkLog("t08: pose [x y do] | goto <x> <y> | go | pause | stop | path | info | help");   // <= 95 ky tu / dong
     linkLog("t08: fix on|off | fake <x> <y> <do> | v <mm/s> | dwell <ms>");
+#if SCAN_FW
+    linkLog("t08: scan start|pause|go|stop|info - QUET TAG (firmware 1.9.0); can pose dat tay truoc");
+#endif
     linkLog("t08: planbench - do thoi gian lap duong xau nhat (khong chay xe)");
     linkLog("t08: quay tai cho = khung $TURN (pi_map, o Xoay); pause / go / stop dung duoc khi dang quay");
     linkLog("t08: vbat (pin 1S) | bt <none|low|crit> (thu coi + PAUSE) | tof on|off|info|buzz [s|off]");
@@ -420,6 +426,9 @@ static void onRaw(char* line) {
     char* a1 = strtok(nullptr, " \t");
     char* a2 = strtok(nullptr, " \t");
     char* a3 = strtok(nullptr, " \t");
+#if SCAN_FW
+    if (scanRawHook(cmd, a1, a2)) return;      // `scan ...` + pause / go / stop / goto ... khi dang quet
+#endif
     // `stop` phai dung duoc CA bai thu van toc (no tu lai motor, khong qua nav).
     if (strcmp(cmd, "stop") == 0) {
         if (vtestActive()) vtestCmd("abort");
@@ -597,6 +606,9 @@ void setup() {
     odomSetGyroPresent(s_gyroOk);
     safetyInit();
     navInit();
+#if SCAN_FW
+    scanInit();
+#endif
     help();
 }
 
@@ -613,4 +625,7 @@ void loop() {
     tofPoll(millis());   // VL53L0X: doc theo co san sang (KHONG chan), tu thu init lai khi mat
     safetyGuard();       // can / pin / vat can -> PAUSE (truoc tick de phan ung nhanh nhat)
     tick();
+#if SCAN_FW
+    scanTick(millis());  // firmware quet tag: duyet diem / huong (SAU tick: nav da cap nhat)
+#endif
 }

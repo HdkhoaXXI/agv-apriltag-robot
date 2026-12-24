@@ -13,7 +13,7 @@
 
 Cả ba: `User=<PI_USER>`, `After=` + `Wants=agv-link camlive`, `Restart=always`, `RestartSec=2`.
 
-> Sau khi cài, **bật Pi là có ngay**: `POSE` thật gửi xuống xe, và đường điều khiển xe từ web (mọi máy trong tailnet).
+> Sau khi cài, **bật Pi là có ngay**: `POSE` thật gửi xuống xe, và đường điều khiển xe từ web (máy trong tailnet, một trình duyệt tại một thời điểm – `docs/KHOA_DIEU_KHIEN.md`).
 > Dừng khẩn cấp vẫn là công tắc pin.
 
 ## Cài (người dùng tự chạy, lúc xe không chạy)

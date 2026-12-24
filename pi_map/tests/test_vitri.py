@@ -15,6 +15,7 @@ import test_js_dom as dom
 
 import tests  # noqa: F401, E402  (cô lập trạng thái máy thật)
 import app as webapp
+import quyen_thu
 import ctl_watch
 import esp_ctl
 import live_state
@@ -72,7 +73,7 @@ class Base(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.tmp = t.name
         for obj, ten, moi in ((webapp, "DATA_DIR", pathlib.Path(self.tmp) / "data"), (webapp, "POSE_DIR", self.tmp),
-                              (webapp, "THONG_KE", None), (webapp, "SIM_MODE", False),
+                              (webapp, "SIM_MODE", False),
                               (map_store, "USER_DIR", pathlib.Path(self.tmp) / "maps")):
             self.addCleanup(setattr, obj, ten, getattr(obj, ten))
             setattr(obj, ten, moi)
@@ -83,7 +84,7 @@ class Base(unittest.TestCase):
                          ("CTL", ctl_watch.Deadman(esp_ctl.EspCtl(self.esp.path, timeout_s=0.3), self.state))):
             self.addCleanup(setattr, webapp, ten, getattr(webapp, ten))
             setattr(webapp, ten, moi)
-        self.c = webapp.app.test_client()
+        self.c = quyen_thu.may()
         webapp.CTL.khoa = False
         self.xe("DONE")
 
@@ -148,74 +149,31 @@ def dong_pose(thu_muc, tuoi=0.0):
                              "yaw_deg": 2.0, "tags": [[4, 1.29]]}]}, fh)
 
 
-class TestDoVaThongKe(Base):
-    def do(self, **kw):
-        wx, wy = V.place_log.goc_tuong(map_store.dang_dung()["tuong"])
-        # tâm thật (-135, -375), mũi 0°: bánh trái y + 96, bánh phải y - 96
-        body = dict({"Lx": -135 - wx, "Rx": -135 - wx, "Ly": -279 - wy, "Ry": -471 - wy, "huong": 0}, **kw)
-        return self.c.post("/api/vitri/do", json=body, environ_base={"REMOTE_ADDR": "127.0.0.1"})
-
-    def test_luu_mot_dong_va_thong_ke_tinh_lai(self):
-        self.xe("DONE", -135, -345, 0)                              # odometry lệch 30 mm
-        dong_pose(self.tmp)                                         # camera lệch hypot(3, 5)
-        j = self.do(luot="1", ghi_chu="a,b").get_json()
-        self.assertEqual((j["ok"], j["row"]["x_that"], j["row"]["y_that"], j["row"]["th_that"], j["canh"]),
-                         (True, -135, -375, 0.0, []))
-        tep = list((pathlib.Path(self.tmp) / "data").glob("*/vi_tri_thuc.csv"))
-        with tep[0].open(encoding="utf-8") as fh:
-            row = next(csv.DictReader(fh))
-        self.assertEqual((row["x_web"], row["y_web"], row["cam_xe_x"], row["tag_dung"], row["dist_m"], row["ghi_chu"]),
-                         ("-135", "-345", "-132", "4", "1.29", "a,b"))
+class TestDoCuoiVaCamera(Base):
+    def test_api_vitri_chi_con_camera_tuong_va_do_cuoi(self):
+        dong_pose(self.tmp)
         d = self.c.get("/api/vitri").get_json()
-        tk = {(r["nhom"], r["gia_tri"], r["nguon"]): r for r in d["thong_ke"]["dong"]}
-        self.assertEqual((tk["tất cả", "", "odometry"]["vt_tb"], tk["tất cả", "", "camera"]["vt_max"]), (30.0, 5.8))
-        self.assertEqual(tk["tag", "4", "camera"]["huong_tb"], 2.0)
-        self.assertEqual(tk["khoảng cách", "1,2–1,6 m", "odometry"]["vt_n"], 1)
-        csv_tai = self.c.get("/api/vitri/thong-ke.csv")
-        self.assertIn("attachment", csv_tai.headers["Content-Disposition"])
-        self.assertIn("nhom,gia_tri,nguon,vt_n", csv_tai.get_data(as_text=True))
-        self.assertEqual(self.esp.rx, [])                           # đo không gửi gì tới xe
+        self.assertEqual(sorted(d), ["camera", "do_cuoi", "tuong_x", "tuong_y"])
+        self.assertEqual((d["camera"]["x_mm"], d["camera"]["yaw_deg"], d["do_cuoi"]), (-132, 2.0, None))
+        self.assertEqual(self.esp.rx, [])                           # chỉ đọc: không gửi gì tới xe
 
-    def test_camera_cu_thi_nofix_va_canh_bao_banh(self):
-        dong_pose(self.tmp, tuoi=60)
-        j = self.do(huong=180).get_json()
-        self.assertEqual((j["row"]["cam_xe_x"], j["row"]["nguon_pose"]), ("", "NOFIX"))
-        self.assertIn("xem lại bánh", j["canh"][0])
-
-    def test_gop_do_lo_trinh_va_luong_nen(self):
-        goc = pathlib.Path(self.tmp) / "data" / "2026-12-04"
+    def test_do_cuoi_lay_dong_moi_nhat_cua_ba_tep(self):
+        goc = pathlib.Path(self.tmp) / "data" / time.strftime("%Y-%m-%d")
         goc.mkdir(parents=True)
-        (goc / "do_lo_trinh.csv").write_text(
-            "gio,x_thuoc_mm,y_thuoc_mm,huong_thuoc_deg,x_web,y_web,th_web,cam_x,cam_y,cam_yaw,tag_dung\n"
-            "1,0,0,179,30,40,-179,,,,\n", encoding="utf-8")
-        t = V.ThongKe(pathlib.Path(self.tmp) / "data")
-        r = t.lay()["dong"][0]
-        self.assertEqual((r["nguon"], r["vt_tb"], r["huong_tb"]), ("odometry", 50.0, 2.0))   # góc quấn đúng
-        old, V.CHU_KY_S = V.CHU_KY_S, 0.02
-        self.addCleanup(setattr, V, "CHU_KY_S", old)
-        self.addCleanup(t.stop)
-        t.start()
-        with (goc / "do_lo_trinh.csv").open("a", encoding="utf-8") as fh:
-            fh.write("2,0,0,0,0,10,0,,,,\n")
-        for _ in range(100):
-            if t._kq["n_dong"] == 2:
-                break
-            time.sleep(0.02)
-        self.assertEqual(t._kq["n_dong"], 2)
+        (goc / "vi_tri_thuc.csv").write_text("gio,x_that,y_that,th_that\n09:00:00,1,2,3\n10:30:15,-135,-375,90.04\n",
+                                             encoding="utf-8")
+        (goc / "do_lo_trinh.csv").write_text("gio,x_thuoc_mm,y_thuoc_mm,huong_thuoc_deg\n10:05,7,8,9\n", encoding="utf-8")
+        (goc / "kiem_tag_6diem.csv").write_text("gio,tag,x_that,y_that,th_that\n08:00,ID1,,,\n", encoding="utf-8")
+        r = V.do_cuoi(pathlib.Path(self.tmp) / "data")
+        self.assertEqual(r, {"x_mm": -135, "y_mm": -375, "th_deg": 90.0, "gio": "10:30:15", "tep": "vi_tri_thuc.csv"})
+        (goc / "kiem_tag_6diem.csv").write_text("gio,tag,x_that,y_that,th_that\n10:40,ID3,500,600,-90\n", encoding="utf-8")
+        self.assertEqual(V.do_cuoi(pathlib.Path(self.tmp) / "data")["tep"], "kiem_tag_6diem.csv")
+        self.assertIsNone(V.do_cuoi(pathlib.Path(self.tmp) / "data", "2000-01-01"))
 
-    def test_do_lo_trinh_ghi_vi_tri_camera_nen_phai_lui_ve_tam_xe(self):
-        row = {"x_thuoc_mm": "-87", "y_thuoc_mm": "-348", "huong_thuoc_deg": "-84.5", "cam_x": "-76", "cam_y": "-490",
-               "cam_yaw": "-84.28", "tag_dung": "3"}                # dòng thật 04/12 16:11
-        (m,) = V.mau(row, "do_lo_trinh.csv", (143.0, 0.0))
-        self.assertEqual(m[0], "camera")
-        self.assertLess(m[1], 5.0)                                  # không lùi thì thành 143 mm
-        (m,) = V.mau(row, "do_lo_trinh.csv", None)                  # không có extrinsic: chỉ so hướng
-        self.assertEqual((m[1], round(m[2], 2)), (None, 0.22))
-
-    def test_so_sai_khong_ghi(self):
-        self.assertEqual(self.do(Lx="a").status_code, 400)
-        self.assertEqual(self.do(Lx=-1).status_code, 400)
-        self.assertEqual(list((pathlib.Path(self.tmp) / "data").glob("*/*.csv")), [])
+    def test_khong_con_duong_do_va_thong_ke(self):
+        for url, m in (("/api/vitri/do", "post"), ("/api/vitri/thong-ke.csv", "get")):
+            self.assertEqual(getattr(self.c, m)(url, json={}).status_code, 404, url)
+        self.assertFalse(hasattr(V, "ThongKe") or hasattr(V, "ghi"))
 
 
 class TestChoMoc(Base):
@@ -285,22 +243,6 @@ class TestJs(cj.CtlBase):
     def poses(self):
         return [p for p in self.j("__posts") if p[0] == "pose"]
 
-    def test_xac_nhan_hai_buoc_roi_moi_gui(self):
-        self.v("ctlOnLive(__ON); vttDien(100, -200, 90, 'camera'); __click('vtt-dat');")
-        self.assertEqual(self.poses(), [])
-        self.assertFalse(self.j('document.getElementById("vtt-xn").hidden'))
-        self.v("__click('vtt-co');")
-        self.assertEqual({k: self.poses()[0][1][k] for k in ("x_mm", "y_mm", "th_deg", "nguon")},
-                         {"x_mm": 100, "y_mm": -200, "th_deg": 90, "nguon": "camera"})
-
-    def test_dang_run_thi_khoa_va_huy_xac_nhan(self):
-        self.v("ctlOnLive(__ON); vttDien(0, 0, 0, 'tay'); __click('vtt-dat');")
-        self.v("ctlOnLive({ ctl: CTL_ON, sta: { mode: 'RUN', age_s: 0 } });")
-        self.assertTrue(self.j('document.getElementById("vtt-dat").disabled'))
-        self.assertTrue(self.j('document.getElementById("vtt-xn").hidden'))
-        self.v("__click('vtt-co');")
-        self.assertEqual(self.poses(), [])
-
     def nut_pose(self, x, y, th):
         self.v("ctlOnLive(__ON); " + " ".join("document.getElementById('%s').value = '%s';" % kv
                for kv in (("ctl-px", x), ("ctl-py", y), ("ctl-pth", th))) + " __click('ctl-pose');")
@@ -324,13 +266,29 @@ class TestJs(cj.CtlBase):
             self.assertTrue(self.j('document.getElementById("ctl-pose-xn").hidden'))
         self.assertEqual(self.poses(), [])
 
-    def test_nut_pose_va_nut_dat_cung_khoa(self):
-        for js, chu in (("ctlSetLock(true); ctlRender(); vttRender();", "mở khoá"),
+    def test_nut_pose_va_nut_dien_cung_khoa(self):
+        self.v("vttCam = { x_mm: 1, y_mm: 2, yaw_deg: 3 }; vttDo = { x_mm: 1, y_mm: 2, th_deg: 3, gio: '1', tep: 't' };"
+               " vttLan = Date.now();")                              # không để vttTai() ghi đè số giả
+        for js, chu in (("ctlSetLock(true); ctlRender(); vttRender();", "Mở khoá"),
                         ("__unlock(); ctlOnLive({ ctl: CTL_ON, sta: { mode: 'RUN', age_s: 0 } });", "đang chạy")):
             self.v("ctlOnLive(__ON); " + js)
-            self.assertEqual(self.j('["ctl-pose", "vtt-dat"].map(i => document.getElementById(i).disabled)'),
-                             [True, True])
+            self.assertEqual(self.j('["ctl-pose", "ctl-pose-cam", "ctl-pose-do"].map(i => document.getElementById(i).disabled)'),
+                             [True, True, True])
             self.assertIn(chu, self.chu())
+        self.v("__unlock(); ctlOnLive(__ON);")
+        self.assertEqual(self.j('["ctl-pose", "ctl-pose-cam", "ctl-pose-do"].map(i => document.getElementById(i).disabled)'),
+                         [False, False, False])
+
+    def test_chon_o_khoa_khi_xe_dang_chay(self):
+        """21/12/2026: "Chọn ô" phải mờ theo cùng luật với nút POSE."""
+        self.v("ctlOnLive(__ON); vttChonDat(true);")
+        self.assertEqual(self.j('[!!document.getElementById("ctl-pose-chon").disabled, vttChoose]'), [False, True])
+        self.v("ctlOnLive({ ctl: CTL_ON, sta: { mode: 'RUN', age_s: 0 } });")
+        self.assertEqual(self.j('[!!document.getElementById("ctl-pose-chon").disabled, vttChoose]'), [True, False])
+        self.v("__click('ctl-pose-chon');")                      # bấm lúc khoá: không bật lại
+        self.assertFalse(self.j("vttChoose"))
+        self.v("ctlOnLive(__ON);")
+        self.assertFalse(self.j('!!document.getElementById("ctl-pose-chon").disabled'))
 
     def test_cho_moc_ngoai_khoang_khong_gui_va_mac_dinh(self):
         self.v("CTL_ON.cho_moc = { t_max_ms: 500, min: 0, max: 2000, da_chinh: true }; ctlOnLive(__ON);")
@@ -343,59 +301,62 @@ class TestJs(cj.CtlBase):
         self.assertEqual(gui(), [0, True])
 
     def cap(self):
-        return [[self.val(a), self.val(b)] for a, b in (("vtt-x", "ctl-px"), ("vtt-y", "ctl-py"), ("vtt-th", "ctl-pth"))]
+        return [self.val(i) for i in ("ctl-px", "ctl-py", "ctl-pth")]
 
     def go(self, i, v):
         self.v("var __e = document.getElementById('%s'); __e.value = '%s'; __e.fire('input', {});" % (i, v))
 
-    def test_hai_khung_chung_gia_tri(self):
-        self.v("ctlOnLive(__ON); vttDien(100, -200, 90, 'camera');")
-        self.assertEqual(self.cap(), [[100, 100], [-200, -200], [90, 90]])
-        self.go("ctl-px", "15")
-        self.go("vtt-y", "25")
-        self.go("ctl-pth", "-45")
-        self.assertEqual(self.cap(), [["15", "15"], ["25", "25"], ["-45", "-45"]])
-        self.assertEqual(self.j("vttNguon"), "tay")
-        self.v("vttCam = { x_mm: 1, y_mm: 2, yaw_deg: 3 }; vttTuCam();")
-        self.assertEqual(self.cap(), [[1, 1], [2, 2], [3, 3]])
+    def test_lay_tu_camera_chi_dien_o_khong_gui(self):
+        self.v("ctlOnLive(__ON); vttLan = Date.now(); vttCam = { x_mm: 1, y_mm: 2, yaw_deg: 3, tags: '4' }; vttRender(); __click('ctl-pose-cam');")
+        self.assertEqual(self.cap(), [1, 2, 3])
+        self.assertEqual(self.j("vttNguon"), "camera")
+        self.assertEqual(self.poses(), [])                          # chưa bấm POSE + xác nhận thì không gửi gì
+        self.assertTrue(self.j('document.getElementById("ctl-pose-xn").hidden'))
+        self.v("__click('ctl-pose'); __click('ctl-pose-co');")
+        self.assertEqual({k: self.poses()[0][1][k] for k in ("x_mm", "y_mm", "th_deg", "nguon")},
+                         {"x_mm": 1, "y_mm": 2, "th_deg": 3, "nguon": "camera"})
 
-    def test_sua_o_khung_nay_huy_xac_nhan_khung_kia(self):
-        self.v("ctlOnLive(__ON); vttDien(0, 0, 0, 'tay'); __click('vtt-dat'); __click('ctl-pose');")
+    def test_tu_luot_do_cuoi_chi_dien_o_khong_gui(self):
+        self.v("ctlOnLive(__ON); vttLan = Date.now(); vttDo = { x_mm: -135, y_mm: -375, th_deg: 90, gio: '10:30:15', tep: 'vi_tri_thuc.csv' };"
+               " vttRender(); __click('ctl-pose-do');")
+        self.assertEqual(self.cap(), [-135, -375, 90])
+        self.assertEqual(self.j("vttNguon"), "đo thước")
+        self.assertIn("10:30:15", self.chu())
+        self.assertEqual(self.poses(), [])
+        self.v("__click('ctl-pose'); __click('ctl-pose-co');")
+        self.assertEqual(self.poses()[0][1]["nguon"], "đo thước")
+
+    def test_go_tay_dat_lai_nguon_va_huy_xac_nhan(self):
+        self.v("ctlOnLive(__ON); vttDien(0, 0, 0, 'camera'); __click('ctl-pose');")
+        self.assertFalse(self.j('document.getElementById("ctl-pose-xn").hidden'))
         self.go("ctl-px", "10")
-        self.assertEqual(self.j('["vtt-xn", "ctl-pose-xn"].map(i => document.getElementById(i).hidden)'),
-                         [True, True])
-        self.v("__click('vtt-co'); __click('ctl-pose-co');")
+        self.assertEqual((self.j("vttNguon"), self.j('document.getElementById("ctl-pose-xn").hidden')), ("tay", True))
+        self.v("__click('ctl-pose-co');")
         self.assertEqual(self.poses(), [])
 
     def test_khung_pose_chon_o_va_goc_nhanh(self):
         self.v("ctlOnLive(__ON); __click('ctl-pose-chon');")
         self.assertFalse(self.j('document.getElementById("ctl-pose-goc-hang").hidden'))
         self.v("var __p = mmToCanvas(120, 100); vttPickDown({ offsetX: __p[0], offsetY: __p[1] });")
-        self.assertEqual(self.cap()[:2], [[115, 115], [125, 125]])
-        self.assertIn("rồi bấm Đặt hoặc POSE", self.chu())
+        self.assertEqual(self.cap()[:2], [115, 125])
+        self.assertIn("rồi bấm POSE", self.chu())
         self.v("var __s = document.getElementById('ctl-pose-goc'); __s.value = '180'; __s.fire('change', {});")
-        self.assertEqual(self.cap()[2], ["180", "180"])
-        self.assertEqual(self.j('document.getElementById("vtt-goc").value'), "180")
+        self.assertEqual(self.cap()[2], "180")
         self.assertEqual(self.poses(), [])
         self.v("__click('ctl-pose'); __click('ctl-pose-co');")
         self.assertEqual({k: self.poses()[0][1][k] for k in ("x_mm", "y_mm", "th_deg", "nguon")},
-                         {"x_mm": 115, "y_mm": 125, "th_deg": 180, "nguon": "tay"})
-
-    def test_chon_o_lay_tam_va_goc(self):
-        self.v("ctlOnLive(__ON); document.getElementById('vtt-goc').value = '-90'; __click('vtt-chon');")
-        self.v("var __p = mmToCanvas(120, 100); vttPickDown({ offsetX: __p[0], offsetY: __p[1] });")
-        self.assertEqual([self.val("vtt-x"), self.val("vtt-y"), self.val("vtt-th")], [115, 125, -90])
-        self.assertEqual(self.j("[vttChoose, vttNguon]"), [False, "ô"])
+                         {"x_mm": 115, "y_mm": 125, "th_deg": 180, "nguon": "ô"})
         self.assertEqual(self.j("vttPickDown({ offsetX: 0, offsetY: 0 })"), False)
 
-    def test_canh_bao_va_bang(self):
+    def test_lien_ket_sang_agv_live_lay_host_tu_location(self):
+        self.v("globalThis.location = { protocol: 'http:', hostname: 'pi.local' }; vttLien();")
+        self.assertEqual(self.j('document.getElementById("vtt-lien").href'), "http://pi.local:8083/#hc")
+
+    def test_canh_bao_ngoai_vung(self):
         self.v("ctlOnLive({ ctl: CTL_ON, canh_vung: 'Pose (0, -815) ngoài vùng ESP cho chạy' });")
         self.assertFalse(self.j('document.getElementById("vtt-canh").hidden'))
-        self.v("vttBang({ dong: [{ nhom: 'tag', gia_tri: '4', nguon: 'camera', vt_n: 2, vt_tb: 5, vt_rms: 6,"
-               " vt_max: 7, huong_n: 2, huong_tb: -1, huong_rms: 1, huong_max: 2 }] });")
-        self.assertIn("<td>tag 4 · cam</td><td>2</td><td>5/6/7</td>",
-                      self.j('document.getElementById("vtt-tk").innerHTML'))
-
+        self.v("ctlOnLive({ ctl: CTL_ON, canh_vung: '' });")
+        self.assertTrue(self.j('document.getElementById("vtt-canh").hidden'))
 
 if __name__ == "__main__":
     unittest.main()

@@ -301,6 +301,15 @@
       if (cb.length) danhDau(b, cb);
       $c("cal-tags").appendChild(b);
     });
+    const td = document.createElement("button");               // "Tự do": đo thước không cần điểm kế hoạch
+    td.type = "button"; td.textContent = "Tự do"; td.className = "moc"; td.title = "Đo thước tâm + hướng xe ở chỗ bất kỳ";
+    td.onclick = () => {
+      selected = -1;
+      [...$c("cal-tags").children].forEach((b) => b.classList.toggle("active", b === td));
+      $c("cal-info").innerHTML = "<b>Tự do</b><div>Đặt xe ở chỗ bất kỳ, chọn hướng mũi, nhập Lx, Ly, Rx, Ry.</div>";
+      if (window.PlaceBox) window.PlaceBox.chonTuDo();
+    };
+    $c("cal-tags").appendChild(td);
     // mới nhất ở trên: ghi ngược để điểm đầu danh sách nằm đầu nhật ký
     if (window.NhatKy) PTS.flatMap(canhBao).reverse().forEach((c) => window.NhatKy.them("canh", c));
     drawStatic();

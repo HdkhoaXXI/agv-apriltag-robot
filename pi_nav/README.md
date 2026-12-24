@@ -24,6 +24,8 @@ Kế hoạch gốc: `docs/PLAN_AGV_NEW.md` mục 3.5 và bước 9.
 | `tagview/` | Trang web chẩn đoán tag trực tiếp (cổng 8083, `Agvtag start`): overlay khung / trục / lý do loại, phơi sáng, vị trí camera, **chạy hiệu chuẩn (1 điểm / tag) + fit extrinsic trên web** – [README](tagview/README.md) |
 | `tools/add_tag.py` | **In khối yaml cho 1 tag mới dán lên tường** – CHỈ IN, không bao giờ tự ghi `apriltag.yaml`. Kiểm ID trong 0..586, chưa trùng, toạ độ nằm trên tường thật (`map.room_*`), hướng mặt tag (xt/yt/zt) đúng tường, rồi nạp thử bảng tag đã thêm bằng `navconfig.load_config` (file tạm). Tag nghiêng góc tuỳ ý: `--yaw ĐỘ --x MM --y MM` → in `yaw_deg` |
 | `plan_calib_poses.py` | Lập điểm đo hiệu chuẩn: mỗi tag 1 vị trí chính diện, in toạ độ tâm xe + chuỗi `--points` |
+| `hieu_chinh_ext.py` | **Hiệu chỉnh extrinsic CÓ HƯỚNG DẪN** (21/12/2026, mục `C` của `Agvtest`): tự lập 6–8 điểm đặt tay (≥ 2 tag ở 0,6–1,6 m, đủ 4 hướng, dùng `localize.danh_gia_tag`), gom quan sát 5 s / điểm, rồi giải bình phương tối thiểu trên **sai số POSE** (khác `check_pose --fit` vốn tối thiểu hoá sai số chiếu lại pixel): trọng số `cos(góc nhìn)/cự ly`, mất mát bền Cauchy 30 mm, vòng 2 loại quan sát lệch > 90 mm, kẹp ±60 mm / ±25°. KHÔNG I/O, KHÔNG ghi yaml |
+| `ext_table.py` | **Đường ghi DUY NHẤT của khối `camera_extrinsic:`** (như `tag_table.py` với khối `tags:`): chỉ đổi SỐ của 6 dòng, chú thích cũ giữ nguyên, kiểm giới hạn, thử nạp lại bằng `navconfig` trước khi ghi, có sao lưu + nhật ký |
 | `tests/` | `python3 -m unittest discover -s tests` (chạy trong `pi_nav/`). **Hàng rào `tests/nohw.py`**: test KHÔNG BAO GIỜ được nối `~/agv_link/esp.sock` / PTY / `/dev/tty*` – `tests/__init__.py` tự cài, vi phạm thì FAIL ngay (luồng nền: `atexit` trả mã 99). Cần `PoseSender` trong test thì dùng `PoseSender(nohw.safe_send_cfg(cfg.send, tmp), reader=False)` |
 
 ## Lệnh
@@ -41,7 +43,15 @@ python3 localize.py --send                     # GỬI POSE thật – chỉ khi
 `http://127.0.0.1:8081/`). pi_nav chỉ đọc `/snapshot.jpg`, không mở `/dev/video`, không dừng / đổi cấu hình camlive.
 Camera đang tắt: từ 2026-11-20 camlive **tự bật** khi `localize.py` / `check_pose.py` gọi `/snapshot.jpg`
 (`CamliveSource.check()` chờ tới 12 s rồi mới báo lỗi); camlive bản cũ vẫn báo ngay "bấm BẬT camera" như trước.
-Giới hạn 5 fps (`limits.fps`).
+Giới hạn `limits.fps` (từ 18/12/2026: 2 fps, khớp nhịp gửi POSE).
+
+**Tạm ngưng dò (18/12/2026, chỉ khi `--send` và còn still-check, không áp cho `--images`):** nếu `send()` chắc chắn từ chối
+(`PoseSender.ly_do_khong_gui()`: không có `$ODO` mới < 1 s · xe đang chạy |v| ≥ `still_v_mm_s` / |w| ≥ `still_w_mrad_s` · chưa nối
+được `esp.sock`; KHÔNG xét `max_hz`) thì `main()` bỏ tải ảnh + khử méo + dò tag – kết quả dò chỉ ra ngoài qua POSE gửi đi nên dò lúc
+đó là phí. Mỗi `limits.idle_period_s` giây (mặc định 10, kẹp 1..25, phải < `--client-idle-stop` 30 s của camlive) vẫn **đọc 1 khung,
+không dò** để camlive không tự tắt camera. Log chỉ in khi đổi trạng thái: `TAM NGUNG DO: <lý do>` / `DO LAI`; lúc `DO LAI` cổng
+`PoseGate` bị xoá (xe có thể đã đi xa hơn mức cổng nới theo thời gian) nên khung đầu không bị `NGOAI_LAI` oan. `--dry`, `--images`,
+`--no-still-check` giữ nguyên hành vi cũ. Test: `tests/test_tam_ngung.py`.
 
 ## Hiện trạng đo thực tế (bản đồ 2026-11-14, gốc mới)
 
@@ -53,7 +63,7 @@ Giới hạn 5 fps (`limits.fps`).
 | Phòng thật | `map.room_*`: x [−1,522; 1,355], y [−1,577; 1,805] m (đo lại 2026-11-19; tường +y đổi 2026-12-02) | Chỉ dùng kiểm tra bảng tag lúc nạp (ID3 ngoài biên tạm) |
 | Vật cản | không có (`obstacles: []`) | Giữ cơ chế khai báo |
 | Lưới | 0,25 m: 11 × 8 ô, 70 ô xe đứng được (i 1..10, j 1..7), 16 cấm quay (cột i = 10, hàng j = 7) | `GOTO` chỉ nhận đích trong 54 ô (i 1..9, j 1..6); trùng `gridUsable()` firmware |
-| Camera | trước trục **143**, cao **255**, ngang 0 mm (`x_m: 0.143`); ngửa lên **14,8°** (`pitch_deg: -14.8`), `roll_deg: 0.7`, `yaw_deg: 0` | chốt 03/12/2026, TB 3 mẫu tâm tag ID5/ID4/ID3, tagview; x theo thước 143 mm. Cũ: x 96 (28/11, bù thực nghiệm `e37ccf4`; 21/11 là thước 137), cao 285, ngửa 11,1°, roll −1,1° (`data/2026-11-21/README.md`, `data/2026-11-28/README.md` mục 9). Bộ mới **chưa có lượt kiểm chứng** ≤ 50 mm / ≤ 3° *(ngưỡng đổi 03/12/2026, gốc 30 mm / 2° – xem ghi chú đổi ngưỡng)* |
+| Camera | trước trục **125,9**, cao **250**, ngang 0 mm (`x_m: 0.1259`); **nằm ngang** (`pitch_deg: 0.0`), `roll_deg: 0.7`, `yaw_deg: 0` | **TẠM 18/12/2026** sau khi hạ giá camera từ ngửa ~15° về ngang: z đo tay; x theo mô hình Inventor (115,9 + 10 mm), chưa đo thước; pitch chưa đo thước thuỷ; roll giữ số cũ. Chờ kiểm bằng `Agvpose`. Cũ 03/12 (ngửa 14,8°, x 143, z 255, TB 3 mẫu tâm tag ID5/ID4/ID3) và: x 96 (28/11, bù thực nghiệm `e37ccf4`; 21/11 là thước 137), cao 285, ngửa 11,1°, roll −1,1° (`data/2026-11-21/README.md`, `data/2026-11-28/README.md` mục 9). Bộ mới **chưa có lượt kiểm chứng** ≤ 50 mm / ≤ 3° *(ngưỡng đổi 03/12/2026, gốc 30 mm / 2° – xem ghi chú đổi ngưỡng)* |
 | ID7 | (−192, 1805, **455**) mm, mặt quay về −y | Tường +y mới y = +1,805 (đổi sa bàn 2026-12-02; biên lập đường vẫn 1,200). **Thay ID6** (đã gỡ cùng tường cũ), cạnh 168,5 mm. Độ cao còn phải đo lại: pose tính được lệch khoảng −42 mm so với số này |
 | ID1 / ID2 | (−1522, 970, 463) / (−1522, **−10, 429**) mm, mặt quay về +x | Tường −x thật (đo lại 2026-11-19; biên lập đường vẫn −1,510). **ID2 dán lại 03/12/2026** (thước; cũ: y −773, z 478) |
 | ID3 | (−120, −1577, 464) mm, mặt quay về +y | Tường thật xa hơn biên tạm −1,0 |
@@ -62,7 +72,7 @@ Giới hạn 5 fps (`limits.fps`).
 | FOV sau khử méo | 46,6° ngang × 35,7° dọc | Hẹp → nhiều tư thế không thấy tag (xem bảng `--grid` bên dưới) |
 | Che khuất | không xét (`map.view_blockers: []`, không có vật cản) | |
 
-> **Extrinsic đang dùng:** x_m **0,143** · y 0 · z **0,255 m** · roll **+0,7°** · pitch **−14,8°** · yaw 0° (nguồn: chốt 03/12/2026, TB 3 mẫu tâm tag ID5/ID4/ID3, tagview; x_m theo thước 143 mm). Lịch sử – trước 03/12: x_m 0,096 · y 0 · z 0,285 m · roll −1,1° · pitch −11,1° · yaw 0°. Hai hạn chế:
+> **Extrinsic đang dùng (TẠM từ 18/12/2026, camera nằm ngang):** x_m **0,1259** (Inventor) · y 0 · z **0,250 m** (đo tay) · roll **+0,7°** (số cũ) · pitch **0,0°** (chưa đo thước thuỷ) · yaw 0°. Lịch sử – 03/12 (ngửa 14,8°): x_m 0,143 · z 0,255 · roll +0,7° · pitch −14,8° (TB 3 mẫu tâm tag ID5/ID4/ID3, tagview); trước 03/12: x_m 0,096 · y 0 · z 0,285 m · roll −1,1° · pitch −11,1° · yaw 0°. Hai hạn chế:
 > - bộ tham số chốt từ 3 mẫu, KHÔNG phải quy trình Ghi mẫu 30 khung/mẫu;
 > - 3 mẫu chụp khi tâm tag chưa nằm trong ±10 px của điểm chính (lệch dọc 19-49 px), nên độ bất định còn lớn; roll kém chắc nhất, phân tán ±0,65°.
 

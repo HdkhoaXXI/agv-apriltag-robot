@@ -1,5 +1,5 @@
 "use strict";
-// ===== Ngăn kéo bên phải + thẻ V4L2 (phong cách web hiệu chuẩn) =====
+// ===== Ngăn kéo bên phải (phong cách web hiệu chuẩn) =====
 // Nhớ trạng thái mở / thẻ đang mở + nút "Theo xe" bằng localStorage (BỌC try/catch: chế độ riêng tư,
 // site data bị chặn hay xem trong khung nhúng đều có thể làm localStorage ném lỗi).
 
@@ -78,7 +78,6 @@ function setPanel(name, nho) {
     });
     if (nho !== false) { uiRemember("panel", uiPanel); uiRemember("open", uiPanel ? "1" : "0"); }
     if (typeof resize === "function") resize();          // ngăn kéo đổi bề rộng khung nhìn
-    if (uiPanel === "v4l2") v4l2Refresh();
     if (uiPanel === "show") uiLayerList();
     if (uiPanel === "show" && typeof ltHien === "function") ltHien();
     if (typeof tagPanel === "function") tagPanel(uiPanel === "tag");
@@ -244,9 +243,8 @@ fetch("/api/firmware").then(r => r.json()).then(d => {
     uiLayerWarn();
 }).catch(() => {});
 
-// ---------------------------------------------------------------- thẻ V4L2 (bảng dùng chung v4l2panel.js)
-const v4l2Panel = V4L2Panel({ visible: () => uiPanel === "v4l2" });
-function v4l2Refresh() { v4l2Panel.refresh(); }
+// Thẻ V4L2 đã BỎ ở 2.5.3 (chỉnh camera chỉ ở AGV Live 8083 → Cấu hình): trang không nạp
+// `v4l2panel.js` nữa. API `/api/v4l2/*` của pi_map vẫn còn – xem ghi chú trong templates/index.html.
 
 // ---------------------------------------------------------------- nhớ số giây vệt + ô bật / tắt lớp
 // Biến của map.js / live.js / ctl.js; chạy ở DOMContentLoaded nên mọi file đã nạp xong. Lớp bản đồ
@@ -255,7 +253,8 @@ const UI_LOP = {
     "show-grid": v => { showGrid = v; }, "show-tags": v => { showTags = v; },
     "show-vehicle": v => { showVehicle = v; }, "show-cone": v => { showCone = v; },
     "show-predict": v => { showPredict = v; }, "show-path": v => { showPath = v; },
-    "show-fix": v => { showFix = v; }, "show-scan-r": v => { showScanR = v; }
+    "show-fix": v => { showFix = v; }, "show-scan-r": v => { showScanR = v; },
+    "show-loc-zone": v => { showLocZone = v; }
 };
 
 function uiNhoLop() {

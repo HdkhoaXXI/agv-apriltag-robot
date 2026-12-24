@@ -114,9 +114,13 @@ function tagDoiNhap(e) {
     const [mx, my] = canvasToMm(e.offsetX, e.offsetY);
     const c = tagChumTai(mx, my);
     if (!c) return false;
+    tagMoChum(c);
+    return true;
+}
+
+function tagMoChum(c) {
     setPanel("tag");
     tagHien(c.tags.map(t => "g" + t.id));
-    return true;
 }
 
 function tagBaoLoi(text, loi) {

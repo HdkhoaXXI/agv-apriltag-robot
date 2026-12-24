@@ -8,6 +8,7 @@ import unittest
 import test_js_dom as dom
 
 import app as webapp
+import quyen_thu
 import map_store
 
 HINH = [{"type": "line", "points": [[0, 0], [500, 0]], "width_mm": 80, "so": 1},
@@ -20,7 +21,7 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         old, map_store.USER_DIR = map_store.USER_DIR, pathlib.Path(tmp.name)
         self.addCleanup(setattr, map_store, "USER_DIR", old)
-        self.c = webapp.app.test_client()
+        self.c = quyen_thu.may()
 
     def new(self, name):
         map_store.new_empty_map(name, {"x_min_mm": -1000, "x_max_mm": 1000, "y_min_mm": -1000, "y_max_mm": 1000})

@@ -40,6 +40,30 @@ def yaw_nhin_thang(x, y, tag_x, tag_y, cam_x, cam_y, cam_yaw):
     return math.atan2(math.sin(th), math.cos(th))
 
 
+def nguong_khoang_cach():
+    """Ngưỡng KHOẢNG CÁCH mà DỊCH VỤ định vị (`localize.py --send`) áp cho từng tag – đọc từ
+    `pi_nav/config/apriltag.yaml` qua `navconfig` + `localize.max_dist`, KHÔNG viết cứng số nào.
+
+    Dùng cho lớp hiển thị "Vùng định vị được" của AGV Map. CHỈ ĐỌC: không mở camera, không mở socket,
+    không gửi gì cho xe. Không nhớ đệm (trang chỉ hỏi một lần mỗi lần tải), nên sửa yaml là có hiệu lực ngay.
+
+    -> {"min_m", "max_m" (ngưỡng chung), "tags": {id: max_m của tag đó}, "loi": ""}.
+    `loi` khác rỗng = không đọc được cấu hình (thiếu thư viện / thiếu file) -> trang không vẽ lớp này.
+    """
+    try:
+        if _PI_NAV not in sys.path:
+            sys.path.insert(0, _PI_NAV)
+        import localize
+        import navconfig
+        cfg = navconfig.load_config()
+        f = cfg.filters
+        return {"min_m": round(float(f["min_dist_m"]), 3), "max_m": round(float(f["max_dist_m"]), 3),
+                "tags": {int(t.id): round(float(localize.max_dist(f, t.size_m)), 3) for t in cfg.tags.values()},
+                "loi": ""}
+    except Exception as e:      # noqa: BLE001 - thiếu numpy / cv2 / yaml: trang vẫn chạy, chỉ không vẽ lớp
+        return {"min_m": None, "max_m": None, "tags": {}, "loi": f"{type(e).__name__}: {e}"}
+
+
 class TagPredictor:
     """Nạp chậm (lazy) cfg + K, rồi dự đoán ID tag thấy được tại (x_m, y_m, yaw_rad)."""
 
@@ -151,6 +175,25 @@ class TagPredictor:
                 self._err = f"{type(e).__name__}: {e}"
                 return []
         return [(i, d) for d, i in sorted(ds) if d <= tam_m]
+
+    def chi_tiet(self, x_m, y_m, th_rad):
+        """{id: trạng thái} của MỌI tag ở tư thế xe này (`localize.danh_gia_tag`: tron / mot_phan / xa / goc / sau / khuat) –
+        cùng hàm với `localize.predict`, nên "tron" khớp đúng `predict` (hộp SCAN tô màu theo đây). Không nhớ đệm.
+        Không dự đoán được -> ném lỗi."""
+        with self._lk:
+            if not self._san_sang():
+                raise RuntimeError("chưa nạp được cấu hình / hiệu chuẩn camera: " + (self._err or "không rõ"))
+            import localize
+            return {int(t.id): localize.danh_gia_tag(self._cfg, self._K, (x_m, y_m, th_rad), t)[0]
+                    for t in self._cfg.tags.values()}
+
+    def thay_duoc(self, x_m, y_m, th_rad):
+        """ID các tag lọt TRỌN khung ở (x, y, θ) – KHÔNG nhớ đệm, KHÔNG giới hạn nhịp (dùng cho sinh lộ trình quét,
+        gọi hàng trăm lần). Không dự đoán được -> ném lỗi (người gọi báo lý do)."""
+        with self._lk:
+            if not self._san_sang():
+                raise RuntimeError("chưa nạp được cấu hình / hiệu chuẩn camera: " + (self._err or "không rõ"))
+            return list(self._predict(self._cfg, self._K, (x_m, y_m, th_rad))[0])
 
     def quay_toi(self, tag_id, x_mm, y_mm, th_mrad):
         """Góc phải quay (mrad, + = ngược chiều kim đồng hồ) để camera nhìn thẳng tag; 0 = tag đã trong khung ở

@@ -34,3 +34,9 @@ void navPrintPath();                             // $PATH,<t_ms>,idx,i,j moi nod
 // de dong $CSV,NAV khong chen vao file $CSV,PWR cua no (agv_rec.py tach file theo loai).
 bool navCsvEnabled();
 void navSetCsvEnabled(bool on);
+#include "config.h"
+#if SCAN_FW
+// Chi firmware quet tag (scan.cpp, -DSCAN_FW=1): new_release KHONG co hai ham nay.
+const char* navTurnRel(long mrad);               // TURN tuong doi khong qua khung (cung luat cmdTurn); nullptr = nhan, nguoc lai ma NAK
+void navSetNofixSuppress(bool on);               // luc quet: khong vao trang thai cho POSE tai diem ky vong (Pi bi bo qua)
+#endif

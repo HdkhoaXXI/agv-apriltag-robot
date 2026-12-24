@@ -63,6 +63,11 @@ DEFAULTS = {
         # MAC DINH TRONG CODE = "no" (hanh vi cu, an toan cho moi bo): chi `config.ini` cua XE MOI
         # dang bi ro moi dat "yes" (nguoi dung yeu cau 2026-11-19).
         "en_hold_high": "no",
+        # Baud cua esptool khi NAP qua duong GPIO (ESP32_AGV/tools/flash_gpio.py). 0 = dung mac dinh
+        # cua chinh cong cu nap (`flash_gpio.BAUD_NAP_MAC_DINH`), do bang `tools/baud_soak.py`.
+        # Dat so khac 0 o day de ghi de ma khong phai sua code; `--baud <n>` ghi de tiep tren dong lenh.
+        # KHONG lien quan `baud` o tren (baud cua agv-link luc CHAY, luon 115200).
+        "flash_baud": "0",
     },
     "paths": {
         "run_dir": "~/agv_link",
@@ -82,6 +87,8 @@ class Config:
         cp.read(self.path)
         L, P = cp["link"], cp["paths"]
         self.baud = L.getint("baud")
+        # 0 = "khong ghi de" -> flash_gpio dung mac dinh cua chinh no (xem DEFAULTS["link"]["flash_baud"]).
+        self.flash_baud = L.getint("flash_baud") or 0
         self.usb_glob = L.get("usb_glob")
         # Chan Pi cua duong GPIO: check_pins() TU CHOI moi chan ngoai gpiomux.SAFE_PINS
         # ({8, 9, 17, 22}) - nen config.ini khong the keo lai 4 chan cu 14/15/23/24 da bo.

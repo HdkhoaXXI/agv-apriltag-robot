@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 
 import tests  # noqa: F401, E402  (cô lập trạng thái máy thật)
 import app as webapp
+import quyen_thu
 import esp_frames
 import live_state
 import sim_source
@@ -65,7 +66,7 @@ class TestApiLive(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         webapp.app.config["TESTING"] = True
-        cls.cli = webapp.app.test_client()
+        cls.cli = quyen_thu.may()
         cls.st = webapp.STATE
 
     def setUp(self):

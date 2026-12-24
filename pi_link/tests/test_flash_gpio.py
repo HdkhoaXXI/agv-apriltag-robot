@@ -26,6 +26,36 @@ def _load():
     return mod
 
 
+class DichVuGia:
+    """systemd gia: nho unit nao dang chay; `stop`/`start` qua runner doi trang thai.
+
+    Dung cho hang rao 20/12/2026: flash_gpio phai dung CA BON (agv-loc, agv-map, agv-tag, agv-link) truoc khi nap.
+    """
+
+    def __init__(self, dang_chay=("agv-loc", "agv-map", "agv-tag", "agv-link"), stop_rc=0):
+        self.chay = set(dang_chay)
+        self.calls = []
+        self.stop_rc = stop_rc
+
+    def runner(self, cmd):
+        self.calls.append(list(cmd))
+        if list(cmd[:2]) == ["sudo", "systemctl"]:
+            act, ten = cmd[2], cmd[3]
+            if act == "stop":
+                if self.stop_rc:
+                    return self.stop_rc
+                self.chay.discard(ten)
+            elif act == "start":
+                self.chay.add(ten)
+        return 0
+
+    def is_active(self, ten="agv-link"):
+        return ten in self.chay
+
+    def thao_tac(self, act):
+        return [c[3] for c in self.calls if list(c[:3]) == ["sudo", "systemctl", act]]
+
+
 class FakePins:
     """Ghi lai moi thao tac chan theo thu tu (ten thao tac, khong cham phan cung)."""
 
@@ -129,6 +159,9 @@ class TestTrinhTuChan(unittest.TestCase):
         self.assertEqual(pins.ops, ["uart_alt0", "io0_low", "en_low", "en_release",
                                     # reset cuoi: IO0 lai HIGH roi moi nhay EN (su co 2026-11-16)
                                     # reset cuoi 2026-11-18: IO0 chi NHA len pull-up (R53 = 0 om)
+                                    # 2026-12-20: them io0_cao_gate() - nha IO0 + DOC LAI muc THAT
+                                    # ngay truoc moi lan nhay EN (su co nap 20/12: ket o bootloader)
+                                    "io0_release",
                                     "uart_alt0", "io0_release", "en_low", "en_release",
                                     "io0_release"])
 
@@ -177,17 +210,18 @@ class TestTrinhTuChan(unittest.TestCase):
         self.assertNotIn("io0_release", seen["ops"])
         self.assertIn("en_release", seen["ops"])
 
-    def test_xung_vao_download_mac_dinh_2_s(self):
-        """BAI CHAN (28/11, nguoi dung chot): duong NAP bat dau tu 2000 ms, KHONG phai 100 ms.
+    def test_xung_vao_download_mac_dinh_100_ms(self):
+        """2026-12-20 (nguoi dung yeu cau): duong NAP bat dau tu 100 ms, va VAN leo neu truot.
 
-        Cung ngay 28/11, CUNG xung 100 ms: 10:51 vao DOWNLOAD DAT, 15:13 KHONG DAT
-        ("Invalid head of packet (0x24)"). Xung ngan la BIEN -> thang bat dau tu 2 s.
+        Bang chung: `ESP32_AGV/tools/gpio_soak.py` 20/12 - 168/168 luot nhay EN an, rieng 100 ms
+        10/10 (data/2026-12-20/gpio_soak/README.md). Truoc do bat dau tu 2000 ms vi so do 28/11
+        cho cung xung 100 ms hai ket qua trai nguoc.
         """
         pins, ngu = FakePins(), []
         self.m.gpio_sequence(pins, lambda: 0, sleeper=ngu.append, reader=reader_ok,
                              en_idle_high=False, probe=lambda: 0)
-        self.assertAlmostEqual(ngu[0], 2.0)
-        self.assertNotIn(0.10, ngu)
+        self.assertAlmostEqual(ngu[0], 0.1)
+        self.assertIn(5.0, esp_boot.EN_PULSE_NAP_STEPS_S)       # bac dai van con de leo len
 
     def test_duong_nap_hai_thang_RIENG(self):
         """Yeu cau 1: moi duong mot thang rieng; truyen thang nao thi dung dung thang do."""
@@ -232,8 +266,11 @@ class TestTrinhTuChan(unittest.TestCase):
         rc = self.m.gpio_sequence(pins, lambda: 0, sleeper=ngu.append, reader=reader_ok,
                                   en_idle_high=False, probe=lambda: 1)
         self.assertEqual(rc, 5)
-        # moi bac: [xung, SETTLE_S] -> cac phan tu chan la xung
-        self.assertEqual(ngu[0::2], list(esp_boot.EN_PULSE_NAP_STEPS_S))
+        # moi bac: [xung, SETTLE_S] -> cac phan tu chan la xung. Phan tu cuoi (SETTLE_S) la cua buoc
+        # EN TAY: het thang tu dong thi luon chuyen sang cho nguoi dung bam nut (20/12/2026).
+        n = len(esp_boot.EN_PULSE_NAP_STEPS_S)
+        self.assertEqual(ngu[0:2 * n:2], list(esp_boot.EN_PULSE_NAP_STEPS_S))
+        self.assertEqual(ngu[2 * n:], [self.m.SETTLE_S])
 
     def test_probe_dat_o_bac_hai_thi_dung_lai_ngay(self):
         """Bac 2 an -> khong thu bac 3 nua, va `flash()` duoc goi dung 1 lan."""
@@ -257,8 +294,8 @@ class TestTrinhTuChan(unittest.TestCase):
         pins = FakePins()
         self.m.gpio_sequence(pins, lambda: 0, sleeper=lambda s: None, reader=reader_ok,
                              en_idle_high=False, probe=lambda: 1)
-        # 3 bac -> 3 lan boot_low, va khong co boot_release nao TRUOC lan en_low cuoi
-        self.assertEqual(pins.ops.count("io0_low"), len(esp_boot.EN_PULSE_NAP_STEPS_S))
+        # 3 bac -> 3 lan boot_low, cong 1 lan nua cua buoc EN TAY (cung phai giu IO0 LOW)
+        self.assertEqual(pins.ops.count("io0_low"), len(esp_boot.EN_PULSE_NAP_STEPS_S) + 1)
         # va KHONG nha IO0 len giua cac bac (nha = ESP boot app -> probe khong bao gio dat)
         self.assertNotIn("io0_release", pins.ops)
 
@@ -291,8 +328,11 @@ class TestTrinhTuChan(unittest.TestCase):
             sig = inspect.signature(getattr(self.m, ten))
             self.assertIsNone(sig.parameters["remember"].default, ten)
 
-    def test_steps_of_doc_bac_tu_file_trang_thai(self):
-        """Yeu cau 6: bac khoi dau phai lay tu file trang thai."""
+    def test_steps_of_khong_con_bi_file_trang_thai_cat_thang(self):
+        """2026-12-20: file trang thai khong con cat thang - `steps_of` luon tra thang day du.
+
+        Co CLI (`--en-pulse-nap`) VAN uu tien tuyet doi.
+        """
         import json
         import tempfile
 
@@ -307,9 +347,10 @@ class TestTrinhTuChan(unittest.TestCase):
                              esp_boot.EN_PULSE_NAP_STEPS_S)          # thieu file -> thang day du
             with open(f, "w") as fh:
                 json.dump({esp_boot.NAP: 3000}, fh)
-            self.assertEqual(self.m.steps_of(A(), esp_boot.NAP, f), (3.0, 5.0))
+            self.assertEqual(self.m.steps_of(A(), esp_boot.NAP, f),
+                             esp_boot.EN_PULSE_NAP_STEPS_S)          # nho 3000 KHONG cat bac 100 ms
             self.assertEqual(self.m.steps_of(A(), esp_boot.RESET, f),
-                             esp_boot.EN_PULSE_RESET_STEPS_S)        # duong kia doc lap
+                             esp_boot.EN_PULSE_RESET_STEPS_S)
 
             class B(A):
                 en_pulse_nap = 2000.0
@@ -341,6 +382,7 @@ class TestTrinhTuChan(unittest.TestCase):
         pins = FakePins()
         self.assertEqual(self._seq(pins, en_idle_high=True), 0)
         self.assertEqual(pins.ops, ["uart_alt0", "io0_low", "en_low", "en_high",
+                                    "io0_release",      # io0_cao_gate (2026-12-20)
                                     "uart_alt0", "io0_release", "en_low", "en_high",
                                     "io0_release"])
         self.assertNotIn("en_release", pins.ops)
@@ -355,6 +397,76 @@ class TestTrinhTuChan(unittest.TestCase):
         self.assertEqual([o.replace("en_high", "en_release") for o in bat.ops], tat.ops)
 
 
+class PinsCoMuc(FakePins):
+    """FakePins + doc duoc muc chan IO0 (nhu EspPins.boot_level) - de thu io0_cao_gate()."""
+
+    def __init__(self, muc=1):
+        FakePins.__init__(self)
+        self.muc = muc
+
+    def boot_level(self, want=1):
+        self.ops.append("io0_doc_muc")
+        return self.muc, 1, 0.001
+
+
+class TestIo0CaoTruocKhiNhaEN(unittest.TestCase):
+    """Su co nap 20/12: ghi flash rc=0 nhung ESP ket o bootloader, phai bam EN tay.
+
+    Trinh tu chan VAN la IO0 len CAO truoc khi nha EN (esp_boot.reset_steps), nay co THEM phep
+    DOC LAI muc that o chan IO0 ngay truoc moi lan nhay EN.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = _load()
+
+    def test_tha_io0_roi_doc_lai_muc(self):
+        pins = PinsCoMuc(muc=1)
+        ok, mo_ta = self.m.io0_cao_gate(pins, logf=lambda s: None, errf=lambda s: None)
+        self.assertTrue(ok)
+        self.assertEqual(pins.ops, ["io0_release", "io0_doc_muc"])   # nha TRUOC roi moi doc
+        self.assertIn("IO0 = 1", mo_ta)
+
+    def test_io0_van_LOW_thi_bao_canh_bao(self):
+        pins = PinsCoMuc(muc=0)
+        canh = []
+        ok, _ = self.m.io0_cao_gate(pins, logf=lambda s: None, errf=canh.append)
+        self.assertFalse(ok)
+        self.assertTrue(any("DOWNLOAD" in x for x in canh), canh)
+
+    def test_ban_gia_khong_doc_duoc_muc_thi_van_chay(self):
+        pins = FakePins()
+        ok, _ = self.m.io0_cao_gate(pins, logf=lambda s: None, errf=lambda s: None)
+        self.assertTrue(ok)
+        self.assertEqual(pins.ops, ["io0_release"])
+
+    def test_doc_muc_truoc_MOI_lan_nhay_EN(self):
+        """Nhay EN nhieu lan -> moi lan deu phai nha + doc lai IO0 truoc do."""
+        pins = PinsCoMuc(muc=1)
+        self.m.final_reset(pins, sleeper=lambda s: None, reader=reader_app_cu, strict=True)
+        so_en = pins.ops.count("en_low")
+        self.assertEqual(so_en, self.m.BOOT_RETRY_MAX + 1)
+        self.assertEqual(pins.ops.count("io0_doc_muc"), so_en)
+        for i, op in enumerate(pins.ops):
+            if op == "en_low":      # phep doc gan nhat truoc moi lan keo EN LOW phai la io0_doc_muc
+                self.assertIn("io0_doc_muc", pins.ops[:i])
+
+    def test_io0_thap_duoc_ghi_vao_tong_ket(self):
+        pins = PinsCoMuc(muc=0)
+        nfo = {}
+        self.m.final_reset(pins, sleeper=lambda s: None, reader=lambda: "", strict=True, info=nfo)
+        self.assertIn("IO0 = 0", nfo.get("io0_truoc_en", ""))
+        self.assertTrue(any("IO0 truoc khi nha EN" in x for x in self.m.summary_lines(nfo)))
+
+    def test_goi_y_xung_DAI_HON_bac_da_thu(self):
+        """Truoc 20/12 cau goi y viet cung 3000 ms du vua that bai o 5000 ms."""
+        tries = [(1, esp_boot.IM_LANG, "", 5.0)]
+        self.assertEqual(self.m.goi_y_xung_dai_hon(tries),
+                         "Agvflash --reset-only --en-pulse-reset 7000")
+        self.assertEqual(self.m.goi_y_xung_dai_hon([(1, esp_boot.IM_LANG, "", 11.0)]),
+                         "Agvflash --reset-only --en-pulse-reset 12000")   # tran 12 s
+
+
 class TestLuiBaud(unittest.TestCase):
     """run_gpio: 460800 loi -> tu lui 115200; moi nhanh deu nha chan + start lai dich vu."""
 
@@ -362,22 +474,18 @@ class TestLuiBaud(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def _run(self, rcs, reset_only=False, en_idle_high=False):
+    def _run(self, rcs, reset_only=False, en_idle_high=False, dv=None):
         m = self.m
         pins = FakePins()
-        calls = []
+        dv = dv if dv is not None else DichVuGia()
         tried = []
 
-        def runner(cmd):
-            calls.append(cmd)
-            return 0
-
         bauds = [(lambda r=r: (tried.append(r), r)[1]) for r in rcs]
-        rc = m.run_gpio(bauds, runner=runner, pins_factory=lambda: pins, sleeper=lambda s: None,
+        rc = m.run_gpio(bauds, runner=dv.runner, pins_factory=lambda: pins, sleeper=lambda s: None,
                         wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                        reset_only=reset_only, is_active=lambda: False, reader=reader_ok,
+                        reset_only=reset_only, is_active=dv.is_active, reader=reader_ok,
                         en_idle_high=en_idle_high)
-        return rc, pins, calls, tried
+        return rc, pins, dv.calls, tried
 
     def test_en_hold_high_thi_giu_gpio23_high_khi_xong(self):
         """Het phien nap: GIU GPIO23 OUTPUT HIGH (agv-link tiep quan), khong tra ve INPUT."""
@@ -395,9 +503,10 @@ class TestLuiBaud(unittest.TestCase):
             raise KeyboardInterrupt
 
         with self.assertRaises(KeyboardInterrupt):
-            m.run_gpio([boom], runner=lambda c: 0, pins_factory=lambda: pins,
+            dv = DichVuGia()
+            m.run_gpio([boom], runner=dv.runner, pins_factory=lambda: pins,
                        sleeper=lambda s: None, wait=lambda: (True, {}),
-                       is_active=lambda: False, reader=reader_ok, en_idle_high=True)
+                       is_active=dv.is_active, reader=reader_ok, en_idle_high=True)
         self.assertIn("idle_en_high", pins.ops)
 
     def test_lan_dau_dat_thi_khong_lui(self):
@@ -413,31 +522,49 @@ class TestLuiBaud(unittest.TestCase):
         rc, _, _, tried = self._run([1, 2])
         self.assertEqual((rc, tried), (2, [1, 2]))
 
-    def test_luon_stop_roi_start_agv_link(self):
-        _, _, calls, _ = self._run([0])
-        self.assertEqual(calls, [["sudo", "systemctl", "stop", "agv-link"],
-                                 ["sudo", "systemctl", "start", "agv-link"]])
+    def test_luon_stop_roi_start_du_bon_dich_vu(self):
+        """Hang rao 20/12/2026: dung web TRUOC, agv-link SAU; bat lai nguoc thu tu."""
+        dv = DichVuGia()
+        self._run([0], dv=dv)
+        self.assertEqual(dv.thao_tac("stop"), ["agv-loc", "agv-map", "agv-tag", "agv-link"])
+        self.assertEqual(dv.thao_tac("start"), ["agv-link", "agv-tag", "agv-map", "agv-loc"])
+
+    def test_dich_vu_von_da_tat_thi_KHONG_tu_bat_len(self):
+        """`agv-loc` = localize.py --send: tu bat len la xe bat dau nhan POSE -> chi bat lai cai minh da dung."""
+        dv = DichVuGia(dang_chay=("agv-map", "agv-link"))
+        self._run([0], dv=dv)
+        self.assertEqual(dv.thao_tac("stop"), ["agv-map", "agv-link"])
+        self.assertEqual(dv.thao_tac("start"), ["agv-link", "agv-map"])
+
+    def test_con_mot_dich_vu_chay_thi_TU_CHOI_nap(self):
+        """stop khong an (Restart=always keo day) -> rc=1 va KHONG goi esptool."""
+        dv = DichVuGia(stop_rc=1)
+        rc, pins, _, tried = self._run([0], dv=dv)
+        self.assertEqual((rc, tried), (1, []))
+        self.assertEqual(pins.ops, [])
+        self.assertEqual(dv.thao_tac("start"), ["agv-loc"])        # da goi stop thi van co gang bat lai
 
     def test_ctrl_c_van_nha_chan_va_start_lai(self):
         m = self.m
         pins = FakePins()
-        calls = []
+        dv = DichVuGia()
 
         def boom():
             raise KeyboardInterrupt
 
         with self.assertRaises(KeyboardInterrupt):
-            m.run_gpio([boom], runner=lambda c: (calls.append(c), 0)[1],
+            m.run_gpio([boom], runner=dv.runner,
                        pins_factory=lambda: pins, sleeper=lambda s: None,
-                       wait=lambda: (True, {}), is_active=lambda: False, reader=reader_ok,
+                       wait=lambda: (True, {}), is_active=dv.is_active, reader=reader_ok,
                        en_idle_high=False)
         self.assertIn("release_all", pins.ops)
-        self.assertIn(["sudo", "systemctl", "start", "agv-link"], calls)
+        self.assertIn(["sudo", "systemctl", "start", "agv-link"], dv.calls)
 
     def test_reset_only_chi_nhay_en(self):
         rc, pins, _, tried = self._run([], reset_only=True)
         self.assertEqual((rc, tried), (0, []))
-        self.assertEqual(pins.ops, ["uart_alt0", "io0_release", "en_low", "en_release",
+        self.assertEqual(pins.ops, ["io0_release",      # io0_cao_gate (2026-12-20)
+                                    "uart_alt0", "io0_release", "en_low", "en_release",
                                     "io0_release", "release_all"])
 
     # ---------- loi 1 ban 1.1.0 ----------
@@ -447,7 +574,7 @@ class TestLuiBaud(unittest.TestCase):
         pins = FakePins()
         rc = m.run_gpio([], runner=lambda c: 0, pins_factory=lambda: pins, sleeper=lambda s: None,
                         wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                        reset_only=True, is_active=lambda: False, reader=reader_app_cu,
+                        reset_only=True, is_active=lambda ten="": False, reader=reader_app_cu,
                         en_idle_high=False)
         self.assertEqual(rc, 4)
         # da nhay EN du so lan cho phep roi moi ket luan
@@ -463,7 +590,7 @@ class TestLuiBaud(unittest.TestCase):
             rc = m.run_gpio([], runner=lambda c: 0, pins_factory=lambda: FakePins(),
                             sleeper=lambda s: None,
                             wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                            reset_only=True, is_active=lambda: False, reader=reader_app_cu,
+                            reset_only=True, is_active=lambda ten="": False, reader=reader_app_cu,
                             en_idle_high=False)
         finally:
             m.log = goc
@@ -477,7 +604,7 @@ class TestLuiBaud(unittest.TestCase):
         rc = m.run_gpio([], runner=lambda c: 0, pins_factory=lambda: FakePins(),
                         sleeper=lambda s: None,
                         wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                        reset_only=True, is_active=lambda: False,
+                        reset_only=True, is_active=lambda ten="": False,
                         reader=lambda: "$ACK,60000,PING*7A\n", en_idle_high=False)
         self.assertEqual(rc, 4)
 
@@ -488,7 +615,7 @@ class TestLuiBaud(unittest.TestCase):
         pins = FakePins()
         rc = m.run_gpio([], runner=lambda c: 0, pins_factory=lambda: pins, sleeper=ngu.append,
                         wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                        reset_only=True, is_active=lambda: False, reader=reader_app_cu,
+                        reset_only=True, is_active=lambda ten="": False, reader=reader_app_cu,
                         en_idle_high=False, pulse_s=3.0)
         self.assertEqual(rc, 4)
         self.assertEqual([x for x in ngu if x == 3.0], [3.0] * (self.m.BOOT_RETRY_MAX + 1))
@@ -499,7 +626,7 @@ class TestLuiBaud(unittest.TestCase):
         ngu = []
         m.run_gpio([], runner=lambda c: 0, pins_factory=lambda: FakePins(), sleeper=ngu.append,
                    wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                   reset_only=True, is_active=lambda: False, reader=reader_app_cu,
+                   reset_only=True, is_active=lambda ten="": False, reader=reader_app_cu,
                    en_idle_high=False)
         self.assertEqual(ngu[0::2], list(esp_boot.EN_PULSE_RESET_STEPS_S))
 
@@ -508,7 +635,7 @@ class TestLuiBaud(unittest.TestCase):
         ngu = []
         self.m.run_gpio([], runner=lambda c: 0, pins_factory=lambda: FakePins(), sleeper=ngu.append,
                         wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                        reset_only=True, is_active=lambda: False, reader=reader_app_cu,
+                        reset_only=True, is_active=lambda ten="": False, reader=reader_app_cu,
                         en_idle_high=False, reset_steps_s=(2.5,))
         self.assertEqual(ngu[0::2], [2.5])
 
@@ -529,7 +656,7 @@ class TestLuiBaud(unittest.TestCase):
         rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: FakePins(),
                         sleeper=lambda s: None,
                         wait=lambda: (True, {"active": "gpio", "mode": "PROTO"}),
-                        is_active=lambda: False, reader=lambda: "$ACK,60000,PING*7A\n",
+                        is_active=lambda ten="": False, reader=lambda: "$ACK,60000,PING*7A\n",
                         en_idle_high=False)
         self.assertEqual(rc, 0)
 
@@ -539,7 +666,7 @@ class TestLuiBaud(unittest.TestCase):
         tried = []
         rc = m.run_gpio([lambda: tried.append(1) or 0], runner=lambda c: 0,
                         pins_factory=lambda: pins, sleeper=lambda s: None,
-                        wait=lambda: (True, {}), is_active=lambda: True, reader=reader_ok,
+                        wait=lambda: (True, {}), is_active=lambda ten="": True, reader=reader_ok,
                         en_idle_high=False)
         self.assertEqual((rc, tried, pins.ops), (1, [], []))
 
@@ -554,7 +681,7 @@ class TestLuiBaud(unittest.TestCase):
         try:
             rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: pins,
                             sleeper=lambda s: None, wait=lambda: (True, {"active": "gpio"}),
-                            is_active=lambda: False, reader=lambda: "")
+                            is_active=lambda ten="": False, reader=lambda: "")
         finally:
             m.log = goc
         self.assertEqual(rc, 0)
@@ -564,7 +691,7 @@ class TestLuiBaud(unittest.TestCase):
         m = self.m
         rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: FakePins(),
                         sleeper=lambda s: None, wait=lambda: (False, {"mode": "RAW"}),
-                        is_active=lambda: False, reader=lambda: "")
+                        is_active=lambda ten="": False, reader=lambda: "")
         self.assertNotEqual(rc, 0)
 
     def test_khong_len_proto_thi_bao_loi(self):
@@ -572,7 +699,7 @@ class TestLuiBaud(unittest.TestCase):
         pins = FakePins()
         rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: pins,
                         sleeper=lambda s: None, wait=lambda: (False, {"mode": "RAW"}),
-                        is_active=lambda: False, reader=reader_ok)
+                        is_active=lambda ten="": False, reader=reader_ok)
         self.assertNotEqual(rc, 0)
 
 
@@ -588,15 +715,35 @@ class TestLenhEsptool(unittest.TestCase):
         self.assertIn("write_flash", cmd)
         self.assertEqual(cmd[cmd.index("--port") + 1], "/dev/ttyAMA9")
 
-    def test_baud_mac_dinh_la_115200(self):
-        """BAN 5.20: nap ngay o 115200. Suon len qua pull-up 10 kom cua module chuyen muc co
-        tau = ~0,5 us, so voi bit time 2,17 us o 460800 la qua cham; o 115200 bit time 8,68 us."""
-        self.assertEqual(list(self.m.BAUDS), [115200])
+    def test_baud_mac_dinh_do_bang_so_do(self):
+        """2026-12-20 (nguoi dung yeu cau): baud mac dinh LA SO DO, khong phai phep tinh.
 
-    def test_chi_con_mot_baud(self):
-        """`--baud-fast` DA BO 2026-12-09 (nguoi dung duyet): khong con BAUDS_FAST, chi nap 115200."""
+        Ban 5.20 ha 460800 -> 115200 bang uoc luong suon len qua pull-up 10 kom (tau ~0,5 us so voi
+        bit time 2,17 us). `tools/baud_soak.py` ngay 20/12 do that ca hai chieu; ket qua + ly do
+        chot: data/2026-12-20/baud_soak/README.md. 115200 PHAI con lai lam buoc lui.
+        """
+        self.assertEqual(self.m.BAUD_LUI, 115200)
+        self.assertEqual(self.m.BAUD_NAP_MAC_DINH, 921600)
+        self.assertEqual(list(self.m.BAUDS), [self.m.BAUD_NAP_MAC_DINH, 115200])
+
+    def test_bauds_nap_la_cho_duy_nhat_quyet_dinh_baud(self):
+        """Thu tu uu tien: `--baud` > `flash_baud` trong config.ini > mac dinh cua code."""
         self.assertFalse(hasattr(self.m, "BAUDS_FAST"))
-        self.assertEqual(list(self.m.BAUDS), [115200])
+        self.assertEqual(list(self.m.bauds_nap()), [self.m.BAUD_NAP_MAC_DINH, 115200])
+        self.assertEqual(list(self.m.bauds_nap(921600)), [921600, 115200])
+        # chon dung 115200 -> khong lap lai hai lan
+        self.assertEqual(list(self.m.bauds_nap(115200)), [115200])
+
+    def test_bauds_nap_doc_flash_baud_cua_config(self):
+        class CfgGia:
+            flash_baud = 230400
+        goc = self.m._CFG
+        self.m._CFG = CfgGia()
+        try:
+            self.assertEqual(list(self.m.bauds_nap()), [230400, 115200])
+            self.assertEqual(list(self.m.bauds_nap(921600)), [921600, 115200])   # CLI uu tien hon
+        finally:
+            self.m._CFG = goc
 
     def test_dia_chi_nap(self):
         files = self.m.flash_files("/b", "/pio")
@@ -663,7 +810,7 @@ class TestChoProto(unittest.TestCase):
         m.log = ghi.append
         try:
             rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: FakePins(),
-                            sleeper=lambda s: None, wait=wait, is_active=lambda: False,
+                            sleeper=lambda s: None, wait=wait, is_active=lambda ten="": False,
                             reader=reader_ok, now=now)
         finally:
             m.log = old
@@ -684,7 +831,7 @@ class TestChoProto(unittest.TestCase):
             return True, {"active": "gpio", "mode": "PROTO"}
 
         rc = self.m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: FakePins(),
-                             sleeper=lambda s: None, wait=wait, is_active=lambda: False,
+                             sleeper=lambda s: None, wait=wait, is_active=lambda ten="": False,
                              reader=reader_ok, khoa=p)
         self.assertEqual((rc, thay["con_khoa"]), (0, False))
 
@@ -704,7 +851,7 @@ class TestChoProto(unittest.TestCase):
         m.err = loi.append
         try:
             rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: FakePins(),
-                            sleeper=lambda s: None, wait=wait, is_active=lambda: False,
+                            sleeper=lambda s: None, wait=wait, is_active=lambda ten="": False,
                             reader=reader_ok, now=now)
         finally:
             m.err = old
@@ -720,8 +867,9 @@ class TestDryRun(unittest.TestCase):
     def test_dry_run_gpio_in_du_cac_buoc(self):
         txt = "\n".join(self.m.dry_run_lines("new_t01_i2c", "/b/new_t01_i2c", "gpio",
                                              self.m.GPIO_PORT_TEXT, [["esptool", "x"]]))
-        for mark in ("stop agv-link", "GPIO17", "GPIO22", "GPIO8/9", "ALT4",
-                     "start agv-link", "PROTO", "esptool"):
+        for mark in ("stop agv-loc agv-map agv-tag agv-link", "doc lai `is-active` ca 4",
+                     "GPIO17", "GPIO22", "GPIO8/9", "ALT4",
+                     "start <nhung dich vu script nay da dung>", "PROTO", "esptool"):
             self.assertIn(mark, txt)
 
     def test_dry_run_gpio_khong_nhac_chan_cu(self):
@@ -732,11 +880,10 @@ class TestDryRun(unittest.TestCase):
             self.assertNotIn(cu, txt)
 
     def test_dry_run_in_dung_hai_thang(self):
-        """--dry-run phai khop viec lam that: ca hai thang 2000/3000/5000 ms, khong con 100 ms."""
+        """--dry-run phai khop viec lam that: ca hai thang 100/500/2000/5000 ms (doi 2026-12-20)."""
         txt = "\n".join(self.m.dry_run_lines("new_t01_i2c", "/b/new_t01_i2c", "gpio",
                                              self.m.GPIO_PORT_TEXT, [["esptool", "x"]]))
-        self.assertIn("2000/3000/5000 ms", txt)
-        self.assertNotIn("giu 100 ms", txt)
+        self.assertIn("100/500/2000/5000 ms", txt)
         self.assertIn("THANG RIENG cua duong NAP", txt)
         self.assertIn("THANG RIENG cua duong RESET", txt)
 
@@ -751,8 +898,11 @@ class TestDryRun(unittest.TestCase):
         self.assertIn("KHONG ghi flash", txt)
         self.assertLess(txt.index("read_mac"), txt.index("write_flash"))   # dung thu tu
 
-    def test_dry_run_theo_bac_da_nho(self):
-        """Yeu cau 4+6: bac da an trong file trang thai -> --dry-run in thang da CAT, khong in bac ngan."""
+    def test_dry_run_khong_con_cat_thang_theo_bac_da_nho(self):
+        """2026-12-20: file trang thai KHONG con cat thang -> --dry-run in DU thang o ca hai duong.
+
+        Truoc do nho 5000 ms la bac dau thanh 5000 ms mai mai (xem esp_boot.pulse_steps_ms).
+        """
         import json
         import tempfile
 
@@ -774,9 +924,8 @@ class TestDryRun(unittest.TestCase):
                                                      args=A()))
             finally:
                 self.m.main.__globals__["steps_of"] = goc
-        self.assertIn("giu 5000 ms (bac da nho trong %s)" % esp_boot.PULSE_STATE_NAME, txt)
-        self.assertIn("giu 3000/5000 ms", txt)       # duong RESET nho 3000 -> bo bac 2000
-        self.assertNotIn("2000/3000/5000", txt)
+        self.assertEqual(txt.count("giu 100/500/2000/5000 ms"), 2)   # ca duong NAP va duong RESET
+        self.assertNotIn("bac da nho trong", txt)
 
     def test_dry_run_theo_co_rieng_tung_duong(self):
         """Hai co moi phai hien dung trong --dry-run (khong duoc in thang mac dinh)."""
@@ -829,7 +978,7 @@ class TestHoldIo0(unittest.TestCase):
         sleeps = []
 
         rc = m.hold_io0(seconds, runner=lambda c: 0, pins_factory=lambda: pins,
-                        sleeper=sleeps.append, is_active=lambda: False,
+                        sleeper=sleeps.append, is_active=lambda ten="": False,
                         en_idle_high=en_idle_high)
         return rc, pins, sleeps
 
@@ -942,7 +1091,7 @@ class TestE1CongUartBiGiu(unittest.TestCase):
         pins = FakePins()
         rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: pins,
                         sleeper=lambda s: None, wait=lambda: (True, {"active": "x"}),
-                        is_active=lambda: False, reader=reader_ok, en_idle_high=False,
+                        is_active=lambda ten="": False, reader=reader_ok, en_idle_high=False,
                         probe=lambda: (0, ""), scanner=self._scanner_khac)
         self.assertEqual(rc, 6)
         self.assertEqual(pins.ops, [])              # chua he cham chan nao
@@ -961,7 +1110,7 @@ class TestE1CongUartBiGiu(unittest.TestCase):
         goi = []
         rc = m.run_gpio([lambda: (goi.append("write_flash"), 0)[1]], runner=lambda c: 0,
                         pins_factory=lambda: pins, sleeper=lambda s: None,
-                        wait=lambda: (True, {"active": "x"}), is_active=lambda: False,
+                        wait=lambda: (True, {"active": "x"}), is_active=lambda ten="": False,
                         reader=reader_ok, en_idle_high=False, probe=lambda: (0, ""), scanner=scanner)
         self.assertEqual(rc, 6)
         self.assertEqual(goi, [])                   # KHONG ghi flash
@@ -972,7 +1121,7 @@ class TestE1CongUartBiGiu(unittest.TestCase):
         pins = FakePins()
         rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: pins,
                         sleeper=lambda s: None, wait=lambda: (True, {"active": "x"}),
-                        is_active=lambda: False, reader=reader_ok, en_idle_high=False,
+                        is_active=lambda ten="": False, reader=reader_ok, en_idle_high=False,
                         probe=lambda: (0, ""), scanner=self._scanner_sach)
         self.assertEqual(rc, 0)
 
@@ -986,7 +1135,7 @@ class TestE3EnTay(unittest.TestCase):
         m = self.m
         pins = FakePins()
         ok, rc, kind = m.manual_download(pins, lambda: (0, ""), sleeper=lambda s: None,
-                                         logf=lambda s: None, prompt=lambda _: "")
+                                         logf=lambda s: None)
         self.assertTrue(ok)
         self.assertEqual(kind, m.PROBE_DAT)
         self.assertIn("io0_low", pins.ops)
@@ -999,8 +1148,7 @@ class TestE3EnTay(unittest.TestCase):
         pins = FakePins()
         goi = []
         rc = m.gpio_sequence(pins, lambda: (goi.append(1), 0)[1], sleeper=lambda s: None,
-                             reader=reader_ok, probe=lambda: (2, OUT_0x24), en_manual=True,
-                             prompt=lambda _: "")
+                             reader=reader_ok, probe=lambda: (2, OUT_0x24), en_manual=True)
         self.assertEqual(rc, 5)
         self.assertEqual(goi, [])
 
@@ -1011,7 +1159,7 @@ class TestE3EnTay(unittest.TestCase):
         # reset cuoi dung mot bac RIENG (0,111 s) de phan biet voi thang cua buoc vao DOWNLOAD
         m.gpio_sequence(pins, lambda: 0, sleeper=ngu.append, reader=reader_ok,
                         probe=lambda: (0, ""), nap_steps_s=(2.0, 3.0, 5.0),
-                        reset_steps_s=(0.111,), en_manual=True, prompt=lambda _: "")
+                        reset_steps_s=(0.111,), en_manual=True)
         self.assertIn(0.111, ngu)                   # chi con xung cua RESET CUOI
         for bac in (2.0, 3.0, 5.0):                 # khong nhay EN bac nao cho buoc vao DOWNLOAD
             self.assertNotIn(bac, ngu)
@@ -1021,7 +1169,7 @@ class TestE3EnTay(unittest.TestCase):
         pins = FakePins()
         ghi = []
         rc = m.gpio_sequence(pins, lambda: 0, sleeper=lambda s: None, reader=reader_ok,
-                             probe=lambda: (0, ""), en_manual=True, prompt=lambda _: "",
+                             probe=lambda: (0, ""), en_manual=True,
                              remember=lambda k, v: ghi.append((k, v)))
         self.assertEqual(rc, 0)
         self.assertIn((esp_boot.NAP, esp_boot.MANUAL), ghi)
@@ -1048,15 +1196,8 @@ class TestE3EnTay(unittest.TestCase):
             self.assertEqual(esp_boot.load_pulse_state(fp)["nap"], esp_boot.MANUAL)
             self.assertIn("nap_luc", esp_boot.load_pulse_state(fp))
 
-    def test_khong_co_tty_thi_KHONG_treo_cho_input(self):
-        m = self.m
-        pins = FakePins()
-        rc = m.gpio_sequence(pins, lambda: 0, sleeper=lambda s: None, reader=reader_ok,
-                             probe=lambda: (2, OUT_0x24), nap_steps_s=(2.0,), isatty=False,
-                             prompt=lambda _: self.fail("khong duoc hoi khi stdin khong phai tty"))
-        self.assertEqual(rc, 5)
-
-    def test_co_tty_thi_TU_MOI_en_tay(self):
+    def test_het_thang_la_TU_CHUYEN_sang_EN_tay_khong_can_tty(self):
+        """Khong con hoi `isatty`: het thang tu dong thi LUON chuyen sang cho bam nut EN."""
         m = self.m
         pins = FakePins()
         lan = []
@@ -1066,13 +1207,160 @@ class TestE3EnTay(unittest.TestCase):
             return (2, OUT_0x24) if len(lan) == 1 else (0, "")
 
         rc = m.gpio_sequence(pins, lambda: 0, sleeper=lambda s: None, reader=reader_ok,
-                             probe=probe, nap_steps_s=(2.0,), isatty=True, prompt=lambda _: "")
+                             probe=probe, nap_steps_s=(2.0,))
         self.assertEqual(rc, 0)                     # thang tu dong hong -> EN tay cuu duoc
         self.assertEqual(len(lan), 2)
+
+    def test_khong_con_cho_go_phim_trong_trinh_tu_nap(self):
+        """Yeu cau 20/12/2026: sau khi go 'y' thi KHONG duoc cho go phim / hoi tty nua.
+
+        `input()` CHI duoc con o `xac_nhan_ban()` - cau hoi 'y' truoc khi cham bat cu chan nao.
+        """
+        with open(_SCRIPT) as f:
+            src = f.read()
+        for xau in ("prompt", "isatty", "manual_moi"):
+            self.assertNotIn(xau, src, "van con cho go phim / hoi tty: %s" % xau)
+        import ast                                   # cay cu phap: bo qua chu thich / docstring
+        cay = ast.parse(src)
+        ham = sorted({n.name for n in ast.walk(cay) if isinstance(n, ast.FunctionDef)
+                      for d in ast.walk(n)
+                      if isinstance(d, ast.Name) and d.id == "input"})
+        self.assertEqual(ham, ["xac_nhan_ban"], "input() chi duoc o cau hoi 'y': %s" % ham)
 
     def test_cli_co_en_manual(self):
         m = self.m
         self.assertEqual(m.main(["-n", "--en-manual", "new_release"]), 0)
+
+
+class _Dong:
+    """Dong ho gia: moi lan doc tang `buoc` giay - de cho_bam_en() khong phai ngu that."""
+
+    def __init__(self, buoc=0.2):
+        self.t = 0.0
+        self.buoc = buoc
+
+    def __call__(self):
+        self.t += self.buoc
+        return self.t
+
+
+class TestChoBamEnTay(unittest.TestCase):
+    """20/12/2026: het thang xung -> THEO DOI UART cho nguoi dung bam nut EN, KHONG hoi Enter."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = _load()
+
+    def test_thay_banner_bootloader_thi_dung_ngay(self):
+        m = self.m
+        lat = ["", "", "rst:0x1 (POWERON_RESET)\nwaiting for download\n"]
+        kind, _txt, giay = m.cho_bam_en(lambda: lat.pop(0) if lat else "", logf=lambda s: None,
+                                       clock=_Dong(), timeout_s=60.0)
+        self.assertEqual(kind, esp_boot.DOWNLOAD)
+        self.assertEqual(lat, [])                   # dung ngay khi thay, khong doc tiep
+        self.assertLess(giay, 60.0)
+
+    def test_khung_app_cu_KHONG_lam_dung_som_duong_nap(self):
+        """Truoc khi bam EN thi tren cong la khung app cu - khong duoc coi la da vao DOWNLOAD."""
+        m = self.m
+        kind, _txt, giay = m.cho_bam_en(lambda: "$ODO,301455,1,2*0A\n", logf=lambda s: None,
+                                        clock=_Dong(1.0), timeout_s=5.0, nhac_s=0)
+        self.assertEqual(kind, esp_boot.APP_CHAY)   # het gio, bao ket luan cuoi
+        self.assertGreaterEqual(giay, 5.0)
+
+    def test_het_gio_thi_tra_ve_chu_KHONG_treo(self):
+        m = self.m
+        kind, _txt, giay = m.cho_bam_en(lambda: "", logf=lambda s: None, clock=_Dong(1.0),
+                                        timeout_s=3.0, nhac_s=0)
+        self.assertEqual(kind, esp_boot.IM_LANG)
+        self.assertGreaterEqual(giay, 3.0)
+
+    def test_duong_reset_nhan_BOOT_moi(self):
+        """Duong reset cuoi: cho `$BOOT` (vua khoi dong), khung app t_ms LON chua du."""
+        m = self.m
+        lat = ["$ODO,301455,1,2*0A\n", "$BOOT,69,1.7.0*00\n"]
+        kind, _txt, _s = m.cho_bam_en(lambda: lat.pop(0) if lat else "",
+                                      nhan=(esp_boot.VUA_BOOT,), logf=lambda s: None,
+                                      clock=_Dong(), timeout_s=60.0)
+        self.assertEqual(kind, esp_boot.VUA_BOOT)
+
+    def test_loi_doc_cong_thi_thoat_chu_khong_nem(self):
+        m = self.m
+
+        def doc():
+            raise OSError("cong bi rut")
+
+        kind, _txt, _s = m.cho_bam_en(doc, logf=lambda s: None, clock=_Dong(), timeout_s=60.0)
+        self.assertEqual(kind, esp_boot.IM_LANG)
+
+    # ------------------------------------------------------- duong NAP (vao DOWNLOAD bang tay)
+    def test_nap_tay_cho_UART_roi_moi_probe(self):
+        m = self.m
+        pins = FakePins()
+        thutu = []
+        ok, _rc, kind = m.manual_download(
+                pins, lambda: (thutu.append("probe"), (0, ""))[1], sleeper=lambda s: None,
+                logf=lambda s: thutu.append("log"), cho_tay_s=60.0, clock=_Dong(),
+                doc_tay=lambda: (thutu.append("doc"), "waiting for download\n")[1])
+        self.assertTrue(ok)
+        self.assertEqual(kind, m.PROBE_DAT)
+        self.assertLess(thutu.index("doc"), thutu.index("probe"))    # doc UART TRUOC khi esptool noi
+        self.assertNotIn("en_low", pins.ops)        # nguoi dung bam nut, Pi KHONG lai EN
+        self.assertIn("en_release", pins.ops)
+        self.assertLess(pins.ops.index("io0_low"), pins.ops.index("en_release"))
+
+    def test_nap_tay_het_gio_van_thu_read_mac_DUNG_MOT_lan(self):
+        """ROM bootloader im lang: het gio van thu doc nhe 1 lan, roi KHONG DAT - khong treo."""
+        m = self.m
+        lan = []
+        ok, _rc, kind = m.manual_download(
+                FakePins(), lambda: (lan.append(1), (2, OUT_0x24))[1], sleeper=lambda s: None,
+                logf=lambda s: None, cho_tay_s=3.0, clock=_Dong(1.0), doc_tay=lambda: "")
+        self.assertFalse(ok)
+        self.assertEqual(len(lan), 1)
+        self.assertEqual(kind, m.PROBE_APP)
+
+    # ------------------------------------------------------- duong RESET ve app
+    def test_reset_cuoi_het_thang_thi_cho_bam_EN(self):
+        m = self.m
+        pins = FakePins()
+        ok = m.final_reset(pins, sleeper=lambda s: None, reader=lambda: "", strict=True,
+                           steps_s=(0.1,), cho_tay_s=60.0, clock=_Dong(),
+                           doc_tay=lambda: "rst:0x1\n$BOOT,70,1.7.0*00\n")
+        self.assertTrue(ok)
+        self.assertIn("en_release", pins.ops)       # EN ve INPUT -> bam nut an toan
+        self.assertEqual(pins.ops.count("en_low"), 1)   # chi mot bac xung tu dong, khong nhay them
+
+    def test_reset_cuoi_cho_bam_EN_het_gio_la_KHONG_DAT(self):
+        m = self.m
+        nfo = {}
+        ok = m.final_reset(FakePins(), sleeper=lambda s: None, reader=lambda: "", strict=True,
+                           steps_s=(0.1,), cho_tay_s=3.0, clock=_Dong(1.0), doc_tay=lambda: "",
+                           info=nfo)
+        self.assertFalse(ok)
+        self.assertFalse(nfo["reset_dat"])
+        self.assertFalse(nfo["reset_tay"])
+
+    def test_reset_bang_TAY_khong_ghi_bac_xung_vao_file_nho(self):
+        """Bac xung do KHONG he an (nguoi dung bam nut) -> ghi 'manual', y nhu duong NAP."""
+        m = self.m
+        ghi = []
+        ok = m.final_reset(FakePins(), sleeper=lambda s: None, reader=lambda: "", strict=True,
+                           steps_s=(0.1,), cho_tay_s=60.0, clock=_Dong(),
+                           doc_tay=lambda: "$BOOT,70,1.7.0*00\n",
+                           remember=lambda k, v: ghi.append((k, v)))
+        self.assertTrue(ok)
+        self.assertEqual(ghi, [(esp_boot.RESET, esp_boot.MANUAL)])
+
+    def test_lop_trong_mac_dinh_KHONG_cho_tay(self):
+        """Mac dinh cua final_reset / gpio_sequence la 0: test khong bao gio mo cong that."""
+        self.assertEqual(self.m.CHO_TAY_MAC_DINH_S, 0.0)
+        self.assertEqual(self.m.EN_TAY_TIMEOUT_S, 60.0)
+
+    def test_run_gpio_mac_dinh_CO_cho_tay_60_s(self):
+        import inspect
+        ts = inspect.signature(self.m.run_gpio).parameters["cho_tay_s"].default
+        self.assertEqual(ts, self.m.EN_TAY_TIMEOUT_S)
 
 
 class TestE4TongKet(unittest.TestCase):
@@ -1120,7 +1408,7 @@ class TestE4TongKet(unittest.TestCase):
             m.log = ra.append
             m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=FakePins,
                        sleeper=lambda s: None, wait=lambda: (True, {"active": "x"}),
-                       is_active=lambda: False, reader=reader_ok, en_idle_high=False,
+                       is_active=lambda ten="": False, reader=reader_ok, en_idle_high=False,
                        probe=lambda: (0, ""),
                        scanner=lambda port, bo_qua_pid=None: __import__(
                            "agvlink.uartbusy", fromlist=["x"]).KetQua(port, []))
@@ -1262,10 +1550,11 @@ class TestGKhoaNap(unittest.TestCase):
     def test_khoa_duoc_tao_TRUOC_khi_dung_agv_link_va_cham_chan(self):
         m = self.m
         thu_tu = []
+        dv = DichVuGia(dang_chay=("agv-link",))
 
         def runner(cmd):
             thu_tu.append("systemctl " + cmd[-2])
-            return 0
+            return dv.runner(cmd)
 
         class PinsGhi(FakePins):
             def uart_gpio(self):
@@ -1275,7 +1564,7 @@ class TestGKhoaNap(unittest.TestCase):
         def body():
             return m.run_gpio([lambda: 0], runner=runner, pins_factory=PinsGhi,
                               sleeper=lambda s: None, wait=lambda: (True, {"active": "x"}),
-                              is_active=lambda: False, reader=reader_ok, en_idle_high=False,
+                              is_active=dv.is_active, reader=reader_ok, en_idle_high=False,
                               probe=lambda: (0, ""), khoa=self.p,
                               scanner=lambda port, bo_qua_pid=None: __import__(
                                   "agvlink.uartbusy", fromlist=["x"]).KetQua(port, []))
@@ -1517,7 +1806,7 @@ class TestCheDoTest(unittest.TestCase):
             return True, {"active": "x"}
 
         rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=lambda: pins,
-                        sleeper=lambda s: None, wait=wait, is_active=lambda: False,
+                        sleeper=lambda s: None, wait=wait, is_active=lambda ten="": False,
                         reader=reader_ok, en_idle_high=False, probe=lambda: (0, ""),
                         scanner=lambda port, bo_qua_pid=None: __import__("agvlink.uartbusy", fromlist=["x"]).KetQua(port, []),
                         verify=lambda p, i: 0)
@@ -1527,7 +1816,7 @@ class TestCheDoTest(unittest.TestCase):
     def test_run_gpio_verify_fail_tra_rc_test(self):
         m = self.m
         rc = m.run_gpio([lambda: 0], runner=lambda c: 0, pins_factory=FakePins,
-                        sleeper=lambda s: None, wait=lambda: (True, {}), is_active=lambda: False,
+                        sleeper=lambda s: None, wait=lambda: (True, {}), is_active=lambda ten="": False,
                         reader=reader_ok, en_idle_high=False, probe=lambda: (0, ""),
                         scanner=lambda port, bo_qua_pid=None: __import__("agvlink.uartbusy", fromlist=["x"]).KetQua(port, []),
                         verify=lambda p, i: m.RC_TEST)

@@ -24,13 +24,27 @@ hoặc ra ngoài bản đồ.
 | Mảng | Chi tiết |
 |---|---|
 | **Firmware nhúng** (ESP32, C++, PlatformIO) | PID tốc độ bánh chu kỳ 20 ms, giải mã encoder 4x bằng PCNT, odometry encoder + MPU6050, profile tốc độ hình thang, lập đường wavefront trên lưới, nhận pose sửa từ Pi |
-| **Lớp an toàn** | Watchdog lệnh 500 ms, khoảng dừng VL53L0X theo tốc độ, công tắc cản, cắt khi pin 3S thấp (INA219), cắt khi xe ngóc, dừng khi ra biên bản đồ |
-| **Thị giác máy tính** (Raspberry Pi 4, Python, OpenCV) | Nhận thẻ AprilTag `tag36h11`, ước lượng pose bằng `solvePnP`, công cụ hiệu chuẩn vị trí camera, bảng toạ độ thẻ trong phòng, lọc pose theo tường |
+| **Lớp an toàn** | Watchdog lệnh 500 ms, khoảng dừng VL53L0X theo tốc độ, bốn công tắc cản ở góc, cắt khi pin 3S thấp (INA219), cắt khi xe ngóc, dừng khi ra biên bản đồ |
+| **Thị giác máy tính** (Raspberry Pi 4, Python, OpenCV) | Nhận thẻ AprilTag `tag36h11`, ước lượng pose bằng `solvePnP`, công cụ hiệu chuẩn vị trí camera, bảng toạ độ thẻ trong phòng, khảo sát và chấm tin cậy thẻ, lọc pose theo tường |
 | **Liên kết Pi ↔ ESP32** | Giao thức khung UART có checksum, dịch vụ liên kết tự phục hồi, nạp firmware ESP32 từ Pi qua GPIO (IO0/EN) |
-| **Ứng dụng web** (Flask, JavaScript) | Vẽ bản đồ + điều khiển lộ trình, xem camera trực tiếp có vẽ thẻ, bảng chỉnh camera V4L2 |
+| **Ứng dụng web** (Flask, JavaScript) | Vẽ bản đồ + điều khiển lộ trình, khoá một người lái, xem camera trực tiếp có vẽ thẻ, bảng chỉnh camera V4L2 |
 | **Linux / triển khai** | Dịch vụ systemd, tự chạy khi bật Pi, đo và giảm CPU trên Pi (định vị 75 % → 32 % CPU) |
-| **Kiểm thử và phát hành** | 305 unit test Unity cho logic firmware (`pio test -e native`), khoảng 1 200 unit test Python, ghi chú phát hành theo phiên bản |
+| **Kiểm thử và phát hành** | 324 unit test Unity cho logic firmware (`pio test -e native`), khoảng 2 200 unit test Python, ghi chú phát hành theo phiên bản |
 | **Cơ khí** | Khung xe in 3D, thiết kế trên Autodesk Inventor (PLA / PETG) |
+
+## Phiên bản hiện tại
+
+Firmware **1.8.1** · phần mềm Pi **2.7.0** (12/2026). Thay đổi chính so với bản công khai đầu tiên:
+
+| Bản | Nội dung |
+|---|---|
+| Pi 2.7.0 | Một thời điểm chỉ một trình duyệt giữ quyền điều khiển, máy khác xem và xin quyền; PAUSE / STOP thì máy nào mở trang cũng bấm được. Mới kiểm bằng phần mềm, chưa chạy trên xe |
+| Pi 2.6.x | Lớp bản đồ "Vùng định vị được"; thẻ nhìn thấy nhưng quá xa để sửa pose được ghi rõ |
+| Pi 2.5.x | Điểm tin cậy từng thẻ, loại thẻ nghi đã bị dời; khảo sát vị trí thẻ bằng bình phương tối thiểu có trọng số (Huber), cộng dồn qua nhiều lần quét |
+| Pi 2.3–2.4 | Chế độ khảo sát thẻ: lập lộ trình dò trên bản đồ, chấm theo độ phủ tường. Dùng firmware thử nghiệm riêng |
+| Firmware 1.8.1 | Bốn công tắc cản ở 4 góc trên hai chân đọc; suy trước / sau từ hướng chuyển động ngay trước lúc chạm, chỉ cho chạy ra hướng thoát |
+
+**Tự né vật cản (Pi 2.8.0) đang thử nghiệm**, chưa có trong bản này.
 
 ## Kiến trúc
 

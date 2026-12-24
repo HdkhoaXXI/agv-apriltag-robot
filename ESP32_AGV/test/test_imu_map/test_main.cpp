@@ -63,9 +63,9 @@ static void test_board_new() {
     TEST_ASSERT_EQUAL_INT(23, v.piCut);
     TEST_ASSERT_EQUAL_INT(0, v.hasPiCut);  // da chot: tat
     TEST_ASSERT_EQUAL_INT(5, v.nSafe);
-    // new_t03_encoder_bench 2026-11-16 (quay tay): L tang khi tien; R giam -> dao dau R
-    TEST_ASSERT_EQUAL_INT(0, v.encInv[0]);
-    TEST_ASSERT_EQUAL_INT(1, v.encInv[1]);
+    // Khung moi 2026-12-20 (quay tay ve phia camera + t03): L count giam -> dao; R count tang -> khong dao
+    TEST_ASSERT_EQUAL_INT(1, v.encInv[0]);
+    TEST_ASSERT_EQUAL_INT(0, v.encInv[1]);
 }
 
 int main(int, char**) {

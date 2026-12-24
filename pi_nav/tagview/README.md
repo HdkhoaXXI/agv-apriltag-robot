@@ -29,7 +29,7 @@ Mở `http://<ip-tailscale-của-pi>:8083` trên Chrome. Không dùng CDN, khôn
 | Mục | Quy định |
 |---|---|
 | Nguồn ảnh | Đọc MJPEG `http://127.0.0.1:8081/stream.mjpg` (từ `camlive_url` trong apriltag.yaml) như 1 client. KHÔNG mở `/dev/video`. Thẻ **Xem** (AGV Live, 2.2.0): trình duyệt gọi thẳng API camlive để bật / tắt, đổi độ phân giải, chụp ảnh, hiệu chuẩn |
-| v4l2 | Vòng theo dõi **chỉ đọc** và **không tự lưu** file. **Chỉ GHI control khi người dùng bấm "Tải cấu hình đang chọn"** (2026-11-22) hoặc chỉnh thanh trượt / ô số của bảng (1.8.3, `POST /api/v4l2/set`), chỉ `ALLOW_CTRLS`, khoá khi pi_map đang chạy lộ trình; không bao giờ ghi độ phân giải / định dạng / fps / focus / zoom. Thêm tự nạp khi khởi động / cắm lại (1.8.4, mục dưới). **Agent không bao giờ ghi v4l2** |
+| v4l2 | Vòng theo dõi **chỉ đọc** và **không tự lưu** file. **Chỉ GHI control khi người dùng bấm "Tải cấu hình đang chọn"** (2026-11-22) hoặc chỉnh thanh trượt / ô số của bảng (1.8.3, `POST /api/v4l2/set`), chỉ `ALLOW_CTRLS`, khoá khi pi_map đang chạy lộ trình; không bao giờ ghi độ phân giải / định dạng / fps / focus / zoom. Thêm tự nạp khi khởi động / cắm lại (1.8.4, mục dưới). |
 | Phát hiện + lọc | Gọi nguyên `localize.Localizer.process_raw(lenient=True)` – cùng detector, cùng bộ lọc, cùng `apriltag.yaml`. tagview chỉ bọc detector để nhớ 4 góc của MỌI detection (localize chỉ giữ góc tag được nhận). `lenient` chỉ thêm góc thô cho tag `do_cao` như `check_pose.py`; kết quả nhận / loại giống hệt `localize.py` (test `test_same_result_as_localize`) |
 | **Live ở thẻ Xem (2.2.2)** | Nút Bật/Tắt Live + ô FPS (1–15, mặc định 5) dùng cho mọi thẻ. Thẻ Xem: Live tắt → không mở `/stream.mjpg` của camlive (ô xám); Live bật → ảnh gốc `http://<Pi>:8081/stream.mjpg?fps=<FPS>` (camlive chỉ bỏ bớt khung); đổi FPS thì nối lại; KHÔNG gọi `/api/live` của tagview ở thẻ Xem. Tự ngắt khi ẩn tab / `pagehide` / 5 phút không thao tác, tab hiện lại không tự bật. `/overlay.mjpg`: JPEG quality hằng `OVERLAY_JPEG_Q` = 70 |
 | **Live (2.2.1)** | Xử lý ảnh (giải mã, dò tag, vẽ, nén) **chỉ chạy khi bấm Bật Live** (mặc định TẮT; `POST /api/live`, nhịp tim 5 s; tự tắt khi ẩn / đóng tab, sang thẻ Xem, 5 phút không thao tác, máy chủ nghỉ sau 15 s mất nhịp tim). Mở trang và `/api/diag` không đánh thức nó; số liệu ảnh giữ giá trị khung cuối khi Live tắt, "Ghi kiểm chứng" / "Lưu lượt đo" từ chối nếu khung cuối cũ hơn 3 s. Ô FPS 1–15 (mặc định 5). CPU đo 18/12 (1 client): trước 173 %, Live tắt 2,2 %, 5 fps 37 %, 15 fps 107 % |
@@ -103,6 +103,14 @@ Lý do loại hiển thị (mã localize → nhãn trên ảnh → câu trong b�
 | `id_la` | ID khong co trong cau hinh | localize bỏ qua |
 
 localize chỉ ghi lý do ĐẦU TIÊN; tagview liệt kê thêm "cũng vượt" bằng cùng ngưỡng (chỉ hiển thị).
+
+**Tag "ĐẠT" trên trang mà DỊCH VỤ vẫn loại (2.6.0).** Trang gọi pipeline với `lenient=True` nên bỏ qua bốn bộ lọc
+thô mà `localize.py --send` có áp: `xa` (ở đây là `max_dist_m` **1,75 m**, không phải `max_dist_per_size` × cạnh
+≈ 3,03 m), `gan` (`min_dist_m`), `nho` (`min_edge_px`), `cat_mep` (`min_border_px`). Những tag như vậy có thêm nhãn
+**"QUÁ XA – không gửi POSE"** / "DỊCH VỤ LOẠI – không gửi POSE" kèm số đo + ngưỡng (`tagdiag.dich_vu_bo()`), và khi
+**không tag nào** qua nổi ngưỡng dịch vụ thì dòng Pose XE ghi thêm **"(chỉ chẩn đoán, dịch vụ KHÔNG gửi)"**
+(`n_dich_vu` = 0). Lý do thêm: 22/12/2026 ID2 ở 1,89 m hiện pose trên trang trong khi `agv-loc` ghi `bo:xa` và
+không gửi POSE nào – xem `docs/CHANGELOG.md` mục Pi 2.6.0.
 Không có dòng nào trong bảng = **detector không phát hiện** (không phải bị lọc) → xem tỉ lệ cháy / tương phản,
 nhập vị trí xe thật để thấy khung dự kiến và phơi sáng vùng đó.
 
@@ -274,6 +282,8 @@ python3 tools/cam_center_summary.py --obs ../data/2026-11-19/pose_091951_obs.csv
 | `cam_center.py` | Mẫu "tâm tag ở điểm chính": gom trung vị ≥ 30 khung (qua `check_pose.measure`), ghi / đọc `cam_center_*.csv` |
 | `../tools/cam_center_summary.py` | Tổng hợp mẫu -> đề xuất `camera_extrinsic` (CHỈ ĐỌC); `--obs` soi lại phiên đo cách cũ |
 | `calib_session.py` | Kế hoạch điểm đo (`build_plan`) + nguồn khung (`SimSource` / `StreamSource`) dùng chung với mẫu tâm tag; lõi `CalibSession` / `fit` giữ lại cho CLI `check_pose.py --fit` (trang web không gọi nữa) |
+| `thuc_te.py` | Đo thước tab Tự do + thống kê sai số odo / camera so với thước (ba tệp CSV); chuyển từ pi_map 2.3.5 |
+| `do_tag.py` | Đo tag tại chỗ: PnP 4 góc đã dò (`khao_sat.quan_sat`) -> tâm tag trên bản đồ (`geometry.tam_tag_ban_do`), Δ so bảng (`khao_sat.lech_bang`), trung vị N khung, dòng CSV, gợi ý |
 | `verify.py` | Kiểm chứng: Δ pose localize vs xe THẬT + 3 tiêu chí, ghi `verify_<HHMMSS>.csv` |
 | `static/calib.js` | Panel hiệu chuẩn: nút Tag, hướng dẫn đặt xe, vẽ sơ đồ SVG + nút zoom / kéo |
 | `static/mapview.js` | Toán sơ đồ: zoom / kéo (0.5–40×), bước lưới, số viền, trục gốc, đặt nhãn tránh chồng – không đụng DOM |
@@ -312,7 +322,7 @@ Xem log: `journalctl -u agv-loc -f`.
 Nút mặt trăng / mặt trời ở góc phải hàng đầu; mặc định tối, nhớ trong trình duyệt (`agvtag.ui.theme`, tách với AGV Map).
 Ảnh camera và lớp vẽ tag không đổi màu.
 
-## "Đặt xe theo bảng tag": mốc lộ trình + đo thước rìa bánh (2.0.0)
+## "Đo thực tế" (trước là "Đặt xe theo bảng tag"): mốc lộ trình + đo thước rìa bánh (2.0.0; 2.3.0)
 
 - Cùng hàng nút Tag có nút mốc a, b, c… của AGV Map (tâm ô; hướng = đoạn cuối đường dự kiến từ mốc trước, mốc a tính từ
   mốc cuối; sửa được bằng ô "hướng mũi"). Đổi lộ trình bên AGV Map thì tải lại trang.
@@ -323,6 +333,27 @@ Nút mặt trăng / mặt trời ở góc phải hàng đầu; mặc định t�
 - "Lưu": điểm Tag → `data/<ngày>/kiem_tag_6diem.csv`, mốc → `data/<ngày>/do_lo_trinh.csv` (header cũ giữ nguyên, thêm
   cột sau). Kèm pose web (GET `/api/live` của pi_map), POSE / NOFIX (`pose_last.json`, mới hơn 5 s) và pose camera.
 - "Xoá dòng cuối" chỉ xoá dòng có Lx của điểm đang chọn.
+- **2.3.0 – nút "Tự do"** (cuối hàng nút): không có điểm kế hoạch; chọn hướng mũi (0 / 90 / 180 / −90), nhập Lx, Ly, Rx, Ry
+  → tâm + hướng thật. Ghi `data/<ngày>/vi_tri_thuc.csv` đúng cột `thuc_te.COT` (trước đây do khối "Vị trí thực tế" của AGV Map
+  ghi). Odo = pose AGV Map (≤ 5 s), camera = `pose_last.json`. Cảnh báo hai bánh lệch bề rộng / hướng tính lệch hướng mũi > 30°.
+  Không cần bật Live.
+- **2.3.0 – bảng "Sai số odo / cam theo tag"** (`thuc_te.py`, `/api/do_thuc/thong_ke[.csv]`): đọc CẢ BA tệp `vi_tri_thuc.csv`,
+  `do_lo_trinh.csv`, `kiem_tag_6diem.csv` (không chuyển đổi, không xoá). Tính khi trang hỏi (so mtime), KHÔNG luồng nền.
+  Hai tệp cuối ghi vị trí CAMERA nên được lùi về tâm trục theo extrinsic trước khi so với thước.
+- **2.3.0 – khối "Đo tag tại chỗ"** (mục gập dưới nút điểm, dùng chung mọi tab; chỉ hỏi máy chủ khi mở): khi Live bật và kết quả
+  dò còn mới, mỗi tag đang thấy (cả tag LẠ) một hàng: ID, dist, view, margin, hamming, sát mép, tâm tag theo camera trên bản đồ
+  (x, y, z, yaw) và Δ so bảng (dọc tường, vuông góc tường, z, yaw). KHÔNG chạy lại detector (dùng 4 góc của luồng Live;
+  PnP = `khao_sat.quan_sat`, đổi sang bản đồ = `geometry.tam_tag_ban_do`).
+  - **Tư thế xe** (cột `nguon_xe`): `thuoc` = lượt thước vừa lưu ở tab đang chọn (≤ 10 phút, mặc định); `web` = pose AGV Map
+    (+ POSE / NOFIX); `localize` = CHỈ XEM, "Lưu" bị từ chối.
+  - Ô nhập mỗi tag (mm, để trống được): `z_thuoc` (sàn → TÂM ô đen viền ngoài, đúng quy ước `z_mm`), `doc_tuong_thuoc`
+    (tường ±x → y, ±y → x), ghi chú. "Lưu tag này" lấy N khung dò MỚI (mặc định 10, dò 2 Hz ≈ 5 s, giữ luồng camlive như
+    "Ghi mẫu"), trung vị góc / dist / view / x / y / z / yaw. Tag mất giữa chừng, Live tắt hoặc dò cũ → báo lỗi, không ghi.
+    Tư thế xe không từ thước → `ghi_chu` có `khong_thuoc`.
+  - Ghi `data/<ngày>/do_tag_tai_cho.csv` (cột: `place_log.COT_CU["dotag"]`, tên cột góc = `check_pose.OBS_FIELDS`, kèm extrinsic
+    đang dùng x / z / pitch). Có lịch sử, "Xoá dòng cuối" (confirm), "Tải CSV".
+  - **Gợi ý (chỉ hiển thị)** theo ID hôm nay: n, trung vị z thước, z camera ± MAD, dòng yaml kiểu `add_tag.py`. Δ vuông góc
+    tường > 30 mm → cảnh báo "nghi extrinsic / tư thế xe", không đề xuất số. KHÔNG ghi `apriltag.yaml`.
 
 
 ## Cột phải không nhảy (2.0.0)

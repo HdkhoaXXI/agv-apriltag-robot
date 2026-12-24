@@ -42,7 +42,7 @@ class CtlBase(unittest.TestCase):
         return json.loads(self.c.eval("JSON.stringify(%s)" % expr))
 
     def disabled(self):
-        return self.j('["ctl-stop","ctl-tiep","ctl-pick","ctl-pause"].map(function (i) {'
+        return self.j('["ctl-stop","ctl-tiep","ctl-pick","noi-pause"].map(function (i) {'
                       ' return !!document.getElementById(i).disabled; })')
 
 
@@ -67,36 +67,36 @@ class TestCtlJs(CtlBase):
 
     def test_nut_hien_theo_may_chu(self):
         self.khoa(True)
-        self.assertEqual(self.nut(), ["STOP", "khoa", self.STOP_NOTE])
+        self.assertEqual(self.nut(), ["Mở khoá", "khoa", self.STOP_NOTE])
         self.khoa(False)                                         # máy khác mở khoá
-        self.assertEqual(self.nut(), ["RUN", "mo", self.RUN_NOTE])
+        self.assertEqual(self.nut(), ["Khoá lại", "mo", self.RUN_NOTE])
         self.c.eval('__click("ctl-pick")')
         self.khoa(True)                                          # máy khác khoá: đóng chế độ thêm mốc
-        self.assertEqual((self.nut()[0], self.j("ctlPicking")), ("STOP", False))
+        self.assertEqual((self.nut()[0], self.j("ctlPicking")), ("Mở khoá", False))
         self.assertEqual(self.disabled(), [False, True, True, False])
         self.assertEqual(self.j("__posts"), [])
         self.assertNotIn("ĐỎ = đang khoá", dom.HTML + dom._doc("static", "ctl.js").split("const CTL_LY_DO")[1])
 
-    def test_bam_STOP_chi_mo_khoa_bam_RUN_gui_stop(self):
+    def test_bam_mo_khoa_khong_gui_gi_bam_khoa_lai_gui_stop(self):
         self.khoa(True)
         self.c.eval('__click("ctl-stop")')
         self.assertEqual(self.j("__cmds()"), ["unlock"])         # không có lệnh nào tới xe
-        self.assertEqual(self.nut()[0], "RUN")
+        self.assertEqual(self.nut()[0], "Khoá lại")
         self.c.eval('__click("ctl-stop")')
         self.assertEqual(self.j("__cmds()"), ["unlock", "stop"])
-        self.assertEqual(self.nut()[0], "STOP")
+        self.assertEqual(self.nut()[0], "Mở khoá")
         self.assertEqual(self.j("__posts[0][2]"), "application/json")
-        self.assertIn("RUN → STOP: ACK", self.j("ctlReplies[0].text"))
-        self.assertIn("mở khoá web", self.j("ctlReplies[1].text"))
+        self.assertIn("STOP: ACK", self.j("ctlReplies[0].text"))
+        self.assertIn("Mở khoá web", self.j("ctlReplies[1].text"))
 
-    def test_stop_bi_tu_choi_thi_giu_RUN_de_bam_lai(self):
+    def test_stop_bi_tu_choi_thi_van_mo_de_bam_lai(self):
         self.c.eval('__unlock(); __reply = { ok: false, ma_loi: "TIMEOUT" }; __click("ctl-stop")')
-        self.assertEqual(self.nut()[0], "RUN")
+        self.assertEqual(self.nut()[0], "Khoá lại")
         self.assertIn("công tắc pin", self.j('document.getElementById("ctl-msg").textContent'))
 
-    def test_mo_khoa_that_bai_thi_van_STOP(self):
+    def test_mo_khoa_that_bai_thi_van_khoa(self):
         self.c.eval('__reply = { ok: false, ma_loi: "MANG" }; __click("ctl-stop")')
-        self.assertEqual(self.nut()[0], "STOP")
+        self.assertEqual(self.nut()[0], "Mở khoá")
 
     def test_chon_o_chi_them_diem_di_ngay_phai_xac_nhan(self):
         self.c.eval('__unlock(); __click("ctl-pick")')
@@ -111,7 +111,7 @@ class TestCtlJs(CtlBase):
         self.c.eval('ctlGoNow(0); __click("ctl-yes")')
         goto = "__posts.filter(function (p) { return p[0] === 'goto'; })[0]"
         self.assertEqual(self.j("[%s[1].i, %s[1].j]" % (goto, goto)), [6, 4])
-        self.assertTrue(self.j("%s[1].cid === ctlCid && ctlHbTimer !== null" % goto))
+        self.assertTrue(self.j("%s[1].cid === ctlCid" % goto))
 
     def test_khong_che_do_chon_thi_khong_nhan_chuot(self):
         self.assertFalse(self.j("__tap(115, 125)"))
@@ -120,13 +120,13 @@ class TestCtlJs(CtlBase):
         for kw in ("duoc_phep", "bat"):
             self.c.eval("ctlOnLive({ ctl: Object.assign({}, CTL_ON, { %s: false }) })" % kw)
             self.assertEqual(self.disabled(), [True, True, True, True], kw)
-            self.c.eval('__click("ctl-tiep"); __click("ctl-pause"); __click("ctl-stop")')
+            self.c.eval('__click("ctl-tiep"); __click("noi-pause"); __click("ctl-stop")')
         self.assertEqual(self.j("__posts"), [])
 
     def test_hien_canh_bao_va_ma_nak(self):
         self.c.eval('ctlOnLive({ ctl: Object.assign({}, CTL_ON, { canh_bao: { text: "tu PAUSE", age_s: 4 } }) })')
         self.assertIn("tu PAUSE", self.j('document.getElementById("ctl-warn").textContent'))
-        self.c.eval('__reply = { ok: false, ma_loi: "STATE" }; __click("ctl-pause")')
+        self.c.eval('__reply = { ok: false, ma_loi: "STATE" }; __click("noi-pause")')
         self.assertIn("STATE", self.j("ctlReplies[0].text"))
 
 
@@ -145,6 +145,49 @@ function __normal() { __rects = []; draw(); return __rects.filter(function (r) {
 
 
 @unittest.skipIf(dom.MiniRacer is None, "khong co py_mini_racer (pip install mini-racer) – JS CHUA KIEM")
+class TestBamBanDoDongNgan(CtlBase):
+    """Bấm vào vùng bản đồ thì đóng ngăn bên phải (2.7.0). Thao tác thật ở 3 độ rộng: test_bo_cuc_map."""
+
+    def setUp(self):
+        super().setUp()
+        self.c.eval(dom._doc("static", "tags.js"))
+        self.c.eval("""ctlOnLive({ ctl: Object.assign({}, CTL_ON, { khoa: false }), sta: { mode: 'IDLE', age_s: 0 } });
+          mapData = JSON.parse(JSON.stringify(__MAP)); fitView();
+          var __luu = 0; saveCurrentMap = function () { __luu++; };
+          shapes = [shapeNorm({ type: 'rect', points: [[-400, 0], [400, 600]] })]; draw(); setPanel('ctl');
+          function __c(loai, p, o) { canvas.fire(loai, Object.assign({ offsetX: p[0], offsetY: p[1], button: 0, detail: 1,
+            preventDefault: function () {} }, o || {})); }
+          function __bam(p, o) { __c('mousedown', p, o); __c('mouseup', p, o); }
+          var __h = mmToCanvas(0, 300);""")
+
+    def tt(self):
+        return self.j("[uiPanel, selectedIdx, shapes[0].points[0][0], __luu, ctlList.length]")
+
+    def test_bam_trung_hinh_chi_dong_ngan_bam_lan_nua_moi_chon(self):
+        self.c.eval("__bam(__h);")
+        self.assertEqual(self.tt(), ["", -1, -400, 0, 0])
+        self.c.eval("__bam(__h);")
+        self.assertEqual(self.tt()[:2], ["", 0])
+
+    def test_keo_hinh_van_duoc_va_khong_dong(self):
+        self.c.eval("__c('mousedown', __h); __c('mousemove', [__h[0] + 40, __h[1]]); __c('mouseup', [__h[0] + 40, __h[1]]);")
+        p, chon, x, luu, _ = self.tt()
+        self.assertEqual((p, chon, luu), ("ctl", 0, 1))
+        self.assertAlmostEqual(x, -400 + 40 / self.j("scale"), places=3)         # đủ 40 px, không hụt 6 px đầu
+
+    def test_moc_bam_o_van_them_moc_va_khong_dong(self):
+        self.c.eval("ctlPickSet(true); __bam(mmToCanvas(-1100, -600));")
+        self.assertEqual(self.tt(), ["ctl", -1, -400, 0, 1])
+
+    def test_nhap_dup(self):
+        """Lên tag: vẫn mở thẻ Tag, dù bản đồ dời chỗ khi ngăn đóng. Lên hình: cú thứ hai không chọn / kéo."""
+        self.c.eval("var t = mapData.tags[0], p = mmToCanvas(t.x_mm, t.y_mm); __bam(p);"
+                    " var q = [p[0] + 150, p[1]]; __bam(q, { detail: 2 }); __c('dblclick', q);")
+        self.assertEqual(self.tt()[0], "tag")
+        self.c.eval("setPanel('ctl'); __bam(__h); __bam(__h, { detail: 2 }); __c('dblclick', __h);")
+        self.assertEqual(self.tt()[:2], ["", -1])
+
+
 class TestDanhDauDich(CtlBase):
     def setUp(self):
         super().setUp()
@@ -278,7 +321,7 @@ class TestDanhDauDich(CtlBase):
         self.odo(-1400, 125)
         self.c.eval("ctlOnLive({ ctl: CTL_ON, pose: { x_mm: -1400, y_mm: 125, age_s: 0 },"
                     " sta: { mode: 'PAUSE', age_s: 0 } }); __reply = { ok: false, ma_loi: 'STATE' };"
-                    " __click('ctl-pause')")                       # lệnh khác GOTO: không thêm
+                    " __click('noi-pause')")                       # lệnh khác GOTO: không thêm
         self.assertNotIn("Vị trí xe", self.log_text())
 
 
@@ -339,6 +382,34 @@ class TestDanhSachDiem(CtlBase):
         self.assertEqual(run()[:2], [True, True])
         self.assertEqual(self.j("ctlList.length"), 2)                             # không tự xoá
 
+    def ly(self):
+        """[chữ dưới nút] của hai nút chạy; chữ = title của nút lúc khoá, và khoá <=> có chữ."""
+        ra = self.j('["ctl-run", "ctl-tiep"].map(function (i) { var b = document.getElementById(i),'
+                    ' p = document.getElementById(i + "-ly"); return [!!b.disabled, b.title, p.textContent, p.title]; })')
+        for khoa, title, chu, ptitle in ra:
+            self.assertEqual((khoa, chu), (bool(chu), ptitle))
+            if khoa:
+                self.assertTrue(chu.startswith("Khoá: "), chu)
+                self.assertEqual(chu, title)
+        return [r[2] for r in ra]
+
+    def test_dong_ly_do_khoa_ngay_duoi_hai_nut_chay(self):
+        self.assertEqual(self.ly(), ["Khoá: chưa có mốc nào", "Khoá: chưa có chặng dừng"])
+        self.add((6, 4), (8, 4))
+        self.assertEqual(self.ly()[0], "")                                    # bấm được: không dòng nào
+        self.c.eval("ctlSetLock(true); ctlRender();")
+        self.assertEqual(self.ly()[0], "Khoá: bấm Mở khoá")
+        self.c.eval("__unlock(); ctlInfo.o.chay_that = false; ctlRender();")
+        self.assertEqual(self.ly()[0], "Khoá: Khung tuỳ chỉnh: chỉ mô phỏng")
+        self.c.eval("ctlInfo.o.chay_that = true; ctlInfo.o.i = [1, 7];"
+                    " ctlInfo.o.o_lap = __oLap(1, 7, 1, 6); ctlRender();")
+        self.assertEqual(self.ly()[0], "Khoá: mốc b ngoài diện tích chạy")
+        for kw, chu in (("bat", "điều khiển đang tắt"), ("duoc_phep", "máy này chỉ được xem")):
+            self.c.eval("ctlOnLive({ ctl: Object.assign({}, CTL_ON, { %s: false }) })" % kw)
+            self.assertEqual(self.ly()[0], "Khoá: " + chu)
+        self.c.eval("ctlInfo = null; ctlRender();")
+        self.assertEqual(self.ly()[0], "Khoá: chờ máy chủ")
+
     def test_trung_diem_lien_truoc_bi_tu_choi(self):
         self.add((6, 4), (6, 4))
         self.assertEqual(len(self.rows()), 1)
@@ -369,7 +440,6 @@ class TestDanhSachDiem(CtlBase):
         self.assertNotIn("confirm(", than)
         self.assertEqual(self.j("__posts.filter(function (p) { return p[0] === 'route'; })[0][1].diem"),
                          [{"i": 6, "j": 4}, {"i": 8, "j": 4}, {"i": 8, "j": 6}])
-        self.assertTrue(self.j("ctlHbTimer !== null"))
         self.live(R % (1, "true", "false", 1, ""))
         self.assertEqual(self.buttons(0), ["Xoá"])               # không còn "Đi ngay"
         self.assertEqual(self.j('document.getElementById("ctl-list").children.map(function (li) { return '
@@ -525,7 +595,7 @@ class TestDanhSachDiem(CtlBase):
         self.assertNotIn("Trả lời của ESP", dom.HTML)
         rows = ('document.getElementById("live-events").children.map('
                 'function (li) { return [li.textContent, li.className]; })')
-        self.c.eval("__reply = { ok: false, ma_loi: 'STATE' }; __click('ctl-pause')")
+        self.c.eval("__reply = { ok: false, ma_loi: 'STATE' }; __click('noi-pause')")
         got = self.j(rows)                                       # chưa cần khung live mới
         self.assertIn("PAUSE: NAK/LỖI STATE", got[0][0])
         self.assertEqual(got[0][1], "bad")
@@ -564,11 +634,11 @@ class TestChayTiep(CtlBase):
     def test_mo_theo_tien_do_va_pose(self):
         self.c.eval("__unlock()")
         self.live("IDLE")
-        self.assertEqual((self.nut(), self.dong()), ([True, "Chưa có chặng dừng"], ""))
+        self.assertEqual((self.nut(), self.dong()), ([True, "Khoá: chưa có chặng dừng"], ""))
         self.live("PAUSE", "USER")                              # đường terminal: không resume từ web
-        self.assertEqual(self.nut(), [True, "Chưa có chặng dừng"])
+        self.assertEqual(self.nut(), [True, "Khoá: chưa có chặng dừng"])
         self.live("IDLE", td="{ k: 1, con: 2, tong: 3, pose_ok: false }")
-        self.assertEqual(self.nut(), [True, "Cần POSE trước"])
+        self.assertEqual(self.nut(), [True, "Khoá: cần POSE trước"])
         self.assertEqual(self.dong(), "Còn 2/3 mốc – tiếp theo: b")
         self.live("IDLE", td="{ k: 1, con: 2, tong: 3, pose_ok: true }")
         self.assertFalse(self.nut()[0])
@@ -588,7 +658,7 @@ class TestChayTiep(CtlBase):
         self.c.eval("__unlock()")
         self.c.eval("CTL_ON.can_pose = true")
         self.live("PAUSE", "BUMP", R % (1, "true", "true", 2, ""))
-        self.assertEqual(self.nut(), [True, "Cần POSE trước"])
+        self.assertEqual(self.nut(), [True, "Khoá: cần POSE trước"])
 
     def test_lo_trinh_PAUSE_bam_duoc_khong_can_pose(self):
         self.c.eval("__unlock()")
@@ -626,10 +696,12 @@ class TestLoopTour(CtlBase):
 
     def test_thu_tu_nut_mot_cot(self):
         cot = dom.HTML.split('class="ctl-cot">')[1].split('id="ctl-msg"')[0]
-        vt = [cot.index('id="%s"' % i) for i in ("ctl-pose", "ctl-pause", "ctl-pick", "ctl-loop")]
+        vt = [cot.index('id="%s"' % i) for i in ("ctl-pose", "ctl-pick", "ctl-loop")]
         self.assertEqual(vt, sorted(vt))
         self.assertEqual(cot.count('class="ctl-chu"'), 4)                 # lý do POSE / chờ mốc / LOOP TOUR / quét tag
         self.assertIn(">MỐC</button>", cot)
+        self.assertNotIn('id="ctl-pause"', dom.HTML)                      # PAUSE chỉ có MỘT nút: #noi-pause
+        self.assertEqual(dom.HTML.count(">PAUSE</button>"), 1)
         self.assertIn("<h3>Lệnh điều khiển</h3>", dom.HTML)
         self.assertIn("<h3>Lộ trình ", dom.HTML)
         self.assertNotIn("Chọn đích", dom.HTML)
@@ -694,7 +766,7 @@ class TestLoopTour(CtlBase):
         self.assertFalse(self.j('document.getElementById("ctl-cancel").hidden'))
 
     def test_ly_do_huy_hien_o_the_su_kien(self):
-        evt = dom.HTML.split('data-panel="evt" hidden>')[1].split('data-panel="v4l2" hidden>')[0]
+        evt = dom.HTML.split('data-panel="evt" hidden>')[1].split("<!-- Điều khiển -->")[0]
         self.assertIn('id="ctl-notes"', evt)
         r = (R % (1, "false", "false", 0, "x")).replace(
             "su_kien: []", "su_kien: [{ n: 1, gio: '10:00:00', text: 'cu', bad: true },"
@@ -1064,6 +1136,90 @@ class TestMoPhongJs(CtlBase):
         self.assertEqual(self.j("[vetDiem.length, vetTu]"), [3, 3])
         self.c.eval('vetNhan({ lan: 6, tu: 0, diem: [[1,1,0]] })')
         self.assertEqual(self.j("[vetDiem.length, vetTu, vetLan]"), [1, 1, 6])
+
+
+@unittest.skipIf(dom.MiniRacer is None, JS_SKIP)
+class TestKhoaChinhLoTrinh(CtlBase):
+    """Xe đang chạy (kể cả do lệnh gõ terminal): khoá mọi thao tác CHỈNH lộ trình.
+
+    Lỗi 21/12/2026: đang chạy lộ trình mà bấm "Xoá hết" vẫn xoá mất danh sách mốc.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.c.eval('__unlock(); __click("ctl-pick"); __tap(115, 125); __tap(615, 125); __click("ctl-pick")')
+
+    def live(self, mode, route="null"):
+        self.c.eval("ctlOnLive({ ctl: Object.assign({}, CTL_ON, { lo_trinh: %s }),"
+                    " sta: { mode: '%s', age_s: 0.1, loc: 2 } })" % (route, mode))
+
+    def nut(self):
+        return self.j('["ctl-run","ctl-clear","ctl-pick"].map(function (i) {'
+                      ' return !!document.getElementById(i).disabled; })'
+                      '.concat(document.getElementById("ctl-list").children[0].children'
+                      '.filter(function (c) { return c.tagName === "BUTTON" || c.tagName === "LABEL"; })'
+                      '.map(function (c) { return !!(c.disabled || (c.children[1] && c.children[1].disabled)); }))')
+
+    def dong(self):
+        return self.j('[document.getElementById("ctl-ban").hidden,'
+                      ' document.getElementById("ctl-ban").textContent]')
+
+    def test_xe_chay_bang_lenh_terminal_cung_khoa(self):
+        self.live("IDLE")
+        self.assertEqual(self.nut(), [False, False, False, False, False, False])   # run, clear, pick, Xoay, Đi ngay, Xoá
+        self.assertEqual(self.dong()[0], True)
+        self.live("RUN")                                   # không có lộ trình của pi_map: vẫn là xe đang chạy
+        self.assertEqual(self.nut(), [True] * 6)
+        self.assertEqual(self.dong(), [False, "Đang chạy – khoá chỉnh lộ trình (PAUSE/STOP/Huỷ vẫn dùng được)"])
+        self.assertEqual(self.j("ctlBanWhy()"), "Xe đang RUN")
+
+    def test_bam_xoa_het_khi_dang_chay_thi_khong_mat_moc(self):
+        self.live("RUN")
+        self.c.eval('__click("ctl-clear"); ctlRemove(0); ctlSetTurn(0, "90")')
+        self.assertEqual(self.j("[ctlList.length, __edits().length, __cmds()]"), [2, 2, []])
+        self.assertIn("danh sách bị khoá", self.j('ctlAdd(8, 4)'))      # thêm mốc cũng bị chặn
+
+    def test_lo_trinh_dang_chay_va_PAUSE_deu_khoa_chinh(self):
+        for tam in ("false", "true"):
+            self.live("RUN" if tam == "false" else "PAUSE", R % (1, "true", tam, 1, ""))
+            self.assertEqual(self.nut()[:3], [True, True, True], tam)
+            self.assertEqual(self.dong()[0], False, tam)
+
+    def test_mo_lai_khi_DONE_va_sau_khi_huy_lo_trinh(self):
+        self.live("DONE", R % (1, "true", "false", 1, ""))
+        self.assertEqual(self.nut()[:3], [True, True, True])            # lộ trình vẫn chạy: còn khoá
+        self.live("DONE")
+        self.assertEqual((self.nut()[:3], self.dong()[0]), ([False, False, False], True))
+        self.live("PAUSE", R % (1, "true", "true", 1, ""))              # PAUSE giữa lộ trình: khoá
+        self.assertEqual(self.nut()[:3], [True, True, True])
+        self.live("PAUSE", R % (1, "false", "false", 1, "người dùng bấm Huỷ lộ trình"))
+        self.assertEqual((self.nut()[:3], self.dong()[0]), ([False, False, False], True))
+
+    def ly(self):
+        return self.j('["ctl-run-ly", "ctl-tiep-ly"].map(function (i) {'
+                      ' return document.getElementById(i).textContent; })')
+
+    def test_ly_do_duoi_nut_gop_ca_khoa_chinh_lo_trinh(self):
+        """ctlBanWhy() phải hiện dưới nút chạy, kể cả khi xe chạy bằng lệnh terminal."""
+        self.c.eval("CTL_ON.tien_do = { k: 1, con: 1, tong: 2, pose_ok: true };")
+        self.live("IDLE")
+        self.assertEqual(self.ly(), ["", ""])
+        self.live("RUN")
+        self.assertEqual(self.ly(), ["Khoá: xe đang RUN"] * 2)
+        self.c.eval('__click("ctl-run"); __click("ctl-tiep")')
+        self.assertEqual(self.j("__cmds()"), [])
+        self.live("RUN", R % (1, "true", "false", 1, ""))
+        self.assertEqual(self.ly(), ["Khoá: lộ trình đang chạy"] * 2)
+        self.live("PAUSE", R % (1, "true", "true", 1, ""))              # dừng dở: chỉ "Chạy mốc hiện tại" bấm được
+        self.assertEqual(self.ly(), ["Khoá: lộ trình đang dừng dở", ""])
+        self.live("PAUSE")                                              # không còn lộ trình: luật 2.5.1, cho chạy
+        self.assertEqual(self.ly(), ["", ""])
+
+    def test_pause_stop_huy_van_bam_duoc(self):
+        self.live("RUN", R % (1, "true", "false", 1, ""))
+        self.assertEqual(self.j('["ctl-stop","noi-pause","noi-stop","ctl-cancel"].map(function (i) {'
+                                ' return !!document.getElementById(i).disabled; })'), [False] * 4)
+        self.assertFalse(self.j('document.getElementById("ctl-cancel").hidden'))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import test_esp_ctl as goc          # FakeLink + nohw.install()
 
 import tests  # noqa: F401, E402  (cô lập trạng thái máy thật)
 import app as webapp
+import quyen_thu
 import ctl_csv
 import ctl_lotrinh
 import ctl_watch
@@ -350,7 +351,7 @@ class TestApiLoTrinh(RouteBase):
         old = webapp.CTL
         webapp.CTL = self.watch
         self.addCleanup(setattr, webapp, "CTL", old)
-        self.c = webapp.app.test_client()
+        self.c = quyen_thu.may()
 
     def post(self, path, body, ip="127.0.0.1"):
         return self.c.post("/api/ctl/" + path, json=body, environ_base={"REMOTE_ADDR": ip})
@@ -359,7 +360,8 @@ class TestApiLoTrinh(RouteBase):
         ok = [[6, 4], [8, 4], [6, 4]]
         for diem in (None, [], [[0, 4]], [[6, 4], [6, 4]], [[6, 4, 1]], [["6", 4]], "x", [[6, 4], [8, 4]] * 13 + [[6, 4]]):
             self.assertEqual(self.post("route", {"cid": "w1", "diem": diem}).status_code, 400, diem)
-        self.assertEqual(self.post("route", {"diem": ok}).status_code, 400)          # thiếu cid
+        self.c.environ_base.pop("HTTP_X_AGV_CID")
+        self.assertEqual(self.post("route", {"diem": ok}).status_code, 423)          # thiếu cid: không có quyền
         self.zero_bytes()
         self.assertEqual(len(ctl_lotrinh.check_points([[6, 4], [8, 4]] * 13, esp_ctl.cell_center)[0]), 26)
 
@@ -483,7 +485,7 @@ class TestApiDanhSach(StoreBase):
         old = webapp.CTL
         webapp.CTL = self.watch
         self.addCleanup(setattr, webapp, "CTL", old)
-        self.c = webapp.app.test_client()
+        self.c = quyen_thu.may()
 
     def call(self, method, body=None, ip="127.0.0.1", **kw):
         if body is not None:
@@ -553,7 +555,7 @@ class TestHuyBiTuChoi(CsvBase):
     def test_api_bao_tu_choi(self):
         old, webapp.CTL = webapp.CTL, self.watch
         self.addCleanup(setattr, webapp, "CTL", old)
-        c = webapp.app.test_client()
+        c = quyen_thu.may()
         c.post("/api/ctl/route", json={"cid": "w1", "diem": M(A, B)})
         self.link.nak["PAUSE"] = "STATE"
         r = c.post("/api/ctl/route_cancel", json={"cid": "w1"}).get_json()
@@ -573,7 +575,7 @@ class TestLyDo(CsvBase):
         self.route.command("STOP", "w1")
         t = " | ".join(self.notes())
         for chu in ("Người dùng bấm PAUSE: ESP ACK", "TẠM DỪNG khi tới a: ESP PAUSE vì TOF",
-                    "Lộ trình HUỶ: người dùng bấm STOP", "Người dùng bấm RUN (gửi STOP): ESP ACK"):
+                    "Lộ trình HUỶ: người dùng bấm STOP", "Người dùng gửi STOP: ESP ACK"):
             self.assertIn(chu, t)
 
     def test_giu_10_dong(self):
@@ -669,7 +671,7 @@ class TestLap(CsvBase):
     def test_api_tu_choi_lap_sai(self):
         old, webapp.CTL = webapp.CTL, self.watch
         self.addCleanup(setattr, webapp, "CTL", old)
-        c = webapp.app.test_client()
+        c = quyen_thu.may()
         for body in ({"diem": M(A, B, C), "so_vong": 2}, {"diem": M(A, B, A), "so_vong": -1}, {"diem": M(A, B, C), "so_vong": 0}):
             self.assertEqual(c.post("/api/ctl/route", json=dict(body, cid="w1")).status_code, 400, body)
         self.zero_bytes()
@@ -799,7 +801,7 @@ class TestLienTuc(TestLap.__bases__[0]):
     def test_api_nhan_0(self):
         old, webapp.CTL = webapp.CTL, self.watch
         self.addCleanup(setattr, webapp, "CTL", old)
-        r = webapp.app.test_client().post("/api/ctl/route", json={"diem": M(A, B, A), "so_vong": 0, "cid": "w1"})
+        r = quyen_thu.may().post("/api/ctl/route", json={"diem": M(A, B, A), "so_vong": 0, "cid": "w1"})
         self.assertEqual((r.status_code, r.get_json()["lo_trinh"]["so_vong"]), (200, 0))
 
     def test_pause_tam_dung_go_chay_tiep(self):
@@ -877,7 +879,7 @@ class TestKhoa(CsvBase):
     def api(self, path):
         old, webapp.CTL = webapp.CTL, self.watch
         self.addCleanup(setattr, webapp, "CTL", old)
-        c = webapp.app.test_client()
+        c = quyen_thu.may()
         return lambda p, **body: c.post("/api/ctl/" + p, json=dict(body, cid="w1")).get_json()
 
     def test_pi_map_khoi_dong_la_dang_khoa_va_khong_gui_byte_nao(self):
@@ -900,8 +902,8 @@ class TestKhoa(CsvBase):
         self.assertTrue(post("goto", i=6, j=4)["ok"])
         self.assertEqual(self.link.names(), ["STOP", "GOTO"])
         notes = " | ".join(self.notes())
-        self.assertIn("RUN (gửi STOP): ESP ACK – web đã khoá", notes)
-        self.assertIn("bấm STOP: mở khoá", notes)
+        self.assertIn("gửi STOP: ESP ACK – web đã khoá", notes)
+        self.assertIn("bấm Mở khoá: mở khoá", notes)
 
     def test_stop_khong_ack_thi_chua_khoa(self):
         self.link.mute = True
@@ -921,7 +923,7 @@ class TestKhoa(CsvBase):
         old, webapp.CTL = webapp.CTL, self.watch
         self.addCleanup(setattr, webapp, "CTL", old)
         self.watch.khoa = True
-        r = webapp.app.test_client().post("/api/ctl/unlock", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
+        r = quyen_thu.may().post("/api/ctl/unlock", json={}, environ_base={"REMOTE_ADDR": "192.168.1.9"})
         self.assertEqual((r.status_code, self.watch.khoa), (403, True))
 
 
@@ -1104,7 +1106,7 @@ class TestXoay(CsvBase):
 
 class TestApiXoay(StoreBase):
     def put(self, body, ip="127.0.0.1"):
-        return webapp.app.test_client().open("/api/ctl/points", method="PUT", json=body,
+        return quyen_thu.may().open("/api/ctl/points", method="PUT", json=body,
                                              environ_base={"REMOTE_ADDR": ip})
 
     def setUp(self):

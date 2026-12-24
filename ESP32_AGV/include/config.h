@@ -15,7 +15,33 @@
 // Ban 1.7.0 (14/12/2026): PHONG LON - MAX_GRID / MAP_OBST_MAX tang, han pha di thang theo do dai chang,
 // vat can giua phong vao config_room.h. Khong co file do -> bien vung chay va duong di nhu 1.6.0.
 // Ban 1.8.0 (17/12/2026): $EVT,ROOM chi phat sau $BOOT va khi nhan $GET,<seq>,ROOM (het nhac 5 s).
-#define FW_VERSION "1.8.0"
+// Ban 1.8.1 (20/12/2026, nguoi dung duyet): KHUNG XE 4 CAN. 4 cong tac o 4 goc nhung chi 2 chan doc
+// (mac SONG SONG tung ben) -> suy TRUOC / SAU tu huong chuyen dong 200 ms truoc luc cham
+// (bump_dir_core.h, test_bumpdir); khung bao them truong CUOI: $EVT,LIMIT,<L|R>,<F|B|CCW|CW|0>.
+// Luat nha (TODO PLAN 2.3 nay da lam): cham phia truoc chi cho LUI, cham phia sau chi cho TIEN.
+// Chan va mach KHONG doi (board_new.h giu nguyen 21 / 35).
+#define FW_VERSION "1.8.1"
+
+// ---------- FIRMWARE QUET TAG (ban 1.9.0, env new_scan, -DSCAN_FW=1; new_release KHONG co co nay) ----------
+// Xe tu di qua cac diem + huong dung cua include/config_scan.h (AGV Map sinh, khong vao git) de camera Pi do lai tag.
+// Logic: scan_core.h (test native test_scan) + scan.cpp. Moi bao ve cua new_release giu nguyen (PAUSE mat link 500 ms,
+// BOUNDS, ToF, can, pin 1S / 3S, han pha / lenh); chi them hang so duoi day. KHONG ghi NVS.
+#ifndef SCAN_FW
+#define SCAN_FW 0
+#endif
+#if SCAN_FW
+#undef FW_VERSION
+#define FW_VERSION "1.9.0-quet"
+#endif
+constexpr int SCAN_VMAX_MM_S = 120;          // tran toc do luc quet (khong vuot vmax NVS: lay min)
+constexpr uint32_t SCAN_SETTLE_MS = 800;     // dung yen lien tuc bay nhieu moi tinh la "dung" (truoc SCAN_DUNG)
+constexpr uint32_t SCAN_CFG_PERIOD_MS = 5000;   // $EVT,SCAN_CFG nhac lai
+constexpr int SCAN_ARRIVE_MM = 120;          // cach tam diem < nua o (125) -> coi la da o diem do, khong GOTO
+constexpr int SCAN_TURN_MIN_MRAD = 35;       // lech huong < ~2 do -> khong quay
+constexpr int SCAN_STILL_V_MM_S = 10;      // dung yen = |v| <= 10 mm/s va |w| <= 30 mrad/s (= pi_map/cho_on_dinh.json)
+constexpr int SCAN_STILL_W_MRAD_S = 30;
+constexpr int SCAN_MAX_POINTS = 12;          // toi da diem (ke ca diem ve)
+constexpr int SCAN_MAX_HEADINGS = 4;         // toi da huong dung moi diem
 
 // ---------- Che do chay (chon bang build flag trong platformio.ini; CHI file nay duoc #if RUN_MODE_*) ----------
 // BENCH = ke banh (xe tren khong): tran RPM = BENCH_MAX_RPM (board_*.h).
@@ -166,6 +192,12 @@ constexpr uint32_t BUZZER_MAX_MS = 2000;      // tran 1 lan keu: khong de coi ke
 constexpr uint32_t BUZZER_BEEP_MS = 100;      // mot tieng tich ngan (lenh `beep` cua t02)
 constexpr uint32_t SAFETY_BUMP_BEEP_MS = 500;  // cham can -> keu 1 tieng dai (safety.cpp, them 2026-11-21)
 static_assert(SAFETY_BUMP_BEEP_MS <= BUZZER_MAX_MS, "tieng coi cham can khong duoc vuot tran 1 lan keu");
+// Khung xe moi: 4 cong tac o 4 goc, mac SONG SONG tung ben (truoc trai // sau trai -> GPIO35;
+// truoc phai // sau phai -> GPIO21) nen chan chi noi BEN, phai suy TRUOC / SAU tu huong chuyen dong
+// (bump_dir_core.h, them 2026-12-20). Xe chot muc can SAU khi da phanh, nen nho lai huong gan nhat:
+constexpr uint32_t BUMP_DIR_WIN_MS = 200;      // cua nho huong chuyen dong truoc luc cham
+constexpr float BUMP_DIR_CMD_DEAD = 0.5f;      // lenh dat (rpm vong kin hoac % ho vong): |v| <= day = 0
+constexpr float BUMP_DIR_RPM_DEAD = 3.0f;      // rpm DO DUOC (du phong khi khong co lenh dat): nhieu loc con lai
 constexpr uint16_t I2C_TIMEOUT_MS = 50;       // tran cho 1 giao dich I2C (= mac dinh cua Wire core 2.x);
                                               // ghi ro de khong bao gio treo vong loop() khi cam bien tut day
 

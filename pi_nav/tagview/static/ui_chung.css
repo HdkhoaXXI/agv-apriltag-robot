@@ -16,3 +16,7 @@
 /* dòng cảnh báo / trạng thái một dòng: giữ chỗ cả khi trống để không đẩy nút bên dưới */
 .giu-cho { height: 1.35em; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .giu-cho[hidden] { display: block !important; visibility: hidden; }
+/* Ngoại lệ cuộn ngang (docs/UI_GUIDE.md): khung đã khai `data-cuon-ngang="1"` thì phải CUỘN trong lòng thẻ, không
+   tràn ra ngoài. Trước 20/12/2026 chỉ có thuộc tính (để bộ đo UI bỏ qua) mà KHÔNG có luật CSS nào, nên bảng kết quả
+   khảo sát 14 cột (`.quet-bang`, `white-space: nowrap`) trong hộp SCAN tràn ngang ở màn 360 px. */
+[data-cuon-ngang] { overflow-x: auto; max-width: 100%; }

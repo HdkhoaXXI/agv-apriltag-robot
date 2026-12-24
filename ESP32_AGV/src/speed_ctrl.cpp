@@ -148,6 +148,16 @@ bool speedCtrlCmdForward() {
     if (s_mode == Mode::OPEN) return tofCmdForward(openPctL, openPctR);
     return false;
 }
+float speedCtrlCmdL() {
+    if (s_mode == Mode::RPM) return targetRpmL;
+    if (s_mode == Mode::OPEN) return openPctL;
+    return 0.0f;
+}
+float speedCtrlCmdR() {
+    if (s_mode == Mode::RPM) return targetRpmR;
+    if (s_mode == Mode::OPEN) return openPctR;
+    return 0.0f;
+}
 float speedCtrlRpmL() { return liveRpmL; }
 float speedCtrlRpmR() { return liveRpmR; }
 float speedCtrlPctL() { return livePctL; }

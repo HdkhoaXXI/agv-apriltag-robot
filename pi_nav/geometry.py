@@ -96,6 +96,20 @@ def robot_pose_from_tag(t_c, n_c, ext, tag_x, tag_y, tag_yaw_rad):
     y = tag_y - (s * p_b[0] + c * p_b[1])
     return x, y, theta, {"p_b": p_b, "n_b": n_b}
 
+def tam_tag_ban_do(pose, ext, t_c, n_c):
+    """NGHỊCH của `robot_pose_from_tag`: biết pose xe (x, y, theta) trên bản đồ và PnP (t_c, n_c) của một tag,
+    suy ra TÂM tag trên bản đồ (x, y, z) và hướng pháp tuyến (chiều vào phòng, rad). Dùng cho khảo sát tag
+    (pi_nav/khao_sat.py) – MỘT bản duy nhất của phép đổi này. Trả (x, y, z, yaw, p_b)."""
+    x, y, th = pose
+    t_c = np.asarray(t_c, dtype=float)
+    n_c = normal_towards_camera(n_c, t_c)
+    p_b = ext.R @ t_c + ext.t
+    n_b = ext.R @ n_c
+    c, s = math.cos(th), math.sin(th)
+    px = x + c * p_b[0] - s * p_b[1]
+    py = y + s * p_b[0] + c * p_b[1]
+    return px, py, float(p_b[2]), wrap_pi(th + math.atan2(n_b[1], n_b[0])), p_b
+
 
 def observe_tag(robot, ext, tag_xyz, tag_yaw_rad):
     """Mô hình thuận (dùng cho test / phủ tầm nhìn): xe ở robot=(x, y, theta), tag ở tag_xyz với pháp tuyến

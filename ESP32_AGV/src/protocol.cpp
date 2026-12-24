@@ -182,6 +182,9 @@ static const CmdSpec CMDS[] = {
     {"GET",     "w",    A(1)},
     {"BEEP",    "i",    A(1)},
     {"PIOFF",   "iw",   A(2)},
+#if SCAN_FW
+    {"SCAN",    "w",    A(1)},              // START | PAUSE | GO | STOP (firmware quet tag 1.9.0)
+#endif
 };
 
 const CmdSpec* findCmd(const char* name) {

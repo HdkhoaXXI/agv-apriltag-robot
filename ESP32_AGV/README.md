@@ -20,7 +20,9 @@ Tag `v1.0.0`–`v1.3.0` đã có (`docs/LICH_SU_PHIEN_BAN.md`).
 **Mã trong repo là 1.5.0** (03/12/2026, **đã nạp 03/12 16:36, đang thử trên kê, chưa thử sàn**): thêm khung `$TURN`, còi ToF theo khoảng cách –
 `docs/releases/v1.5.0.md`.
 **17/12: xe chạy 1.7.0** (nạp 17:27; phòng tới 12 × 12 m, còi ToF 3 mức) – `docs/releases/fw-v1.7.0.md`.
-**Mã trong repo là 1.8.0** (`ROOM` hỏi – đáp; **đã build + vào kho, CHƯA nạp**) – `docs/releases/fw-v1.8.0.md`.
+1.8.0 (`ROOM` hỏi – đáp): đã build + vào kho, chưa thấy bằng chứng đã nạp – `docs/releases/fw-v1.8.0.md`.
+**Hiện tại (23/12/2026): mã trong repo và trên xe là 1.8.1** (khung xe 4 cản, gồm cả 1.8.0; nạp tối 20/12, tag `fw-v1.8.1`,
+kho `fm1.8.1-phong_thu_thuc_te_e9f8`) – `docs/CHANGELOG.md`.
 Các mục "bản 1.3.0" bên dưới mô tả bản 1.3.0 (bản trước).
 (sửa 03/12/2026, căn cứ: sổ bàn giao mục 29/11 và CHANGELOG hạng mục E ghi lượt nạp 22:00 ngày 28/11; `$BOOT,71,1.3.0` ngày 02/12 14:47:17 xác nhận xe chạy 1.3.0)
 Đồ án chốt ở **2.0.0** (phía Pi; firmware 1.5.2 là thành phần). Các mốc `5.x-n` trong `docs/` là sơ đồ **PCB / đường
@@ -112,7 +114,7 @@ tools/flash_usb.sh    .pio/build/old_t00_pins    # nạp qua USB CP2102
 agvlink status                                   # phải là PROTO, có $BOOT mới
 ```
 
-- Script tự làm theo thứ tự: `sudo systemctl stop agv-link` → esptool (460800, lỗi thì thử 115200) → `sudo systemctl start agv-link` (luôn chạy, kể cả khi nạp lỗi hoặc Ctrl+C).
+- Script tự làm theo thứ tự: `sudo systemctl stop agv-loc agv-map agv-tag agv-link` (từ 20/12/2026 dừng cả bốn, web trước; còn một cái chạy thì **không nạp**) → esptool (460800, lỗi thì thử 115200) → bật lại ngược thứ tự những dịch vụ vừa dừng (luôn chạy, kể cả khi nạp lỗi hoặc Ctrl+C).
 - Từ chối nạp nếu thấy 0 hoặc ≥ 2 thiết bị `/dev/serial/by-id/*CP210*`.
 - Dùng `esptool.py` của PlatformIO, không dùng `/usr/bin/esptool`.
 - `pio run -e <env> -t upload` cũng gọi đúng script này.
@@ -213,7 +215,7 @@ Sau khi nạp mà `agvlink status` là **RAW** (không phải PROTO) ⇒ firmwar
 3000 ms đều ra `Invalid head of packet (0x24)`, chỉ đạt khi **nhấn nút EN bằng tay**):
 
 ```bash
-Agvflash --en-manual new_release   # Pi giữ IO0 LOW, bạn NHẤN và NHẢ nút EN trên bo rồi bấm Enter
+Agvflash --en-manual new_release   # Pi giữ IO0 LOW, bạn BẤM và NHẢ nút EN trên bo (không cần Enter)
 ```
 
 - `0x24` = ký tự `$` ⇒ **ESP đang chạy app**, xung EN không reset được chip. Công cụ nay in đúng câu
@@ -221,7 +223,13 @@ Agvflash --en-manual new_release   # Pi giữ IO0 LOW, bạn NHẤN và NHẢ n�
 - Trước khi chạm chân, công cụ **quét `/proc` xem ai đang giữ cổng UART** và in **PID + tên**;
   `agv-link` thì nó tự dừng, tiến trình **khác** ⇒ **dừng** (`rc = 6`) và **không tự `kill`**.
   Kiểm lại ngay trước `read_mac` và trước `write_flash`.
-- Bậc ăn **bằng tay** không được nhớ lại (ghi `"manual"`), nên lần sau vẫn leo thang từ đầu.
+- **Không còn chỗ nào chờ Enter (20/12/2026).** Hết thang xung EN, công cụ **tự** chuyển sang chế độ
+  EN tay (không cần cờ, không hỏi tty): Pi giữ `IO0` LOW, nhả chân EN về INPUT, rồi **theo dõi UART
+  tối đa 60 s** để tự biết bạn đã bấm nút EN — thấy banner bootloader thì nạp tiếp, ở **reset cuối**
+  thấy `$BOOT` / `rst:0x..` thì coi như đã về app. Hết 60 s: **báo lỗi rõ, `rc ≠ 0`, không treo**
+  (đường nạp vẫn thử `read_mac` đúng một lần vì ROM bootloader im lặng).
+- Bậc ăn **bằng tay** không được nhớ lại (ghi `"manual"`), nên lần sau vẫn leo thang từ đầu — áp dụng
+  cho cả bậc của **reset cuối**.
 - Cuoi mỗi lần nạp có **dòng tổng kết**: khoá, UART sạch hay không, bậc nào, tay hay tự động, bao lâu.
 
 **KHOÁ NẠP `~/agv_link/flash.lock`** (hạng mục G, 2026-11-28) — `Agvflash` tạo khoá **trước khi
@@ -441,6 +449,20 @@ công cụ vẫn `write_flash` — **ghi flash mù**. Đó là lý do có bướ
 | R23 | Không vào được thì **không ghi gì** | (chỉ khi gặp) ESP không vào DOWNLOAD ở cả 3 bậc | `$?` = **5**; in `KHONG VAO DUOC che do DOWNLOAD sau 3 bac … KHONG ghi flash` + `Flash tren ESP KHONG BI DOI`; **không** có dòng `write_flash` nào chạy. Thử tiếp: `Agvflash --en-pulse-nap 8000 new_release` |
 | R24 | Nhớ bậc đã ăn | nạp 1 lần, rồi `cat ~/agv_link/en_pulse_last.json`, rồi `Agvflash -n new_release` | file có `"nap"` và `"reset"` kèm `_luc`; lần `--dry-run` sau in `giu <bậc đó> ms (bac da nho trong en_pulse_last.json)` và **bỏ** các bậc ngắn hơn |
 | R25 | Hai cờ riêng | `Agvflash -n --en-pulse-nap 8000 --en-pulse-reset 2500 new_release` | in `giu 8000 ms (bi ep boi --en-pulse-nap / --en-pulse)` và `giu 2500 ms (bi ep boi --en-pulse-reset / --en-pulse)`; **không** in `2000/3000/5000` |
+
+## Firmware quét tag (`new_scan`, 1.9.0-quet, THỬ NGHIỆM – không phát hành)
+
+Chỉ dùng để khảo sát lại vị trí tag (AGV Map › SCAN). `new_release` không đổi. Cần cả `include/config_room.h` (Xuất cấu hình phòng)
+và `include/config_scan.h` (AGV Map › SCAN › xác nhận bản đồ); thiếu file hoặc lệch mã khung là **lỗi biên dịch**.
+- Build: `pio run -e new_scan`. Vào kho: `python3 tools/fwstore.py them fm1.9.0-quet-<phòng>_<ma4> new_scan --phong … --khung … --ma-khung … --ma-quet …`
+  (web in sẵn lệnh). Nạp như bản thường (`Agvflash -n`, `Agvflash`); pin 3S không tắt khi nạp qua GPIO.
+- Khởi động ở IDLE; gửi `$BOOT` (bản `-quet`), `$EVT,ROOM`, và nhắc `$EVT,SCAN_CFG,<mã quét>,<số điểm>,<số vòng>` mỗi 5 s.
+- Chỉ chạy khi nhận `SCAN START` (khung `*CS`, ACK/NAK) **và** đã đặt pose tay **và** link sống. Gõ tay trong Agvterm:
+  `scan start|pause|go|stop|info`. Mỗi điểm × mỗi hướng: quay → đứng yên → `SCAN_DUNG,vòng,điểm,hướng_độ` → dừng `SCAN_DWELL_MS` → `SCAN_DI`.
+  Xong: `SCAN_DONE` rồi IDLE. Hướng bị chặn (tường / ToF) bị bỏ + `SCAN_SKIP`. Bỏ qua POSE của Pi khi quét. Tốc độ ≤ 120 mm/s.
+- Giữ nguyên mọi hàng rào: watchdog lệnh 500 ms, biên bản đồ, ToF, chạm cản, pin 1S / 3S, hạn pha / lệnh. Sau PAUSE chỉ `SCAN GO` đi tiếp;
+  `SCAN STOP` / `STOP` → IDLE. Không ghi NVS.
+- Test: `pio test -e native -f test_scan`.
 
 ## Đo `V_XE_MAX`: quy trình `vtest air` → `vtest floor` → `vmax <x>`
 

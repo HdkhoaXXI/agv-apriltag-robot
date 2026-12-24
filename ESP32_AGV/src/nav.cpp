@@ -26,6 +26,9 @@
 #include "io.h"
 #include "nav.h"
 #include "room.h"
+#if SCAN_FW
+#include "scan.h"
+#endif
 #include "nofix.h"
 #include "odometry.h"
 #include "path_plan.h"
@@ -54,6 +57,9 @@ static bool s_staDirty = true;
 static long s_goalX = 0, s_goalY = 0;
 static TurnCore s_turn;
 static bool s_turnLast = false;   // lan RUN gan nhat la TURN
+#if SCAN_FW
+static bool s_noNofix = false;    // firmware quet: Pi bi bo qua nen KHONG cho POSE tai diem ky vong
+#endif
 
 static void sendf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void sendf(const char* fmt, ...) {
@@ -320,7 +326,46 @@ static bool cmdTurn(const proto::Frame& f, uint16_t seq) {
     return true;
 }
 
+#if SCAN_FW
+// Giong cmdTurn nhung goi tu scan.cpp (khong qua khung). Cac ham trong khoi nay chi co o env new_scan.
+const char* navTurnRel(long mrad) {
+    if (mrad < -TURN_MAX_MRAD || mrad > TURN_MAX_MRAD) return "RANGE";
+    s_cmdSeq++;
+    if (mrad == 0) return nullptr;
+    const uint32_t now = millis();
+    const char* why = turnWhy(now);
+    if (why) return why;
+    followerStop();
+    finalPathLen = 0;
+    pathIdx = 0;
+    turnStart(s_turn, mrad / 1000.0f, odomPose().th_rad);
+    s_turnLast = true;
+    s_staDirty = true;
+    enterRun(now);
+    return nullptr;
+}
+void navSetNofixSuppress(bool on) { s_noNofix = on; }
+#endif
+
 static bool navCmd(const proto::Frame& f, uint16_t seq) {
+#if SCAN_FW
+    if (strcmp(f.cmd, "SCAN") == 0) return scanFrame(f, seq);
+    if (scanActive()) {   // dang quet: PAUSE / GO / STOP di qua scan; doi duong / quay tay bi chan
+        if (strcmp(f.cmd, "PAUSE") == 0) {
+            const char* why = scanCmdPause();
+            if (why) linkNak(seq, "PAUSE", why);
+            else linkAck(seq, "PAUSE", "0");
+            return true;
+        }
+        if (strcmp(f.cmd, "GO") == 0) {
+            const char* why = scanCmdGo();
+            if (why) linkNak(seq, "GO", why);
+            else linkAck(seq, "GO", nullptr);
+            return true;
+        }
+        if (strcmp(f.cmd, "GOTO") == 0 || strcmp(f.cmd, "TURN") == 0) { linkNak(seq, f.cmd, "STATE"); return true; }
+    }
+#endif
     if (strcmp(f.cmd, "STOP") == 0) {
         navStop();
         linkAck(seq, "STOP", nullptr);
@@ -445,7 +490,11 @@ static void runTick(uint32_t now, float dt, const Pose2D& p) {
               (int)lroundf(followerLastErrMm()));
         s_staDirty = true;
         // Chang vua ket thuc tai o (i, j) nay: o nam trong danh sach diem ky vong thay the -> vao trang thai cho.
+#if SCAN_FW
+        if (!s_noNofix && nofixHas(finalPath[k].x, finalPath[k].y)) nofixArrive();
+#else
         if (nofixHas(finalPath[k].x, finalPath[k].y)) nofixArrive();
+#endif
     }
     if (o.ev == FEvent::DONE) {
         motorsOff();

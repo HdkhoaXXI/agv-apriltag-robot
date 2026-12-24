@@ -80,10 +80,18 @@ PIN_BOOT = gpiomux.DEFAULT_PINS.boot  # GPIO17 -> R53 (0 om) -> ESP_IO0 (HIGH lu
 # Vi vay:
 #   - khong con "xung ngan cho duong nap, xung dai cho duong reset" (ban 1.1.0/1.2.0 doan sai: so
 #     100 ms DAT luc 10:51 chi la may man, khong phai quy luat);
-#   - MOI DUONG MOT THANG RIENG, va ca hai thang deu BAT DAU TU 2 s.
+#   - MOI DUONG MOT THANG RIENG.
 # Phan tich phan cung day du (phep tinh RC, cai gi bi loai tru, de xuat sua bo): muc 13.16 noi tren.
-EN_PULSE_NAP_STEPS_MS = (2000, 3000, 5000)     # duong NAP: vao che do DOWNLOAD (IO0 dang LOW)
-EN_PULSE_RESET_STEPS_MS = (2000, 3000, 5000)   # duong RESET ve app (reset cuoi / `--reset-only`)
+#
+# CAP NHAT 2026-12-20 (nguoi dung yeu cau) - THANG BAT DAU LAI TU 100 ms. Bang chung MOI, do bang
+# `ESP32_AGV/tools/gpio_soak.py` chieu 19:02-19:18 ngay 20/12 (data/2026-12-20/gpio_soak/README.md):
+# 168/168 luot nhay EN deu an, trong do 10/10 luot o 100 ms va 10/10 o 200 ms; moi luot deu IM HOAN
+# TOAN trong luc giu EN (gui $PING khong co $ACK) roi ra `rst:0x1` + `$BOOT` khi nha. Tuc o trang
+# thai day hien nay, 100 ms DU de reset chip - khac han so do 28/11 o tren. Thang van LEO khi bac
+# ngan truot, nen truong hop xau nhat chi mat them mot vong nhay EN; con truong hop THUONG (xung
+# ngan an ngay) tiet kiem ~1,9 s moi duong so voi bac dau 2000 ms.
+EN_PULSE_NAP_STEPS_MS = (100, 500, 2000, 5000)     # duong NAP: vao che do DOWNLOAD (IO0 dang LOW)
+EN_PULSE_RESET_STEPS_MS = (100, 500, 2000, 5000)   # duong RESET ve app (reset cuoi / `--reset-only`)
 EN_PULSE_NAP_STEPS_S = tuple(ms / 1000.0 for ms in EN_PULSE_NAP_STEPS_MS)
 EN_PULSE_RESET_STEPS_S = tuple(ms / 1000.0 for ms in EN_PULSE_RESET_STEPS_MS)
 
@@ -207,17 +215,18 @@ def pulse_steps_ms(kind, forced_ms=None, start_ms=None, ladder=None):
 
     - `forced_ms` (co `--en-pulse-nap` / `--en-pulse-reset` / `--en-pulse`): DUNG DUNG mot bac do,
       khong leo thang - nguoi dung da noi ro muon bao nhieu.
-    - `start_ms` (bac da an gan nhat, doc tu file trang thai): BO cac bac NGAN HON no. Chan dang o
-      trang thai bien thi bac ngan se that bai lai, do lai chi mat them moi lan mot vong nhay EN.
-      `start_ms` dai hon moi bac trong thang -> dung chinh no (mot bac).
+    - `start_ms` (bac da an gan nhat, doc tu file trang thai): **KHONG CON CAT BOT THANG** tu
+      2026-12-20 (nguoi dung yeu cau). Truoc do no BO cac bac NGAN HON no, nen mot lan phai dung
+      5000 ms la tu do ve sau MOI lan nap deu bat dau tu 5000 ms - `~/agv_link/en_pulse_last.json`
+      ngay 20/12 dang nho `{"nap": 5000, "reset": 5000}`, tuc moi lan nap mat them ~9,8 s giu EN du
+      bac 100 ms van an (gpio_soak: 168/168). Nay thang LUON chay tu bac ngan nhat va van leo neu
+      truot: mat nhieu nhat mot vong nhay EN, duoc lai gan 10 s moi lan nap.
+      Tham so duoc GIU trong chu ky ham de khong vo nguoi goi cu; gia tri chi con dung de GHI LOG.
     """
     lad = tuple(ladder if ladder is not None else _PULSE_LADDERS.get(kind, EN_PULSE_RESET_STEPS_MS))
     if forced_ms is not None:
         return (int(round(forced_ms)),)
-    if start_ms is None:
-        return lad
-    keep = tuple(x for x in lad if x >= start_ms)
-    return keep if keep else (int(start_ms),)
+    return lad
 
 
 def pulse_steps_s(kind, forced_ms=None, start_ms=None, ladder=None):
@@ -394,6 +403,14 @@ class EspPins:
     def en_release(self):
         self.mux.esp_release(self.pins.en, pull="up")
 
+    def boot_level(self, want=1):
+        """DOC LAI muc THAT o chan IO0 (GPLEV), cho toi khi = `want`. Tra ve (muc, so_lan, giay).
+
+        Chi DOC, khong ghi thanh ghi nao - dung de xac nhan IO0 da len CAO truoc khi nha EN
+        (ESP lay mau IO0 luc het reset). Them 2026-12-20, KHONG doi trinh tu chan.
+        """
+        return self.mux.wait_level(self.pins.boot, want)
+
     def release_all(self):
         self.mux.esp_release_all(pull="up")
 
@@ -514,14 +531,20 @@ class BootLogReader:
                 self.log("khong xa duoc bo dem %s: %s" % (self.port, e))
         return True
 
-    def read(self):
-        """Doc `seconds` giay (cong da mo san). Gui 1 `$PING` o moc `ping_at`. Tra ve chuoi."""
+    def read(self, seconds=None):
+        """Doc `seconds` giay (cong da mo san). Gui 1 `$PING` o moc `ping_at`. Tra ve chuoi.
+
+        `seconds` khac None -> doc dung bay nhieu giay thay cho `self.seconds` (khong doi thuoc tinh):
+        dung de doc THANH TUNG LAT NGAN khi theo doi UART lau (flash_gpio.cho_bam_en cho nguoi dung
+        nhan nut EN). Lat ngan hon `ping_at` thi khong gui `$PING` nao - dung nhu mong doi.
+        """
         if not self.open():
             return ""
         buf = b""
         pinged = self.ping_at is None
+        han = self.seconds if seconds is None else seconds
         t0 = self.clock()
-        while self.clock() - t0 < self.seconds:
+        while self.clock() - t0 < han:
             try:
                 buf += self.s.read(max(1, getattr(self.s, "in_waiting", 0) or 1))
                 if not pinged and self.clock() - t0 >= self.ping_at:
@@ -536,6 +559,42 @@ class BootLogReader:
                     self.log("loi khi doc log khoi dong tren %s: %s" % (self.port, e))
                 break
         return buf.decode("ascii", "replace")
+
+    def read_som(self, seconds=None, lat_s=0.05, fresh_ms=BOOT_FRESH_MS):
+        """Nhu read() nhung DUNG NGAY khi log da du de KET LUAN - `seconds` chi con la TRAN.
+
+        Them 2026-12-20 (nguoi dung yeu cau "rut cac cho co dinh"): `read()` luon doc het
+        `BOOT_READ_S` = 1,5 s du `$BOOT` thuong den sau ~0,2-0,4 s, nen moi lan nhay EN phi ~1,1 s.
+        O day doc thanh lat `lat_s` va thoat ngay khi `classify_boot` ra ket luan CHAC CHAN
+        (`VUA_BOOT` = da thay `$BOOT` / dau ROM, hoac `DOWNLOAD`). Cac ket luan MO HO (im lang,
+        app dang chay, khong ro) KHONG duoc thoat som: chung chi dung khi da doc het tran.
+
+        Tran, trinh tu chan va thang xung EN khong doi - chi bo phan cho thua sau khi da co bang chung.
+        """
+        if not self.open():
+            return ""
+        han = self.seconds if seconds is None else seconds
+        buf = ""
+        pinged = self.ping_at is None
+        t0 = self.clock()
+        while self.clock() - t0 < han:
+            buf += self.read(min(lat_s, han - (self.clock() - t0)))
+            if classify_boot(buf, fresh_ms) in (VUA_BOOT, DOWNLOAD):
+                break
+            if not pinged and self.clock() - t0 >= self.ping_at:
+                # `read()` chi gui $PING khi lat dai hon `ping_at`; lat o day ngan hon nhieu nen
+                # phai tu gui, neu khong firmware im lang (hwtest) se khong bao gio tra loi.
+                pinged = True
+                try:
+                    self.s.write(ping_frame())
+                    flush = getattr(self.s, "flush", None)
+                    if flush:
+                        flush()
+                    self.pings += 1
+                except Exception as e:      # noqa: BLE001 - doc log la phu tro
+                    if self.log:
+                        self.log("khong gui duoc $PING tren %s: %s" % (self.port, e))
+        return buf
 
     def close(self):
         s, self.s = self.s, None

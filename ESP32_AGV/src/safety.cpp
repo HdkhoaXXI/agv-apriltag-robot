@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "battery.h"
+#include "bump_dir_core.h"
 #include "config.h"
 #include "safety.h"
 #include "map_bounds.h"
@@ -28,6 +29,10 @@ static const char* s_stopWhy = "";
 static bool s_tofBlock = false;               // chot vat can ToF: nha khi >= tofResumeMm()
 static bool s_tofFailEvt = false;             // da phat $EVT,TOF_FAIL cho lan mat cam bien nay
 static PiLostMon s_pi;                        // phat hien mat Pi (pilost_core.h, them 2026-11-21)
+// Khung xe moi (2026-12-20): 4 cong tac o 4 goc nhung chi 2 chan doc (mac song song tung ben), nen
+// TRUOC / SAU phai suy tu huong chuyen dong trong BUMP_DIR_WIN_MS truoc luc chot muc (bump_dir_core.h).
+static BumpDirMon s_bmpDir;
+static BumpSpot s_spotL = BumpSpot::UNKNOWN, s_spotR = BumpSpot::UNKNOWN;   // goc dang cham tung ben
 
 void safetyInit() {
     s_err = 0;
@@ -38,6 +43,8 @@ void safetyInit() {
     s_tofBlock = false;
     s_tofFailEvt = false;
     s_pi = PiLostMon{};
+    s_bmpDir = BumpDirMon{};
+    s_spotL = s_spotR = BumpSpot::UNKNOWN;
 }
 void safetyOnValidFrame(uint32_t nowMs) { s_lastFrameMs = nowMs; }
 void safetyOnSetpointCmd(uint32_t nowMs) { s_lastSetpointMs = nowMs; }
@@ -80,6 +87,32 @@ static void sendEvt2(const char* code, const char* arg, uint32_t nowMs) {
     linkSendBody(body);
 }
 
+// $EVT,<t_ms>,LIMIT,<L|R>,<F|B|CCW|CW|0>: truong huong THEM O CUOI (2026-12-20) de ban Pi cu
+// (chi doc truong 1) khong vo - xem docs/ARCHITECTURE.md bang khung.
+static void sendEvt3(const char* code, const char* a, const char* b, uint32_t nowMs) {
+    char body[48];
+    snprintf(body, sizeof(body), "EVT,%lu,%s,%s,%s", (unsigned long)nowMs, code, a, b);
+    linkSendBody(body);
+}
+
+// Huong chuyen dong DANG RA LENH (khong phai huong nho lai): dung cho luat nha.
+static MoveDir cmdDir() {
+    return moveDirOf(speedCtrlCmdL(), speedCtrlCmdR(), BUMP_DIR_CMD_DEAD);
+}
+
+// ---------------------------------------------------------------- goc can dang cham (khung xe moi)
+const char* safetyBumpSpotL() { return s_bmpL ? bumpSpotCode(s_spotL) : nullptr; }
+const char* safetyBumpSpotR() { return s_bmpR ? bumpSpotCode(s_spotR) : nullptr; }
+
+MoveDir safetyBumpEscapeDir() {
+    if (!bumperAvailable() || (!s_bmpL && !s_bmpR)) return MoveDir::NONE;
+    return bumpEscape(s_bmpL ? s_spotL : BumpSpot::UNKNOWN, s_bmpR ? s_spotR : BumpSpot::UNKNOWN);
+}
+const char* safetyBumpEscape() {
+    const MoveDir d = safetyBumpEscapeDir();
+    return d == MoveDir::NONE ? nullptr : moveDirCode(d);
+}
+
 bool safetyStopNow() {
     if (bumperAvailable() && (bumperPressedL() || bumperPressedR())) return true;
     if (battEffLevel() == BattLevel::CRIT) return true;
@@ -101,25 +134,41 @@ bool safetyTick(uint32_t nowMs) {
 
     // 1. Can va cham: io.cpp da chong doi BUMPER_DEBOUNCE_MS (20 ms); safetyTick chay moi vong loop()
     //    nen tu luc chot muc den luc dung motor < 1 ms -> tong <= ~25 ms (yeu cau PLAN: <= 40 ms).
+    //    Khung xe moi (2026-12-20): ghi nho huong chuyen dong de biet goc nao cham (bump_dir_core.h).
+    //    Uu tien LENH DAT; khong co lenh dat (vd da nha ga, xe con tru) thi lay rpm DO DUOC.
+    {
+        MoveDir d = cmdDir();
+        if (d == MoveDir::NONE) d = moveDirOf(speedCtrlRpmL(), speedCtrlRpmR(), BUMP_DIR_RPM_DEAD);
+        bumpDirNote(s_bmpDir, nowMs, d);
+    }
     if (bumperAvailable()) {
         bool l = bumperPressedL(), r = bumperPressedR();
+        const MoveDir d = bumpDirRecent(s_bmpDir, nowMs, BUMP_DIR_WIN_MS);
         if (l != s_bmpL) {
             s_bmpL = l;
+            s_spotL = l ? bumpSpotOf(true, d) : BumpSpot::UNKNOWN;
             if (l) {
                 s_err |= ERR_LIM_L;
-                sendEvt2("LIMIT", "L", nowMs);
+                sendEvt3("LIMIT", "L", moveDirCode(d), nowMs);
                 buzzerBeep(SAFETY_BUMP_BEEP_MS);
             }
         }
         if (r != s_bmpR) {
             s_bmpR = r;
+            s_spotR = r ? bumpSpotOf(false, d) : BumpSpot::UNKNOWN;
             if (r) {
                 s_err |= ERR_LIM_R;
-                sendEvt2("LIMIT", "R", nowMs);
+                sendEvt3("LIMIT", "R", moveDirCode(d), nowMs);
                 buzzerBeep(SAFETY_BUMP_BEEP_MS);
             }
         }
-        if (l || r) why = "BUMP";   // con dang nhan -> giu lenh dung
+        // Con dang nhan -> giu lenh dung, TRU khi dang ra dung lenh thoat (TODO PLAN 2.3 da lam
+        // 2026-12-20): cham phia truoc chi cho LUI, cham phia sau chi cho TIEN. Khong ro goc nao,
+        // hoac cham ca hai dau xe -> khong co duong thoat, dung nhu cu.
+        if (l || r) {
+            const MoveDir thoat = safetyBumpEscapeDir();
+            if (!(thoat != MoveDir::NONE && cmdDir() == thoat)) why = "BUMP";
+        }
     }
 
     // 2. Pin: mau keu do battery.cpp lo (may trang thai millis(), khong chan). O day chi dung motor

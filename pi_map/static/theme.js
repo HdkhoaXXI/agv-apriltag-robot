@@ -28,8 +28,13 @@ var THEME_KEYS = {
     cellNoTurn: ["--map-cell-noturn", "rgba(230,170,40,0.22)"],
     cellOk: ["--map-cell-ok", "rgba(60,190,110,0.18)"],
     cellOther: ["--map-cell-other", "rgba(120,130,145,0.12)"],
+    locZone: ["--map-loc-zone", "rgba(20,160,180,0.30)"],
     obst: ["--map-obst", "rgba(220,50,50,0.55)"],
     tag: ["--map-tag", "rgba(255,190,40,0.85)"],
+    // tô tag theo điểm tin cậy (2026-12-20): đạt / nghi dời / mới; "chưa rõ" dùng chính `tag` (vàng)
+    tagDat: ["--map-tag-dat", "rgba(60,190,110,0.85)"],
+    tagDoi: ["--map-tag-doi", "rgba(220,60,60,0.85)"],
+    tagMoi: ["--map-tag-moi", "rgba(160,100,220,0.85)"],
     tagEdge: ["--map-tag-edge", "rgba(20,24,31,0.65)"],
     tagNormal: ["--map-tag-normal", "#e0245e"],
     origin: ["--map-origin", "#0f9bb5"],

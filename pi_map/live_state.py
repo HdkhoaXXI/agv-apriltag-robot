@@ -16,6 +16,7 @@ import time
 from collections import deque
 
 import esp_frames
+import vat_tu_dong                           # chỉ dùng bảng suy góc cản (thuần tính, không ghi gì)
 from lap_duong import tuong_phong        # CHỈ dùng hằng số gốc lưới (không ghi gì)
 
 TRAIL_MAX_S = 300.0        # vệt giữ tối đa (trang chọn N giây trong khoảng này)
@@ -25,6 +26,7 @@ _LOG_POSE = re.compile(r"pose x (-?\d+) y (-?\d+) mm th (-?[\d.]+) do(?!.*loc 0)
 FIXES_MAX = 20             # chấm POSE_FIX / POSE_JUMP vẽ trên bản đồ
 NODES_MAX = 64             # node đã qua trong lượt chạy hiện tại
 LIMIT_GAP_S = 2.0          # $EVT,LIMIT cách $EVT,PAUSE,BUMP trong ngần này giây: cùng một lần chạm
+SCAN_CFG_TUOI_S = 20.0     # SCAN_CFG nhắc 5 s một lần: quá mức này không nghe -> xe không còn chạy firmware quét
 ODO_GAP_S = 0.3            # hai $ODO cách quá mức này ($ODO 20 Hz) -> đếm đứng yên lại
 
 
@@ -42,6 +44,7 @@ class LiveState:
         self._turn_ev = None                # (lúc nhận, (yêu cầu, thực, sai) mrad) của TURN_DONE gần nhất
         self._nak_last = ""
         self.on_stop = None                 # hàm(dict) khi $EVT,PAUSE,TOF|BUMP; chỉ app chạy thật gắn
+        self.tap = None                     # hàm(khung) cho MỌI khung hợp lệ, gọi NGOÀI khoá (bộ ghi khảo sát tag gắn)
         self._still_thr = (10.0, 30.0)      # |v| mm/s, |w| mrad/s – đặt lại bằng set_still_thr
         self.n_pose = 0                     # số lần pose được xác nhận (camera áp / lệnh pose); chỉ tăng
         self.reset_all()
@@ -62,7 +65,7 @@ class LiveState:
             self._n_run_end = 0             # số lần $STA rời RUN (ctl_watch dùng)
             self._pause_why = ""
             self._n_pose_pause = None       # n_pose lúc PAUSE vì cản / NOFIX; None = không đòi POSE
-            self._limit = {}                # bên cản -> lúc nhận $EVT,LIMIT
+            self._limit = {}                # bên cản -> (lúc nhận $EVT,LIMIT, hướng lúc chạm)
             self._dung = None               # lần dừng chờ báo cho on_stop (ngoài khoá)
             self._batt = {}
             self._target = None             # đích node hiện tại (mm) từ $CSV,NAV
@@ -71,6 +74,8 @@ class LiveState:
             self._done = None               # $EVT,PATH_DONE
             self._boot = None
             self._room = None               # $EVT,ROOM của firmware 1.6.0 (phòng đang nạp trong ESP)
+            self._scan_cfg = None           # $EVT,SCAN_CFG của firmware QUÉT TAG (1.9.0)
+            self._scan_ev = None            # {state, vong, diem, huong, why, t}: sự kiện SCAN_* gần nhất
             self._n_room = 0                # số lần MÃ phòng đổi (phiên xác nhận của pi_map)
             self._ma_cuoi = None            # mã nghe gần nhất, giữ qua lúc mất liên kết / $BOOT
             self._tof_fail_t = None
@@ -103,6 +108,11 @@ class LiveState:
             self._n_frames += 1
             getattr(self, "_on_" + kind.lower(), self._on_khac)(fr, now)
             dung, self._dung = self._dung, None
+        if self.tap:
+            try:
+                self.tap(fr)
+            except Exception:                       # bộ ghi lỗi không được làm chết luồng đọc
+                logging.getLogger(__name__).exception("tap loi")
         if dung and self.on_stop:
             try:
                 self.on_stop(dung)
@@ -165,7 +175,8 @@ class LiveState:
     def _on_evt(self, fr, now):
         code = fr.get("code")
         if code == "LIMIT":
-            self._limit[fr.get("side")] = now
+            # hướng ("F"/"B"/"CCW"/"CW"/"0"/None) do firmware suy từ chuyển động 200 ms trước lúc chạm
+            self._limit[fr.get("side")] = (now, fr.get("dir"))
         if code == "PAUSE":
             self._pause_why = fr.get("why") or ""
             if self._pause_why in ("BUMP", "LIMIT", "NOFIX"):    # PAUSE khác đến sau không xoá yêu cầu
@@ -173,7 +184,7 @@ class LiveState:
             if self._pause_why in ("TOF", "BUMP"):
                 p = self._pose
                 self._dung = {"why": self._pause_why, "loc": self._sta.get("loc"),
-                              "ben": {s for s, t in self._limit.items() if now - t <= LIMIT_GAP_S},
+                              "ben": {s: d for s, (t, d) in self._limit.items() if now - t <= LIMIT_GAP_S},
                               "pose": (p["x_mm"], p["y_mm"], p["th_mrad"] / 1000.0)
                               if p and now - p["t"] <= 1.0 else None}
                 self._limit = {}
@@ -207,6 +218,23 @@ class LiveState:
                                 "dth_mrad": fr.get("dth_mrad")})
         elif code == "TOF_FAIL":
             self._tof_fail_t = now
+        elif code == "SCAN_CFG":                   # firmware QUÉT TAG: nhắc lại 5 s -> không vào danh sách sự kiện
+            self._scan_cfg = {"ma_quet": fr.get("ma_quet"), "so_diem": fr.get("so_diem"),
+                              "so_vong": fr.get("so_vong"), "t": now}
+            return
+        elif isinstance(code, str) and code.startswith("SCAN_"):
+            st = {"SCAN_START": "CHAY", "SCAN_GO": "CHAY", "SCAN_DUNG": "DUNG", "SCAN_DI": "CHAY",
+                  "SCAN_PAUSE": "PAUSE", "SCAN_STOP": "HUY", "SCAN_ABORT": "HUY", "SCAN_DONE": "XONG"}.get(code)
+            ev = dict(self._scan_ev or {})
+            if st:
+                ev["state"] = st
+            for k in ("vong", "diem", "huong_deg", "why"):
+                if fr.get(k) is not None:
+                    ev[k] = fr[k]
+            if code == "SCAN_START":
+                ev = {"state": "CHAY"}
+            ev["code"], ev["t"] = code, now
+            self._scan_ev = ev
         elif code == "ROOM":                       # firmware 1.6.0: phòng đang nạp trong ESP
             moi = (fr.get("ten"), fr.get("ma"))
             cu = (self._room or {}).get("ten"), (self._room or {}).get("ma")
@@ -242,6 +270,7 @@ class LiveState:
         self._n_boot += 1
         self._room = None       # ESP vừa khởi động (có thể vừa nạp lại): chờ khung $EVT,ROOM mới
         self._boot = {"fw": fr.get("fw"), "board": fr.get("board"), "run_mode": fr.get("run_mode"), "t": now}
+        self._scan_cfg = self._scan_ev = None      # firmware vừa khởi động: chờ SCAN_CFG mới
         self._reset_run()
         self._goal = None
         self._pause_why = ""
@@ -316,6 +345,22 @@ class LiveState:
         if dx % tuong_phong.O_MM or dy % tuong_phong.O_MM:
             return 0, 0
         return dx // tuong_phong.O_MM, dy // tuong_phong.O_MM
+
+    def scan_now(self):
+        """Firmware QUÉT TAG: {cfg: {ma_quet, so_diem, so_vong, age_s} | None, ev: {...} | None, loc, mode, fw}.
+        `cfg` chỉ có khi xe đang chạy firmware quét (khung nhắc lại 5 s); cũ hơn SCAN_CFG_TUOI_S thì coi là mất."""
+        with self._lk:
+            now = self._clock()
+            cfg = None
+            if self._scan_cfg and now - self._scan_cfg["t"] <= SCAN_CFG_TUOI_S:
+                cfg = {k: v for k, v in self._scan_cfg.items() if k != "t"}
+                cfg["age_s"] = round(now - self._scan_cfg["t"], 1)
+            ev = None
+            if self._scan_ev:
+                ev = {k: v for k, v in self._scan_ev.items() if k != "t"}
+                ev["age_s"] = round(now - self._scan_ev["t"], 1)
+            return {"cfg": cfg, "ev": ev, "loc": self._sta.get("loc"), "mode": self._sta.get("mode"),
+                    "fw": (self._boot or {}).get("fw")}
 
     def room_ma(self):
         """(mã phòng nghe được gần nhất | None, số lần mã đổi) – giữ qua lúc mất liên kết."""
@@ -448,7 +493,8 @@ def _evt_text(fr):
     if c == "PAUSE":
         return f"PAUSE vì {fr.get('why')} (node {fr.get('path_idx')})"
     if c == "LIMIT":
-        return f"CẢN VA CHẠM {fr.get('side')}"
+        goc = vat_tu_dong.goc_can(fr.get("side"), fr.get("dir"))
+        return f"CẢN VA CHẠM {fr.get('side')}" + (f" – {goc}" if goc else "")
     if c == "TOF_FAIL":
         return "ToF mất cảm biến"
     if c == "LOWBAT":
@@ -459,4 +505,16 @@ def _evt_text(fr):
         return "ESP báo MẤT Pi"
     if c == "PI_BACK":
         return f"Pi trở lại (mất {fr.get('lost_s')} s)"
+    if c == "SCAN_START":
+        return "SCAN: bắt đầu"
+    if c == "SCAN_DUNG":
+        return f"SCAN DỪNG vòng {fr.get('vong')} điểm {fr.get('diem')} hướng {fr.get('huong_deg')}°"
+    if c == "SCAN_DI":
+        return "SCAN: đi tiếp"
+    if c == "SCAN_SKIP":
+        return f"SCAN BỎ vòng {fr.get('vong')} điểm {fr.get('diem')} hướng {fr.get('huong_deg')}° ({fr.get('why')})"
+    if c in ("SCAN_PAUSE", "SCAN_STOP", "SCAN_ABORT"):
+        return f"{c.replace('_', ' ')}: {fr.get('why')}"
+    if c in ("SCAN_GO", "SCAN_DONE"):
+        return c.replace("_", " ")
     return f"EVT {c} {' '.join(str(v) for v in fr.get('args', []))}".strip()

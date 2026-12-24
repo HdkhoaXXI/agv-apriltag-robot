@@ -38,6 +38,7 @@ pi_link/
 │   ├── gpiomux.py           ghi thanh ghi qua /dev/gpiomem (CHỈ GPIO14/15/23/24, đọc lại + log)
 │   ├── endpoints.py         Unix socket + PTY cho chương trình khác
 │   ├── agvterm.py, termrec.py, lineedit.py   Agvterm: terminal, ghi $CSV + nhật ký phiên
+│   ├── agvtest.py                            Agvtest: phép thử chương 5 + hiệu chỉnh camera + kịch bản video
 │   ├── phien.py             cờ phiên CHAY_XE / NGHI (máy trạng thái + đọc/ghi ~/agv_link/phien.json)
 │   ├── config.py, logutil.py, cli.py
 ├── config.ini               ngưỡng, chu kỳ, đường dẫn
@@ -89,6 +90,50 @@ Trong terminal: `:help :q :note :pin :show :odo on|off :pwr on|off :pose on|off|
 (in nguyên mọi khung, không lọc, không tô màu), `turn <độ>`, `raw <LỆNH,tham số>`. Từ đầu không có trong bảng lệnh
 thì **không gửi**; lệnh riêng của env thử (`sweep`, `lap`, `pin`, `jog`, `sq`…) gõ `raw <lệnh>`. Ctrl+C / `:q`
 **không dừng xe**.
+
+### Agvtest — phép thử chương 5, hiệu chỉnh camera, kịch bản video (thêm 20/12/2026, mở rộng 21/12/2026)
+
+Chạy các phép thử của chương 5 bằng menu, **không phải gõ tay**. Dùng chung mã của `Agvterm`
+(`agvterm.noi` / `agvterm.translate`) nên **chỉ nối `esp.sock`**, không mở cổng serial thứ hai và
+**không có ô gõ lệnh tự do** — mọi lệnh gửi đi đều nằm trong bảng mục cố định.
+
+| Gõ | Việc |
+|---|---|
+| `Agvtest` | mở menu (số hoặc ↑ ↓ + Enter) |
+| `Agvtest --muc` | in bảng mục + lệnh sẽ gửi, **không nối socket, không gửi gì** |
+| `Agvtest --help` | trợ giúp, không chạy gì |
+
+Menu có **ba nhóm**:
+
+**1. Phép thử chương 5** — `0` / `0b` chuẩn bị (`vmax def`, `v 140`, `fix off|on`) · `1` đặt pose ô (2,4) ·
+`2` chạy thẳng (2,4) → (9,4) · `3` `vtest floor` (tóm tắt dòng XONG / ĐỀ XUẤT) · `4` an toàn ToF · `5` pin 1S
+(`bt crit`) · `6` pin 3S (`mbt crit`) · `7` còi mất Pi (`pl test`) · `8` STOP ngay · `9` lộ trình 4 mốc.
+
+**2. Hiệu chỉnh camera** — mục `C` (21/12/2026). **Xe không chạy.** Công cụ tự lập 6–8 điểm đặt tay (tâm ô +
+hướng, mỗi điểm ≥ 2 tag ở 0,6–1,6 m, đủ 4 hướng); mỗi điểm in ⚠ chỗ đặt xe, Enter rồi **đứng yên ghi 5 s**
+quan sát tag. Xong thì giải bình phương tối thiểu trên **sai số pose** (trọng số theo cự ly / góc nhìn, mất
+mát bền, loại quan sát lệch > 90 mm) ra 6 tham số `camera_extrinsic`, in bảng **cũ | mới | sai số pose
+trước/sau** từng điểm. **Chỉ đề xuất ghi `apriltag.yaml` khi RMS sau ≤ 30 mm và ≤ 2°**, và phải gõ `y`; ghi
+có sao lưu, chỉ đổi số của 6 dòng, xong nhắc `sudo systemctl restart agv-loc agv-tag`. Chạy với `fix off`,
+**trả lại trạng thái fix cũ khi thoát**; từ chối chạy khi xe đang RUN. Lõi: `pi_nav/hieu_chinh_ext.py`
+(chọn điểm + phép giải), `pi_nav/ext_table.py` (đường ghi DUY NHẤT của khối `camera_extrinsic:`).
+
+**3. Kịch bản video** — `V0` chuẩn bị (in pin 3S / ToF / phòng, cảnh báo pin < 11,1 V, **đối chiếu mã khung
+của xe với bản đồ đang dùng**) · `V1` đặt pose bằng tag (chờ 2 khung `POSE_FIX`, cần `agv-loc` đang chạy) ·
+`V2` lộ trình 4 mốc (dừng 2 s + in sai số mỗi mốc) · `V3` an toàn ToF · `V4` cản va chạm (90 mm/s) ·
+`V5` quay tại chỗ 90 / −90 / 180° · `V6` về điểm xuất phát. **Mốc và chặng đọc từ bản đồ đang dùng của
+pi_map** (diện tích chạy + hình chướng ngại đã vẽ — `pi_map/kich_ban_video.py`), không viết cứng; không đọc
+được bản đồ thì chỉ còn `V0`, `V1`.
+
+Mỗi mục **in trước các lệnh sẽ gửi và chờ Enter** (Esc / `q` huỷ); mục nào có xe chạy thì **cảnh báo an toàn
+VIẾT HOA kèm ⚠ ở dòng đầu** và in ô phải đặt xe. Chạy xong in một dòng kết quả (đạt / không, sự kiện, pose
+lúc dừng, thời gian), hỏi số đo thước, rồi ghi một dòng vào `data/<ngày>/agvtest_<HHMMSS>.csv` — riêng kịch
+bản video ghi `data/<ngày>/video_<HHMMSS>.csv` (`gio, muc, lenh, su_kien, x_mm, y_mm, th_do, do_thuoc_mm,
+ghi_chu`).
+
+**An toàn:** thoát giữa chừng, Ctrl+C và hết giờ chờ (60 s; riêng `vtest floor` 300 s) → **luôn gửi `stop`**.
+`q` ở menu thoát mà **không** dừng xe (giống `:q` của Agvterm). `stop` ở đây **không** phải dừng khẩn cấp —
+dừng khẩn cấp vẫn là công tắc pin.
 
 | Loại log | Ai ghi | Đường dẫn |
 |---|---|---|
@@ -402,10 +447,13 @@ Test: `tests/test_link_stress.py` (socket mô phỏng, không cần agv-link).
 > user khác không soi được thì nói rõ, không báo "sạch").
 > **(E2)** phân loại byte đầu của `read_mac`: `0x24` = `'$'` ⇒ **ESP đang chạy app** (xung EN không
 > reset được), khác hẳn **im lặng** (nghi UART / nguồn / dây) và **byte lạ** (nghi nhiễu / cắm cả USB).
-> **(E3)** `--en-manual` (và tự đề xuất khi hết thang, chỉ khi `stdin` là tty): Pi giữ `IO0` LOW, đưa
-> **chân EN của Pi về INPUT** (bấm nút EN an toàn – lái HIGH mà bấm nút là chập chân Pi xuống GND),
-> chờ Enter rồi `read_mac`. Bậc ăn bằng **tay** ghi `"manual"` chứ không ghi số ms ⇒ lần sau vẫn leo
-> thang từ đầu (`esp_boot.MANUAL`).
+> **(E3)** `--en-manual` (và **tự chuyển sang** khi hết thang – từ 20/12/2026 luôn luôn, không còn hỏi
+> `stdin` có phải tty): Pi giữ `IO0` LOW, đưa **chân EN của Pi về INPUT** (bấm nút EN an toàn – lái HIGH
+> mà bấm nút là chập chân Pi xuống GND), **theo dõi UART tối đa 60 s để tự biết nút EN đã được bấm**
+> (`cho_bam_en`: banner bootloader ⇒ nạp tiếp; đường reset cuối `$BOOT` / `rst:0x..` ⇒ đã về app; hết
+> giờ ⇒ báo lỗi, `rc ≠ 0`, **không treo**), rồi `read_mac`. **Không còn chỗ chờ Enter nào** trong trình
+> tự nạp. Bậc ăn bằng **tay** ghi `"manual"` chứ không ghi số ms ⇒ lần sau vẫn leo thang từ đầu
+> (`esp_boot.MANUAL`) – đúng vậy cho cả `"reset"`.
 > **(E4)** dòng **tổng kết** cuối mỗi lần nạp: UART, bậc nào, tay hay tự động, thời gian, `rc`.
 > Test: `tests/test_uartbusy.py` (10 bài, `/proc` giả) + 24 bài trong `tests/test_flash_gpio.py`.
 >

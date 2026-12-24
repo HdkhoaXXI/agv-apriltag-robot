@@ -11,7 +11,7 @@
 </head>
 <body>
 <header>
-  <b title="Nguồn ảnh: {{ info.mode }}">AGV Live</b> <small title="Phiên bản đồ án">v2.2.6</small>
+  <b title="Nguồn ảnh: {{ info.mode }}">AGV Live</b> <small title="Phiên bản đồ án">v2.3.0</small>
   <nav id="khu-tabs">
     <button type="button" id="khu-xm" aria-pressed="false">Xem</button>
     <button type="button" id="khu-hc" aria-pressed="true">Hiệu chỉnh</button>
@@ -155,7 +155,7 @@
         <span id="ctr-msg" class="dim"></span>
       </div>
       <div id="ctr-out"></div>
-      <h3 title="Hướng dẫn đo thước – một điểm đặt xe cho mỗi tag">Đặt xe theo bảng tag</h3>
+      <h3 title="Đo thước tâm + hướng xe thật: theo điểm kế hoạch của từng tag / mốc, hoặc Tự do (không có điểm kế hoạch). Kèm bảng sai số odometry / camera so với thước.">Đo thực tế</h3>
       <div class="cal-btns" id="cal-tags"></div>
       <div class="cal-grid">
         <div class="cal-box">
@@ -185,6 +185,28 @@
           </div>
         </div>
       </div>
+      <details id="dt-box" class="tk-box">
+        <summary title="Camera đang thấy tag nào, tâm tag trên bản đồ theo camera so với bảng tag và so với thước. Dùng kết quả dò của Live, không chạy lại detector; cần bật Live. Chỉ ghi data/&lt;ngày&gt;/do_tag_tai_cho.csv, KHÔNG ghi apriltag.yaml.">Đo tag tại chỗ</summary>
+        <div class="pl-hang">
+          <label title="Tư thế xe dùng để đổi tag sang toạ độ bản đồ. thước = lượt vừa lưu ở tab đang chọn (≤ 10 phút); web = pose AGV Map; localize = chỉ xem, không lưu được.">tư thế xe
+            <select id="dt-nguon"><option value="thuoc">thước</option><option value="web">web (AGV Map)</option>
+              <option value="localize">localize (chỉ xem)</option></select></label>
+          <label title="Số khung dò mới lấy trung vị khi bấm Lưu tag này (dò 2 Hz)">khung <input id="dt-n" type="number" min="3" max="30" value="10"></label>
+          <span id="dt-xe" class="dim small"></span>
+        </div>
+        <div class="tw" data-cuon-ngang="1"><table id="dt-bang"></table></div>
+        <div id="dt-msg"></div>
+        <div id="dt-goiy" class="small"></div>
+        <div class="tw pl-log" id="dt-log"></div>
+        <div class="pl-hang"><button type="button" id="dt-xoa">Xoá dòng cuối</button>
+          <a id="dt-csv" href="/api/place/csv?loai=dotag" download>Tải CSV</a></div>
+      </details>
+      <details id="tk-box" class="tk-box">
+        <summary title="Sai số của odometry (pose web) và camera so với tâm xe đo bằng thước; đọc kiem_tag_6diem.csv, do_lo_trinh.csv, vi_tri_thuc.csv. Chỉ để xem, không đổi tham số nào.">Sai số odo / cam theo tag</summary>
+        <div class="tw"><table id="tk-bang"></table></div>
+        <div class="pl-hang"><button type="button" id="tk-lai">Tính lại</button>
+          <a id="tk-csv" href="/api/do_thuc/thong_ke.csv" download>Tải thống kê</a></div>
+      </details>
     </section>
     <details id="gap-vis" data-khu="hc">
       <summary title="Dự đoán tại điểm kế hoạch (chọn điểm bằng nút Tag ở trên)">Camera thấy tag nào</summary>
@@ -233,6 +255,7 @@
 <script src="/static/tagview.js"></script>
 <script src="/static/mapview.js"></script>
 <script src="/static/place.js"></script>
+<script src="/static/dotag.js"></script>
 <script src="/static/calib.js"></script>
 <script src="/static/locservice.js"></script>
 <script src="/static/xem.js"></script>

@@ -1,6 +1,6 @@
 "use strict";
 // ===== Bản đồ web AGV – canvas rendering =====
-// Khung nhìn (zoom / pan / vừa cả phòng / canh giữa xe / theo xe) tính bằng `static/viewmath.js`
+// Khung nhìn (zoom / pan / vừa cả phòng / căn giữa gốc O / theo xe) tính bằng `static/viewmath.js`
 // – THUẦN, test được. Mọi phép đổi mm <-> pixel ở đây dùng PIXEL CSS (xem chú thích trong viewmath.js).
 
 const canvas = document.getElementById("map-canvas");
@@ -26,6 +26,8 @@ let followVehicle = false;  // nút "Theo xe"
 
 // Options
 let showGrid = true, showTags = true, showVehicle = true;
+// Lớp "Vùng định vị được" (thẻ Hiển thị) – MẶC ĐỊNH TẮT. `locNguong` = /api/loc-nguong (apriltag.yaml).
+let showLocZone = false, locNguong = null;
 
 // ===== Màu canvas theo THEME (token CSS – xem static/theme.js; không mã màu viết cứng ở file này) =====
 let TH = themeRead(function () { return ""; });
@@ -1080,6 +1082,16 @@ async function tkChep(lenh, pre, bao) {
     bao.className = ok ? "nap-bao ok" : "nap-bao err";
 }
 
+// một hàng "lệnh + nút Chép + dòng báo" trong khối `goc` (dùng chung: hướng dẫn nạp phòng và hộp SCAN, static/quet.js)
+function tkLenhHang(goc, lenh) {
+    const hang = goc.appendChild(tkEl("div", "nap-hang"));
+    const pre = hang.appendChild(tkEl("pre", "nap-lenh", lenh));
+    const nut = hang.appendChild(tkEl("button", "nap-chep", "Chép"));
+    nut.type = "button";
+    const bao = goc.appendChild(tkEl("div", "nap-bao"));
+    nut.addEventListener("click", () => tkChep(lenh, pre, bao));
+}
+
 function tkNapKhoi(hd, mo) {
     const goc = tkEl("div", "nap-khoi");
     const dong = (lop, chu) => goc.appendChild(tkEl("div", lop, chu));
@@ -1100,14 +1112,7 @@ function tkNapKhoi(hd, mo) {
     if (hd.can_xuat) return goc;
     hd.buoc.forEach((b, k) => {
         dong("nap-dau", `${k + 1}. ${b.tieu_de}`);
-        for (const lenh of b.lenh) {
-            const hang = goc.appendChild(tkEl("div", "nap-hang"));
-            const pre = hang.appendChild(tkEl("pre", "nap-lenh", lenh));
-            const nut = hang.appendChild(tkEl("button", "nap-chep", "Chép"));
-            nut.type = "button";
-            const bao = goc.appendChild(tkEl("div", "nap-bao"));
-            nut.addEventListener("click", () => tkChep(lenh, pre, bao));
-        }
+        for (const lenh of b.lenh) tkLenhHang(goc, lenh);
         if (b.ghi_chu) for (const g of b.ghi_chu.split("\n")) dong("nap-ghi", g);
     });
     return goc;
@@ -1197,7 +1202,7 @@ function tkOnLive(d) {
     else tkXuatVe();                        // nháp vật cản / tag đổi mà không qua tkVe
 }
 
-// ===== Vừa cả phòng / canh giữa xe / theo xe =====
+// ===== Vừa cả phòng / căn giữa gốc O / theo xe =====
 function fitBox() {
     const b = mapData.bounds, room = mapData.room || {};
     for (const ly of (mapData.layers || [])) {        // lớp người dùng mở rộng -> vẫn vừa khung
@@ -1219,6 +1224,12 @@ function fitBox() {
 function fitView() {
     if (!mapData) return;
     setView(viewFitBounds(view, fitBox(), 200));
+}
+
+// Nút "Căn giữa gốc O" (btn-center): đưa khung nhìn về gốc toạ độ (0, 0), GIỮ NGUYÊN mức zoom.
+// Không đụng cờ "Theo xe" (đang bám xe thì khung nhìn quay lại xe ở khung live kế tiếp).
+function centerOnOrigin() {
+    setView(viewCenterOn(view, 0, 0));
 }
 
 function centerOnVehicle() {
@@ -1263,6 +1274,7 @@ function draw() {
         else if (ly.id === LAYER_BIEN) drawLayerBound(ly);
         else drawLayerArea(ly);
     }
+    if (showLocZone) drawVungDinhVi();                 // vùng định vị được: trên các lớp diện tích, dưới tường
     drawTuong();                                       // khung tường nét liền, trên các lớp diện tích
     // Lớp xe / tag / nón camera / đường đi LUÔN nằm trên cùng (không nằm trong danh sách lớp).
     if (typeof drawQuetVong === "function") drawQuetVong();   // vòng phạm vi quét tag: dưới tag (live.js)
@@ -1275,6 +1287,7 @@ function draw() {
     if (typeof drawCtlChan === "function" && layerHien(mapData, LAYER_HINH)) drawCtlChan();
     if (typeof drawCtlPick === "function") drawCtlPick();   // lớp chọn đích (ctl.js)
     if (typeof drawLoTrinhVe === "function") drawLoTrinhVe();   // lớp lộ trình + xe ảo (lotrinh_ve.js)
+    if (typeof drawQuetLo === "function") drawQuetLo();         // lớp "Lộ trình dò tag" (quet_sua.js)
     if (typeof drawXeVe === "function") drawXeVe();             // neo + tay nắm hình xe đang sửa
     if (drawing) drawDrawing();
 }
@@ -1397,6 +1410,34 @@ function drawGrid(ly) {
     }
 }
 
+// Lớp "Vùng định vị được" (ô tích thẻ Hiển thị, MẶC ĐỊNH TẮT): tô nhạt ô mà TÂM Ô cách ít nhất MỘT tag
+// trong tầm khoảng cách của DỊCH VỤ định vị (`min_dist_m` … `max_dist_m` của apriltag.yaml, lấy qua
+// /api/loc-nguong – không viết cứng ở đây).
+// CHỈ HIỂN THỊ và CHỈ XÉT KHOẢNG CÁCH PHẲNG: chưa xét hướng camera, tầm nhìn, vật che, chênh cao tag.
+// Vì vậy ô được tô là điều kiện CẦN, không phải đủ, để xe định vị được ở đó.
+function drawVungDinhVi() {
+    const ng = locNguong, g = mapData.grid;
+    if (!ng || ng.loi || ng.min_m === null || !g || !mapData.tags || !mapData.tags.length) return;
+    const ly = lopChay(layerFind(mapData, LAYER_CHAY));
+    const l = luoiXem((ly && ly.bounds) || mapData.bounds);
+    const minMm = 1000 * ng.min_m;
+    const maxMm = (t) => 1000 * ((ng.tags && ng.tags[t.id] !== undefined) ? ng.tags[t.id] : ng.max_m);
+    ctx.save();
+    ctx.fillStyle = TH.locZone;
+    for (let i = 0; i < l.nx; i++) {
+        for (let j = 0; j < l.ny; j++) {
+            const tx = l.x0 + (i + 0.5) * l.cell, ty = l.y0 + (j + 0.5) * l.cell;
+            if (!mapData.tags.some(t => {
+                const d = Math.hypot(t.x_mm - tx, t.y_mm - ty);
+                return d >= minMm && d <= maxMm(t);
+            })) continue;
+            const [cx, cy] = mmToCanvas(l.x0 + i * l.cell, l.y0 + (j + 1) * l.cell);
+            ctx.fillRect(cx, cy, l.cell * scale, l.cell * scale);
+        }
+    }
+    ctx.restore();
+}
+
 // Lớp "Biên giới hạn" (mặc định tắt): tô ô ngoài biên lập đường / ô cấm quay < 350 mm và nét biên y TẠM.
 // CHỈ hiển thị – giới hạn của firmware và bộ lập đường không đổi.
 // MỌI ô bị chặn (ngoài biên / cấm quay của viền khung, ô do chướng ngại) cùng một màu + α,
@@ -1499,7 +1540,9 @@ function drawTags() {
         ctx.translate(cx, cy);
         ctx.save();
         ctx.rotate(-yawDeg * Math.PI / 180);
-        ctx.fillStyle = TH.tag;
+        // màu theo điểm tin cậy (tintag.js): đạt / chưa rõ / nghi dời; chưa xếp loại -> màu tag thường
+        const mauTin = (typeof tinTagMau === "function" && c.tags.length === 1) ? tinTagMau(t.id) : null;
+        ctx.fillStyle = mauTin || TH.tag;
         ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
         ctx.strokeStyle = TH.tagEdge;
         ctx.lineWidth = typeof quetTrong === "function" && quetTrong(c.x_mm, c.y_mm) ? 2.5 : 1;   // trong vòng quét: viền đậm
@@ -1518,10 +1561,34 @@ function drawTags() {
             ctx.stroke();
         }
         // ID (hoặc "N Tag" khi nhiều tag cùng chỗ) – chữ đen / trắng theo độ chói của nền tag
-        ctx.fillStyle = themeTextOn(TH.tag, nenVungChay());
+        ctx.fillStyle = themeTextOn(mauTin || TH.tag, nenVungChay());
         ctx.font = `bold ${Math.max(10, sz * (n > 1 ? 0.45 : 0.9))}px monospace`;
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(n > 1 ? `${n} Tag` : `${t.id}`, 0, 0);
+        ctx.restore();
+    }
+    drawTagMoi();
+}
+
+// Tag MỚI đang được đề xuất (chưa có trong apriltag.yaml): ô vuông nét ĐỨT màu tím + "ID?" – chỉ là đề xuất,
+// phải bấm "Áp dụng các dòng đã chọn" ở thẻ Tag mới thành tag thật.
+function drawTagMoi() {
+    if (typeof tinTagMoi !== "function") return;
+    for (const d of tinTagMoi()) {
+        const [cx, cy] = mmToCanvas(d.x_mm, d.y_mm);
+        const sz = sanPx(d.size_mm || TAG_CO_MD_MM) / 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-(d.yaw_tuong_deg || 0) * Math.PI / 180);
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = TH.tagMoi;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-sz, -sz, sz * 2, sz * 2);
+        ctx.setLineDash([]);
+        ctx.fillStyle = TH.tagMoi;
+        ctx.font = `bold ${Math.max(10, sz * 0.8)}px monospace`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(`${d.id}?`, 0, 0);
         ctx.restore();
     }
 }
@@ -1832,7 +1899,14 @@ function doDayDangChon() {
     return parseInt(document.getElementById("line-width").value, 10) || SHAPE_WIDTH_MM;
 }
 
+// Máy đang xem (không giữ quyền điều khiển, quyen.js): bản đồ chỉ kéo / phóng. Vẽ hình xe (thẻ Hiển thị) là của
+// riêng trình duyệt nên vẫn được.
+function chiXem() {
+    return typeof quyenLai === "function" && !quyenLai() && !(typeof xeVe !== "undefined" && xeVe);
+}
+
 document.addEventListener("keydown", e => {
+    if (chiXem()) return;
     const o = document.activeElement;
     if (o && /^(INPUT|SELECT|TEXTAREA)$/.test(o.tagName)) return;
     if (e.ctrlKey && (e.key === "z" || e.key === "Z")) {
@@ -1845,10 +1919,39 @@ document.addEventListener("keydown", e => {
     if (e.key === "Enter") ketThucDaGiac(false);     // Enter = đường gấp khúc HỞ
 });
 
+// ===== Bấm vào vùng bản đồ = ĐÓNG ngăn bên phải (2.7.0) =====
+// Cú bấm đóng ngăn không làm gì khác: chuột trái xuống chỉ GHI NHỚ (`nganCho`); nhả tại chỗ -> đóng ngăn, còn đi quá
+// NGAN_KEO_PX -> trả lại cú bấm đó cho bản đồ (kéo hình như cũ).
+const NGAN_KEO_PX = 6;
+const NGAN_DOI_MS = 600;     // cú bấm thứ hai của nhấp đúp ngay sau khi đóng: cũng không chọn / kéo hình
+let nganCho = null;          // {offsetX, offsetY, button} chuột trái vừa xuống, chưa biết là bấm hay kéo
+let nganVua = null;          // {t, chum} lúc vừa đóng; chum = tag dưới con trỏ, để nhấp đúp lên tag vẫn mở thẻ Tag
+
+// Chế độ đang dùng cú bấm trên bản đồ: không đóng ngăn. THÊM CHẾ ĐỘ MỚI DÙNG CHUỘT TRÁI -> khai ở đây.
+function banDoBan() {
+    return !!(currentTool || drawing || tkNhap                              // vẽ vật cản, chỉnh sửa map / thiết kế phòng
+        || (typeof xeVe !== "undefined" && xeVe)                            // hình xe: vẽ / sửa đỉnh
+        || (typeof ctlPicking !== "undefined" && ctlPicking)                // MỐC
+        || (typeof vttChoose !== "undefined" && vttChoose)                  // Chọn ô (pose)
+        || (typeof tagPicking !== "undefined" && tagPicking)                // đặt tag lên tường
+        || (typeof qLoVeDuoc === "function" && qLoVeDuoc()));               // lộ trình dò tag
+}
+
+function nganDongDuoc() { return typeof uiPanel === "string" && !!uiPanel && !banDoBan(); }
+
+function nganDong(x, y) {
+    const [mx, my] = canvasToMm(x, y);
+    nganVua = { t: Date.now(), chum: tagChumTai(mx, my) };
+    setPanel("");
+}
+
+const nganVuaDong = () => !!nganVua && Date.now() - nganVua.t < NGAN_DOI_MS;
+
 // ===== Canvas events =====
 // Lăn chuột = zoom QUANH CON TRỎ (giới hạn VIEW_SCALE_MIN..VIEW_SCALE_MAX trong viewmath.js).
 canvas.addEventListener("wheel", e => {
     e.preventDefault();
+    nganCho = null;
     setView(viewZoomAt(view, e.offsetX, e.offsetY, e.deltaY < 0 ? 1.15 : 1 / 1.15), true);
 }, { passive: false });
 
@@ -1864,7 +1967,17 @@ function batDauKeo(e) {
 }
 
 canvas.addEventListener("mousedown", e => {
-    if (tkChuotXuong(e)) return;               // đang chỉnh sửa map: kéo góc / cạnh, chuột phải xoá góc
+    nganCho = null;
+    if (e.button === 0 && nganDongDuoc()) {
+        nganCho = { offsetX: e.offsetX, offsetY: e.offsetY, button: 0 };
+        return;
+    }
+    if (e.button === 0 && e.detail > 1 && nganVuaDong()) return;
+    chuotXuong(e);
+});
+
+function chuotXuong(e) {
+    if (!chiXem() && tkChuotXuong(e)) return;               // đang chỉnh sửa map: kéo góc / cạnh, chuột phải xoá góc
     // đang sửa hình xe "đa giác" (lotrinh_ve.js): kéo đỉnh, chuột phải xoá đỉnh
     if (typeof xeVeXuong === "function" && xeVeXuong(e)) return;
     if (KEO_BAN_DO_NUT.indexOf(e.button) >= 0) {
@@ -1872,12 +1985,13 @@ canvas.addEventListener("mousedown", e => {
         batDauKeo(e);
         return;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0 || chiXem()) return;
     // đang chọn tường cho tag (tags.js)
     if (typeof tagPickDown === "function" && tagPickDown(e)) return;
     // chế độ chọn đích (ctl.js) nhận chuột trái trước mọi thứ khác
     if (typeof vttPickDown === "function" && vttPickDown(e)) return;
     if (typeof ctlPickDown === "function" && ctlPickDown(e)) return;
+    if (typeof qLoDown === "function" && qLoDown(e)) return;    // mục "Lộ trình dò tag": chọn ô / chọn điểm
     dragOffset = null;                        // không để sót lần kéo trước
     const [mx, my] = canvasToMm(e.offsetX, e.offsetY);
 
@@ -1906,9 +2020,14 @@ canvas.addEventListener("mousedown", e => {
     }
 
     drawing = { type: currentTool, points: [[mx, my]] };
-});
+}
 
 canvas.addEventListener("mousemove", e => {
+    if (nganCho && Math.hypot(e.offsetX - nganCho.offsetX, e.offsetY - nganCho.offsetY) > NGAN_KEO_PX) {
+        const xuong = nganCho;
+        nganCho = null;
+        chuotXuong(xuong);
+    }
     if (isPanning && panStart) {
         setView(viewPanBy(panStart.view0, e.offsetX - panStart.x, e.offsetY - panStart.y), true);
         if (selectedIdx >= 0) shapeBarShow(selectedIdx);
@@ -1919,6 +2038,7 @@ canvas.addEventListener("mousemove", e => {
 
     if (tkChuotDi(e)) return;
     if (typeof xeVeDi === "function" && xeVeDi(e)) return;      // kéo đỉnh hình xe
+    if (typeof qLoDi === "function") qLoDi(e);                  // rê lên điểm dò: hiện quạt tầm nhìn
 
     if (mapData && mapData.grid) {
         const b = mapData.bounds, g = mapData.grid;
@@ -1931,7 +2051,7 @@ canvas.addEventListener("mousemove", e => {
     }
 
     // Con trỏ: "move" khi rê lên một hình vẽ (chỉ ở chuột mặc định); còn lại là mũi tên bình thường
-    canvas.classList.toggle("tren-hinh", !currentTool
+    canvas.classList.toggle("tren-hinh", !currentTool && !chiXem()
         && (!!dragOffset || shapes.some(h => hitTestShape(h, mx, my))));
 
     if (!currentTool && dragOffset && selectedIdx >= 0
@@ -1965,6 +2085,16 @@ function hetKeo() {
 }
 
 canvas.addEventListener("mouseup", e => {
+    if (nganCho && e.button === 0) {
+        const { offsetX, offsetY } = nganCho;
+        nganCho = null;
+        if (nganDongDuoc()) nganDong(offsetX, offsetY);
+        return;
+    }
+    chuotNha();
+});
+
+function chuotNha() {
     if (tkChuotNha()) return;
     if (typeof xeVeNha === "function" && xeVeNha()) return;
     if (hetKeo()) return;
@@ -1977,14 +2107,20 @@ canvas.addEventListener("mouseup", e => {
         draw();
         saveCurrentMap();
     }
-});
+}
 canvas.addEventListener("mouseleave", () => { hetKeo(); canvas.classList.remove("tren-hinh"); });
 // nhả chuột ngoài canvas (kéo quá nhanh ra khỏi vùng bản đồ) vẫn phải thôi kéo
-window.addEventListener("mouseup", () => { tkChuotNha(); hetKeo(); });
+window.addEventListener("mouseup", () => { nganCho = null; tkChuotNha(); hetKeo(); });
 
 // Nhấp đúp: nháp tường -> tag trên bản đồ -> kết thúc đa giác thành đường gấp khúc HỞ (như Enter)
 canvas.addEventListener("dblclick", e => {
-    if (tkNhapDoi(e)) return;
+    if (nganVuaDong()) {                                         // cú đầu đã đóng ngăn, bản đồ có thể vừa dời chỗ
+        const c = nganVua.chum;
+        nganVua = null;
+        if (c && typeof tagMoChum === "function") tagMoChum(c);
+        return;
+    }
+    if (!chiXem() && tkNhapDoi(e)) return;
     if (typeof xeVeDoi === "function" && xeVeDoi(e)) return;    // thêm đỉnh cho hình xe
     if (typeof tagDoiNhap === "function" && tagDoiNhap(e)) return;
     ketThucDaGiac(false);
@@ -1994,9 +2130,10 @@ canvas.addEventListener("dblclick", e => {
 canvas.addEventListener("contextmenu", e => { e.preventDefault(); });
 
 // ===== Màn hình cảm ứng: 1 ngón kéo chỗ trống = di chuyển bản đồ, 2 ngón = zoom =====
-// Chỉ nhận khi KHÔNG bật công cụ vẽ và không chạm vào hình – lúc đó để trình duyệt tự sinh
-// sự kiện chuột (vẽ / chọn / kéo hình) như cũ.
-let touchPan = null;        // {x, y, view0}
+// Chế độ dùng cú bấm (`banDoBan`: MỐC, Chọn ô, đặt tag, lộ trình dò tag, chỉnh sửa map): CHẠM = cú bấm chuột trái tại
+// chỗ đặt ngón, đi quá NGAN_KEO_PX = kéo bản đồ. Đang bật công cụ vẽ, hoặc chạm vào hình lúc không có chế độ nào: để
+// trình duyệt tự sinh sự kiện chuột (vẽ / chọn hình) như cũ.
+let touchPan = null;        // {x, y, view0, cham}; cham = chưa đi quá NGAN_KEO_PX: nhấc tay là "bam" (cú bấm) / "dong" (đóng ngăn)
 let touchZoom = null;       // {d, giua, view0}
 
 function touchXY(t) {
@@ -2007,9 +2144,6 @@ function touchXY(t) {
 canvas.addEventListener("touchstart", e => {
     touchPan = touchZoom = null;
     if (currentTool) return;
-    // chọn đích: để trình duyệt sinh sự kiện chuột khi CHẠM 1 ngón
-    if (typeof ctlPickOn === "function" && ctlPickOn() && e.touches.length === 1) return;
-    if (typeof tagPickOn === "function" && tagPickOn() && e.touches.length === 1) return;
     if (e.touches.length === 2) {
         const a = touchXY(e.touches[0]), b = touchXY(e.touches[1]);
         touchZoom = { d: Math.hypot(b[0] - a[0], b[1] - a[1]),
@@ -2019,9 +2153,9 @@ canvas.addEventListener("touchstart", e => {
     }
     if (e.touches.length !== 1) return;
     const p = touchXY(e.touches[0]);
-    const [mx, my] = canvasToMm(p[0], p[1]);
-    if (shapes.some(h => hitTestShape(h, mx, my))) return;   // chạm vào hình: để chuột giả lập xử lý
-    touchPan = { x: p[0], y: p[1], view0: view };
+    const [mx, my] = canvasToMm(p[0], p[1]), bam = banDoBan();
+    if (!bam && !chiXem() && shapes.some(h => hitTestShape(h, mx, my))) return;   // chạm vào hình: để chuột giả lập xử lý
+    touchPan = { x: p[0], y: p[1], view0: view, cham: bam ? "bam" : nganDongDuoc() ? "dong" : "" };
     if (e.preventDefault) e.preventDefault();
 }, { passive: false });
 
@@ -2038,12 +2172,22 @@ canvas.addEventListener("touchmove", e => {
     }
     if (touchPan && e.touches.length === 1) {
         const p = touchXY(e.touches[0]);
+        if (touchPan.cham && Math.hypot(p[0] - touchPan.x, p[1] - touchPan.y) <= NGAN_KEO_PX) return;
+        touchPan.cham = "";
         setView(viewPanBy(touchPan.view0, p[0] - touchPan.x, p[1] - touchPan.y), true);
         if (e.preventDefault) e.preventDefault();
     }
 }, { passive: false });
 
-canvas.addEventListener("touchend", () => { touchPan = touchZoom = null; });
+canvas.addEventListener("touchend", () => {
+    const c = touchPan;
+    touchPan = touchZoom = null;
+    if (!c || !c.cham) return;
+    if (c.cham === "dong") { if (nganDongDuoc()) nganDong(c.x, c.y); return; }
+    if (!banDoBan()) return;                                    // chế độ vừa bị tắt trong lúc giữ ngón
+    chuotXuong({ offsetX: c.x, offsetY: c.y, button: 0, detail: 1 });
+    chuotNha();
+});
 canvas.addEventListener("touchcancel", () => { touchPan = touchZoom = null; });
 
 function hitTestShape(s, mx, my) {
@@ -2171,6 +2315,13 @@ window.addEventListener("beforeunload", e => {
 document.getElementById("show-grid").addEventListener("change", e => { showGrid = e.target.checked; draw(); });
 document.getElementById("show-tags").addEventListener("change", e => { showTags = e.target.checked; draw(); });
 document.getElementById("show-vehicle").addEventListener("change", e => { showVehicle = e.target.checked; draw(); });
+document.getElementById("show-loc-zone").addEventListener("change", e => { showLocZone = e.target.checked; draw(); });
+
+// Ngưỡng khoảng cách của DỊCH VỤ định vị (apriltag.yaml) – hỏi một lần, chỉ để vẽ lớp "Vùng định vị được".
+fetch("/api/loc-nguong").then(r => r.json()).then(d => {
+    locNguong = d;
+    if (showLocZone) draw();
+}).catch(() => {});
 
 // ===== Nút khung nhìn (góc phải dưới) =====
 document.getElementById("btn-zoom-in").addEventListener("click",
@@ -2178,9 +2329,7 @@ document.getElementById("btn-zoom-in").addEventListener("click",
 document.getElementById("btn-zoom-out").addEventListener("click",
     () => setView(viewZoomAt(view, view.w / 2, view.h / 2, 1 / 1.3), true));
 document.getElementById("btn-home").addEventListener("click", () => { setFollow(false); fitView(); });
-document.getElementById("btn-center").addEventListener("click", () => {
-    if (!centerOnVehicle()) alert("Chưa có pose xe (chưa nhận khung $ODO nào).");
-});
+document.getElementById("btn-center").addEventListener("click", centerOnOrigin);
 document.getElementById("btn-follow").addEventListener("click", () => {
     setFollow(!followVehicle);
     if (followVehicle) { centerOnVehicle(); setFollow(true); }   // centerOnVehicle không tắt cờ

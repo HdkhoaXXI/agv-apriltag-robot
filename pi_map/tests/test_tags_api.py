@@ -10,6 +10,7 @@ import unittest
 
 import test_js_dom as dom
 import app as webapp
+import quyen_thu
 import navconfig
 import tag_table
 
@@ -29,7 +30,7 @@ class TestApiTags(unittest.TestCase):
                                  zip(("TAG_CFG", "TAG_LOG", "write_default", "CTL"), cu)])
         webapp.TAG_CFG, webapp.TAG_LOG = self.path, os.path.join(self.dir, "log")
         webapp.write_default, webapp.CTL = lambda: self.gen.append(1), None
-        self.cli = webapp.app.test_client()
+        self.cli = quyen_thu.may()
 
     def post(self, than, url="/api/tags", ip="127.0.0.1", ver=True):
         if ver:

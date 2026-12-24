@@ -32,20 +32,29 @@ map:
 # Nguồn ảnh: dịch vụ camlive (KHÔNG mở /dev/video trực tiếp)
 camlive_url: http://127.0.0.1:8081
 
-# T_base_cam: camera so với tâm trục 2 bánh (trên mặt sàn). Camera nhìn theo +x của xe, NGỬA LÊN 11,1°.
+# T_base_cam: camera so với tâm trục 2 bánh (trên mặt sàn). Camera nhìn theo +x của xe, NẰM NGANG (pitch 0°, từ 18/12/2026;
+# trước đó NGỬA LÊN 14,8° từ 03/12, 11,1° từ 21/11).
 # ĐÃ HIỆU CHUẨN – người dùng chốt 2026-11-21 (bước 9). Tag size giữ 168,5 mm (6 tag không in lại).
 #   x / y / z: ĐO THƯỚC 2026-11-21 (trung điểm trục 2 bánh -> tâm mặt kính; lệch ngang < 2 mm).
 #     Số cũ 2026-11-16 (x 155, z 280, pitch −15°) đã BỎ.
 #   roll / pitch / yaw: TB 4 mẫu "tâm tag ở ĐIỂM CHÍNH" (ID6, ID3, ID5 ×2 – data/2026-11-21), tính với
 #     x / y / z CỐ ĐỊNH theo số đo thước: pitch −11,09° ±0,65°, roll −1,12° ±0,45°, yaw −0,08° ±0,64°.
 #     pitch TRÙNG thước thuỷ −11°. Cách tính + phân tích phần dư: data/2026-11-21/README.md.
-#   Ngửa 11,1° -> chỉ thấy trọn tag khi camera cách tường gắn tag >= ~0,5 m (gần hơn: tag ra khỏi mép TRÊN khung).
+#   (Ghi chú 21/11, đã LỊCH SỬ: ngửa 11,1° -> thấy trọn tag từ ~0,5 m. Ghi chú 18/12 với camera z 250: >= ~0,9–1,1 m,
+#   ID7 >= ~2 m.) 20/12/2026, camera NẰM NGANG và z = 310: cự ly nhỏ nhất để tag lọt TRỌN theo chiều cao, tính từ
+#   new_camera_matrix (fy 745,0 / cy 244,2) và nửa cạnh tag 84,25 mm, d_min = (z_tag − 310 + 84,25) / (cy/fy):
+#     ID2 (z 429) 0,62 m · ID1/ID3/ID4 (463–465) 0,72–0,73 m · ID5 (481) 0,78 m · ID7 (760) 1,63 m.
+#   Camera cao thêm 60 mm nên GẦN HƠN trước ~0,2 m. Đây là chặn hình học (bỏ qua pitch/roll, mép khung chính xác) -> chừa lề.
+#   18/12/2026 (tối): người dùng hạ giá camera từ ngửa ~15° về nằm ngang -> bộ số lúc đó là TẠM, suy từ mô hình.
+#   20/12/2026 KHUNG MỚI V11 (xe tháo sang khung mới 19/12, lại bị đụng chạm nhiều): x, z ĐO THƯỚC LẠI và pitch ĐO BẰNG APP
+#     trên xe thật - KHÔNG dùng lại số cũ. y giữ nguyên (không đo lại), roll giữ 0,7 (CHƯA đo lại). Nguồn từng số: xem
+#     cuối mỗi dòng. Chưa đối chiếu bằng Agvpose -> z tag so với camera đổi (camera +60 mm) nên tầm nhìn tag cũng đổi.
 camera_extrinsic:
-  x_m: 0.143    # 03/12: thước tâm cam - tâm trục 143 mm (bỏ số bù 0.096 của 28/11)
-  y_m: 0.000    # giữa thân xe (ĐO THƯỚC 2026-11-21: lệch ngang < 2 mm)
-  z_m: 0.255    # 03/12: TB 3 mẫu tag ID5/ID4/ID3 (0.261/0.233/0.271)
-  roll_deg: 0.7   # 03/12: TB 3 mẫu (+1.4/+0.6/+0.1), phân tán ±0.65°
-  pitch_deg: -14.8 # 03/12: TB 3 mẫu (-14.1/-15.2/-15.0); dương = chúi xuống
+  x_m: 0.143    # 20/12 KHUNG V11: ĐO THƯỚC tâm trục bánh -> mặt kính = 143 mm. Đối chiếu Inventor V11: 115,9 (trung điểm 2 lỗ gá M5 -> trục động cơ) + b 25 (lỗ gá -> mặt kính) = 140,9 mm, lệch +2,1 mm -> lấy số thước. Cũ 18/12: 0.1259 (suy từ mô hình)
+  y_m: 0.000    # giữa thân xe (ĐO THƯỚC 2026-11-21: lệch ngang < 2 mm); 20/12 KHÔNG đo lại
+  z_m: 0.310    # 20/12 KHUNG V11: ĐO THƯỚC sàn -> TÂM mặt kính = 310 mm (±5, sàn không phẳng), xe đủ 4 điểm tiếp đất. Cũ 18/12: 0.250 -> khung mới nâng camera +60 mm
+  roll_deg: 0.7   # 20/12: CHƯA ĐO LẠI trên khung V11 - giữ số 03/12 (TB 3 mẫu +1.4/+0.6/+0.1, phân tán ±0.65°)
+  pitch_deg: 0.0  # 20/12 KHUNG V11: ĐO BẰNG APP (chỉnh 0 trên sàn tại chỗ xe đứng, áp lên mặt trên thân camera) = 0,0 độ - camera song song sàn. Mô hình đoán xe chúi trước ~2,4° (bánh tự lựa thấp ~3 mm) KHÔNG thấy trên xe thật. Dương = chúi xuống. Cũ 18/12: 0.0 (tạm, chưa đo); cũ 03/12: -14.8
   yaw_deg: 0.0   # dương = lệch sang trái
 
 detector:
@@ -71,10 +80,38 @@ filters:
   gate_rate_deg_s: 60
   gate_accept_after: 3            # >= 3 khung liên tiếp cùng nhất quán -> chấp nhận (xe bị nhấc / trượt)
 
+# ĐIỂM TIN CẬY TỪNG TAG (người dùng yêu cầu 2026-12-20, `pi_nav/tin_tag.py`). Mọi ngưỡng CHỈ nằm ở đây.
+# Mỗi khung thấy >= 2 tag đã biết -> tính pose xe từ TỪNG tag; tag "đạt" khi lệch trung vị các tag còn lại
+# <= xy_mm / yaw_deg, lặp >= n_toi_thieu lần ở >= vi_tri_toi_thieu vị trí. Lệch vượt ngưỡng NHẤT QUÁN
+# (MAD <= nhat_quan_mm) -> "nghi dời": loại khỏi định vị và khỏi POSE gửi xe. Chưa đủ dữ liệu -> "chưa rõ".
+tin_tag:
+  xy_mm: 50                 # ngưỡng lệch vị trí giữa pose từ 1 tag và trung vị các tag còn lại
+  yaw_deg: 3
+  n_toi_thieu: 5            # số lần khớp / lệch tối thiểu để dám kết luận
+  vi_tri_toi_thieu: 2       # và phải ở >= 2 vị trí xe khác nhau
+  o_vi_tri_mm: 250          # hai vị trí xe là KHÁC nhau khi lệch quá chừng này (đứng yên chụp 30 khung = 1 vị trí)
+  o_huong_deg: 30
+  ty_le_dat: 0.6
+  ty_le_lech: 0.6
+  nhat_quan_mm: 60          # MAD véc-tơ lệch lớn hơn mức này = tán loạn -> odo trôi / xe trượt, KHÔNG kết luận dời
+  n_tag_lech: 3             # khung chỉ có 2 tag cãi nhau thì không biết tag nào sai -> không quy lỗi
+  # Kênh chứng cứ PHỤ: so pose từng tag với ODOMETRY. Mặc định TẮT – odometry xe này không tin được khi chạy lâu
+  # (bánh tự lựa kẹt / trượt; sự cố 20/12 lệch 751 mm). Số đo odo vẫn luôn được tính và in ra để đối chiếu.
+  dung_odo: false
+  xy_odo_mm: 120
+  yaw_odo_deg: 6
+  d_tot_min_m: 0.5          # chọn tag đặt pose: cự ly tốt nhất 0,5..1,5 m, nhìn gần vuông, chiếu lại nhỏ
+  d_tot_max_m: 1.5
+  view_tot_deg: 35
+  rms_tot_px: 0.5
+  de_xuat_n: 5              # tag mới / nghi dời: cần >= 5 quan sát và MAD x/y <= 30 mm mới "đề xuất"
+  de_xuat_mad_mm: 30
+
 limits:
-  fps: 2                          # 1..10 (5 -> 2 ngày 18/12/2026: khớp send.max_hz)
+  fps: 2                         # 1..10 (5 -> 2 ngày 18/12/2026: khớp send.max_hz)
   rss_limit_mb: 400               # RAM tiến trình vượt -> thoát (Pi không có swap)
   min_avail_mb: 200               # RAM trống hệ thống dưới mức này -> giảm còn 1 fps + cảnh báo
+  idle_period_s: 10               # 18/12/2026: --send mà không gửi được POSE (không $ODO mới / xe đang chạy / mất esp.sock) -> TẠM NGƯNG dò, chỉ đọc 1 khung giữ ấm mỗi 10 s (< client-idle-stop 30 s của camlive; kẹp 1..25)
 
 send:
   sock: ~/agv_link/esp.sock
@@ -100,11 +137,15 @@ send:
 # size_mm = cạnh VIỀN ĐEN ngoài cùng (trung bình 168,5 mm). x/y/z_mm = tâm tag trên bản đồ (z = cao so với sàn).
 # xt, yt, zt = trục tag trong hệ bản đồ theo quy ước AprilTag (đứng trong phòng nhìn vào tag: xt sang phải,
 # yt xuống dưới, zt đi VÀO tường). R_map_tag = [xt yt zt] (cột) – lúc nạp kiểm tra trực chuẩn và det = +1.
-# Pháp tuyến chỉ vào phòng = −zt. Tag cao hơn camera 170–196 mm (z tag 455…481 – camera 285): xe tới quá gần tường thì tag ra khỏi mép trên khung.
+# Pháp tuyến chỉ vào phòng = −zt. Tag cao hơn camera ~180–230 mm (z tag 429…481 – camera 250; ID7 z 760 cao hơn ~510 mm): xe tới quá gần tường thì tag ra khỏi mép trên khung (camera nằm ngang từ 18/12/2026).
 tags:
-  - {id: 7, size_mm: 168.5, x_mm:   -210, y_mm:   1805, z_mm: 760, xt: [ 1,  0,  0], yt: [ 0,  0, -1], zt: [ 0,  1,  0]}   # tường +y; sửa trên web 2026-12-09 16:25
-  - {id: 1, size_mm: 168.5, x_mm:  -1522, y_mm:   1010, z_mm: 463, xt: [ 0,  1,  0], yt: [ 0,  0, -1], zt: [-1,  0,  0]}   # tường -x; sửa trên web 2026-12-03 23:54
-  - {id: 2, size_mm: 168.5, x_mm:  -1522, y_mm:    -10, z_mm: 429, xt: [ 0,  1,  0], yt: [ 0,  0, -1], zt: [-1,  0,  0]}   # tường -x; sửa trên web 2026-12-04 00:16
-  - {id: 3, size_mm: 168.5, x_mm:   -110, y_mm:  -1577, z_mm: 464, xt: [-1,  0,  0], yt: [ 0,  0, -1], zt: [ 0, -1,  0]}   # tường -y; sửa trên web 2026-12-04 00:36
-  - {id: 4, size_mm: 168.5, x_mm:   1355, y_mm:   -550, z_mm: 465, xt: [ 0, -1,  0], yt: [ 0,  0, -1], zt: [ 1,  0,  0]}   # tường +x; sửa trên web 2026-12-04 00:29
-  - {id: 5, size_mm: 168.5, x_mm:   1355, y_mm:    537, z_mm: 481, xt: [ 0, -1,  0], yt: [ 0,  0, -1], zt: [ 1,  0,  0]}   # tường +x; sửa trên web 2026-12-04 00:19
+  - {id: 7, size_mm: 168.5, x_mm:   -370, y_mm:   1800, z_mm: 450, yaw_deg: -90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 1, size_mm: 168.5, x_mm:  -1515, y_mm:   1000, z_mm: 465, yaw_deg: 0}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 2, size_mm: 168.5, x_mm:  -1515, y_mm:      0, z_mm: 430, yaw_deg: 0}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 3, size_mm: 168.5, x_mm:   -120, y_mm:  -1575, z_mm: 468, yaw_deg: 90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 4, size_mm: 168.5, x_mm:   1353, y_mm:   -553, z_mm: 485, yaw_deg: 180}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 5, size_mm: 168.5, x_mm:   1353, y_mm:    537, z_mm: 482, yaw_deg: 180}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 8, size_mm: 168.5, x_mm:   -955, y_mm:   1800, z_mm: 230, yaw_deg: -90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 9, size_mm: 168.5, x_mm:   -525, y_mm:  -1575, z_mm: 292, yaw_deg: 90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 10, size_mm: 168.5, x_mm:   1353, y_mm:      0, z_mm: 140, yaw_deg: 180}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 11, size_mm: 168.5, x_mm:  -1515, y_mm:    500, z_mm: 150, yaw_deg: 0}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc

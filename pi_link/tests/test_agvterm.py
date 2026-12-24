@@ -94,7 +94,7 @@ class Khung(unittest.TestCase):
 
     def test_tu_la_khong_gui(self):
         s = at.Seq(10)
-        for line, tu in (("tunr 90", "tunr"), ("STOP", "STOP"), ("quay phải", "quay"), ("sq 100", "sq"),
+        for line, tu in (("tunr 90", "tunr"), ("STOP", "STOP"), ("quay phải", "quay"), ("sqq 100", "sqq"),
                          ("$PAUSE,107*48", "$PAUSE,107*48"), ("gooo", "gooo")):
             self.assertEqual(at.translate(line, s), (None, "lenh khong hop le: %s (xem lai bang ':help')" % tu))
         self.assertEqual(s.v, 10)
@@ -104,7 +104,7 @@ class Khung(unittest.TestCase):
         for line in ("stop", "go", "goto 615 125", "tof bu -21", "help"):
             self.assertEqual(at.translate(line, s), (line.encode() + b"\n", None))
         self.assertEqual(at.translate("   ", s), (None, None))
-        for arg in ("sq 100", "$PAUSE,107*48", "gk"):                # raw ngoai khung: nguyen van
+        for arg in ("sqq 100", "$PAUSE,107*48", "gkk"):                # raw ngoai khung: nguyen van
             self.assertEqual(at.translate("raw " + arg, s), (arg.encode() + b"\n", None))
         self.assertEqual(s.v, 10)
 
@@ -114,6 +114,23 @@ class BangLenh(unittest.TestCase):
         src = open(os.path.join(FW, "hwtest", "t08_path.cpp"), encoding="utf-8").read()
         than = src[src.index("static void onRaw("):src.index("static void tick()")]
         self.assertEqual(set(re.findall(r'strcmp\(cmd, "(\w+)"\)', than)), set(at.LENH_FW))
+
+    def test_khop_lenh_go_tay_cua_env_thu(self):
+        """LENH_THU = lenh go tay CHI co o env thu (t03/t05/t06/t07/t09 + scan.cpp), tru nhung lenh da co o
+        LENH_FW va `turn` (Agvterm tu tao khung $TURN)."""
+        tu = set()
+        for ten in ("hwtest/t03_encoder.cpp", "hwtest/t05_speed.cpp", "hwtest/t06_move.cpp", "hwtest/t07_odom.cpp",
+                    "hwtest/t09_power.cpp", "scan.cpp"):
+            src = open(os.path.join(FW, ten), encoding="utf-8").read()
+            tu |= set(re.findall(r'strcmp\(cmd, "([a-z0-9_]+)"\)', src))
+        self.assertEqual(tu - set(at.LENH_FW) - {"turn"}, set(at.LENH_THU))
+        self.assertEqual(set(at.LENH_THU) & set(at.LENH_FW), set())
+
+    def test_lenh_env_thu_gui_nguyen_van(self):
+        s = at.Seq(10)
+        for line in ("zero", "enc", "cal 1000", "sweep", "jog L", "scan start"):
+            self.assertEqual(at.translate(line, s), (line.encode() + b"\n", None))
+        self.assertEqual(s.v, 10)
 
     def test_khop_bang_khung_cua_firmware(self):
         src = open(os.path.join(FW, "protocol.cpp"), encoding="utf-8").read()

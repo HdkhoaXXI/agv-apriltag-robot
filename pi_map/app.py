@@ -28,6 +28,8 @@ import cho_pose
 import ctl_csv
 import tag_predict
 import huong_dan_nap
+import quet_tag
+import quyen_lai
 import xuat_phong
 import xac_nhan
 from gen_default import generate, write_default, APRILTAG_YAML, OUT as DEFAULT_OUT
@@ -36,13 +38,21 @@ if _PI_NAV not in sys.path:
     sys.path.append(_PI_NAV)
 import navconfig
 import tag_table
+import tag_wls
+import tin_tag
 import td_luu
 import tuong_phong
 import vi_tri_thuc
 
+# Lỗi NATIVE (OpenCV / detector AprilTag…) không để lại Traceback Python: 20/12/2026 15:18:47 agv-map chết SEGV
+# lúc bấm TAGOK, journal chỉ có "status=11/SEGV". Bật faulthandler để lần sau in được ngăn xếp của MỌI luồng
+# vào stderr (journalctl -u agv-map). Chỉ ghi log, không đổi hành vi.
+import faulthandler                                            # noqa: E402
+faulthandler.enable()
+
 app = Flask(__name__, static_folder="static", template_folder="templates")
 
-PHIEN_BAN_WEB = "2.2.6"                 # bản phía Pi (trang web); firmware vẫn theo FW_VERSION trong config.h
+PHIEN_BAN_WEB = "2.7.0"             # bản phía Pi (trang web); firmware vẫn theo FW_VERSION trong config.h
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"      # CSV lộ trình: data/<ngày>/
 log = logging.getLogger("pi_map")
 TAG_CFG = str(APRILTAG_YAML)            # bảng tag (thẻ "Tag"); test trỏ sang bản tạm
@@ -59,9 +69,9 @@ LIVE_HZ = 5.0                           # nhịp đẩy SSE / poll của trang
 V4L2 = None                             # v4l2mon.V4l2Monitor của Agvtag (tạo trong main / test)
 V4L2_NAP = None                         # file "đã nạp cấu hình camera" do Agvtag ghi; main() gắn khi chạy thật
 CTL = None                              # ctl_watch.Deadman (Pha 2); None = điều khiển TẮT (--sim, test)
+QUET = None                             # quet_tag.QuetTag (SCAN / TAGOK, 2.3.0); tạo trong start_ctl, test gắn bản giả
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 POSE_DIR = os.path.expanduser("~/agv_link")        # nơi localize ghi pose_last.json; start_ctl gắn theo esp.sock
-THONG_KE = None                         # vi_tri_thuc.ThongKe (tạo khi cần; luồng nền do main() bật)
 NGUON_POSE = ("tay", "camera", "ô", "đo thước")
 
 
@@ -394,6 +404,13 @@ def api_firmware():
                     "nguon": (d.get("source") or {}).get("config_h")})
 
 
+@app.route("/api/loc-nguong")
+def api_loc_nguong():
+    """NGƯỠNG KHOẢNG CÁCH của dịch vụ định vị (apriltag.yaml qua navconfig) – để trang tô lớp hiển thị
+    "Vùng định vị được". CHỈ ĐỌC: không mở camera, không gửi gì cho xe."""
+    return jsonify(tag_predict.nguong_khoang_cach())
+
+
 @app.route("/api/state")
 def api_state():
     return jsonify(agv_state.get_lock_state())
@@ -425,14 +442,7 @@ def canh_vung(pose):
                                        (d.get("grid") or {}).get("margin_mm", 200))
 
 
-# ---------------------------------------------------------------- khối "Vị trí thực tế"
-def _thong_ke():
-    global THONG_KE
-    if THONG_KE is None or THONG_KE.root != Path(DATA_DIR):
-        THONG_KE = vi_tri_thuc.ThongKe(DATA_DIR, TAG_CFG)
-    return THONG_KE
-
-
+# ---------------------------------------------------------------- hàng POSE: camera, lượt đo thước cuối
 def _odo_hien_tai():
     """(x_mm, y_mm, th_deg) odometry còn mới, hoặc None."""
     p = STATE.snapshot(0).get("pose")
@@ -443,50 +453,18 @@ def _odo_hien_tai():
 
 @app.route("/api/vitri")
 def api_vitri():
-    """Chỉ đọc: POSE camera mới nhất, tường của bản đồ đang dùng, thống kê sai số."""
+    """Chỉ đọc: POSE camera mới nhất (≤ 5 s), tường của bản đồ đang dùng, dòng đo thước cuối hôm nay."""
     wx, wy = vi_tri_thuc.place_log.goc_tuong(map_store.dang_dung()["tuong"])
     return jsonify({"camera": vi_tri_thuc.camera_moi(POSE_DIR), "tuong_x": wx, "tuong_y": wy,
-                    "rong": vi_tri_thuc.place_log.RONG_MM, "thong_ke": _thong_ke().lay()})
-
-
-@app.route("/api/vitri/thong-ke.csv")
-def api_vitri_csv():
-    return Response("\ufeff" + vi_tri_thuc.tk_csv(_thong_ke().lay()["dong"]), mimetype="text/csv",
-                    headers={"Content-Disposition": "attachment; filename=thong_ke_vi_tri.csv"})
-
-
-@app.route("/api/vitri/do", methods=["POST"])
-def api_vitri_do():
-    """Lưu một lượt đo thước vào data/<ngày>/vi_tri_thuc.csv (chỉ ghi file, không gửi gì tới xe)."""
-    if not ctl_ip_ok(request.remote_addr):
-        return _ctl_err("CAM_IP", "chi nhan tu 127.0.0.1 hoac Tailscale", 403)
-    d = request.get_json(silent=True) if request.is_json else None
-    if not isinstance(d, dict):
-        return _ctl_err("CAN_JSON", "can than JSON", 415)
-    if SIM_MODE:
-        return _ctl_err("TAT", "đang giả lập: không ghi số đo", 503)
-    try:
-        do = [float(d[k]) for k in vi_tri_thuc.place_log.DO]
-        huong = float(d["huong"])
-        if not all(math.isfinite(v) and 0 <= v <= 20000 for v in do) or not abs(huong) <= 180:
-            raise ValueError("số ngoài khoảng")
-        wall = vi_tri_thuc.place_log.goc_tuong(map_store.dang_dung()["tuong"])
-        row, canh = vi_tri_thuc.ghi(DATA_DIR, do, huong, wall, web=_odo_hien_tai(),
-                                    cam=vi_tri_thuc.camera_moi(POSE_DIR), luot=d.get("luot", ""),
-                                    ghi_chu=d.get("ghi_chu", ""))
-    except (KeyError, TypeError, ValueError) as e:
-        return _ctl_err("RANGE", f"số đo không hợp lệ: {e}", 400)
-    except OSError as e:
-        return _ctl_err("LOI_DIA", str(e), 500)
-    STATE.note_event(f"Đo thực tế: ({row['x_that']}, {row['y_that']}, {row['th_that']}°) – đã lưu")
-    return jsonify({"ok": True, "row": row, "canh": canh})
+                    "do_cuoi": vi_tri_thuc.do_cuoi(DATA_DIR)})
 
 
 @app.route("/api/live")
 def api_live():
     """Poll (dự phòng khi trình duyệt không dùng được SSE)."""
-    return jsonify(live_payload(request.args.get("trail_s", 20.0, type=float),
-                                ctl_allowed=ctl_ip_ok(request.remote_addr)))
+    allowed = ctl_ip_ok(request.remote_addr)
+    return jsonify(dict(live_payload(request.args.get("trail_s", 20.0, type=float), ctl_allowed=allowed),
+                        quyen=QUYEN.xem(_tab_xem()[0] if allowed else "", allowed)))
 
 
 @app.route("/api/live/cam")
@@ -500,11 +478,17 @@ def api_live_stream():
     """SSE 5 Hz – đẩy cùng dữ liệu với /api/live (đọc socket ở luồng riêng, không chặn)."""
     trail_s = request.args.get("trail_s", 20.0, type=float)
     allowed = ctl_ip_ok(request.remote_addr)
+    cid, trang = _tab_xem() if allowed else ("", "")
 
     def gen():
-        while True:
-            yield "data: " + json.dumps(live_payload(trail_s, ctl_allowed=allowed)) + "\n\n"
-            time.sleep(1.0 / LIVE_HZ)
+        QUYEN.mo_sse(cid, trang)
+        try:
+            while True:
+                yield "data: " + json.dumps(dict(live_payload(trail_s, ctl_allowed=allowed),
+                                                 quyen=QUYEN.xem(cid, allowed))) + "\n\n"
+                time.sleep(1.0 / LIVE_HZ)
+        finally:                                    # trình duyệt ngắt: máy chủ đóng generator này
+            QUYEN.dong_sse(cid, trang)
 
     return Response(gen(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -687,8 +671,299 @@ def ctl_route(fn):
             return _ctl_err("CAN_JSON", "can than JSON (Content-Type: application/json)", 415)
         if CTL is None:
             return _ctl_err("TAT", "dieu khien dang tat (gia lap hoac chua khoi tao)", 503)
-        return fn(body, str(body.get("cid") or "")[:64])
+        return _chay_lenh(fn, body)
     return wrap
+
+
+# ---------------------------------------------------------------- QUYỀN ĐIỀU KHIỂN (2.7.0, docs/KHOA_DIEU_KHIEN.md)
+# Một thời điểm chỉ MỘT tab được ra lệnh / sửa. Kiểm ở ĐÂY cho MỌI yêu cầu ghi dưới /api/ (mặc định là cần quyền);
+# chỉ các đường sau không cần. PAUSE / STOP: trình duyệt nào cũng bấm được. Terminal / Agvterm không đi qua web.
+KHONG_CAN_QUYEN = ("/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat")
+DAT_CHU = ("/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
+
+
+def _ghi_quyen(cau, xau):
+    log.warning("%s", cau)
+    STATE.note_event(cau, xau)
+
+
+def _chuyen_quyen(cid, tiep):
+    if CTL is not None:
+        _route().chuyen_chu(cid, quyen_lai.HAN_CAP_S if tiep else 0.0, tiep)
+
+
+def _noi_xong_quyen(cid):
+    """Trang của người vừa được cấp đã tải lại xong: tính là một lần liên lạc, rồi về luật mất nhịp thường."""
+    if CTL is not None:
+        _route().heartbeat(cid)
+        CTL.heartbeat(cid)
+        CTL.het_han_cap()
+
+
+def _bo_quyen():
+    if CTL is not None:
+        CTL.het_han_cap()
+
+
+QUYEN = quyen_lai.QuyenLai(ghi=_ghi_quyen, chuyen=_chuyen_quyen, noi_xong=_noi_xong_quyen, bo=_bo_quyen)
+
+
+def _tab_xem():
+    """(cid, trang) của tab mở luồng live (tham số trên đường dẫn)."""
+    return request.args.get("cid", "")[:64], request.args.get("trang", "")[:32]
+
+
+def _cid():
+    """cid của yêu cầu ghi: trường `cid` trong thân JSON, không có thì đầu đề X-Agv-Cid (quyen_id.js gắn)."""
+    body = request.get_json(silent=True) if request.is_json else None
+    v = body.get("cid") if isinstance(body, dict) else None
+    return str(v or request.headers.get("X-Agv-Cid") or "")[:64]
+
+
+def _khong_quyen():
+    n = QUYEN.xem()["nguoi_lai"]
+    return jsonify({"ok": False, "ma_loi": "KHONG_CO_QUYEN", "da_gui": False, "nguoi_lai": n,
+                    "info": f"{n['ten']} đang điều khiển, máy này chỉ xem" if n
+                    else "chưa có quyền – bấm Yêu cầu điều khiển"}), 423
+
+
+@app.before_request
+def _can_quyen():
+    p = request.path
+    if (request.method in ("GET", "HEAD", "OPTIONS") or not p.startswith("/api/") or p in KHONG_CAN_QUYEN
+            or p.startswith("/api/quyen/")):
+        return None
+    if not ctl_ip_ok(request.remote_addr):
+        return _ctl_err("CAM_IP", "chi nhan tu 127.0.0.1 hoac Tailscale", 403)
+    return None if QUYEN.giu(_cid()) else _khong_quyen()
+
+
+def _chay_lenh(fn, body):
+    """Chạy một API điều khiển. Lệnh đặt chủ cho xe thì không được xen với việc chuyển quyền."""
+    cid = _cid()
+    if request.path not in DAT_CHU:
+        return fn(body, cid)
+    with QUYEN.lenh(cid) as con:
+        return fn(body, cid) if con else _khong_quyen()
+
+
+def quyen_route(fn):
+    """Hàng rào của /api/quyen/*: IP → JSON → có cid."""
+    @functools.wraps(fn)
+    def wrap():
+        if not ctl_ip_ok(request.remote_addr):
+            return _ctl_err("CAM_IP", "chi nhan tu 127.0.0.1 hoac Tailscale", 403)
+        body = request.get_json(silent=True) if request.is_json else None
+        if not isinstance(body, dict):
+            return _ctl_err("CAN_JSON", "can than JSON (Content-Type: application/json)", 415)
+        cid = _cid()
+        if not cid:
+            return _ctl_err("RANGE", "thieu cid", 400)
+        return fn(body, cid, str(body.get("trang") or "")[:32])
+    return wrap
+
+
+def _quyen_reply(cid, **kw):
+    return jsonify(dict({"ok": True}, quyen=QUYEN.xem(cid), **kw))
+
+
+@app.route("/api/quyen/xin", methods=["POST"])
+@quyen_route
+def api_quyen_xin(body, cid, trang):
+    kq = QUYEN.xin(cid, body.get("ten"), request.remote_addr, trang)
+    if kq == "day":
+        return _ctl_err("DAY", "quá nhiều yêu cầu đang chờ", 429)
+    return _quyen_reply(cid, ket_qua=kq)
+
+
+@app.route("/api/quyen/thoi", methods=["POST"])
+@quyen_route
+def api_quyen_thoi(body, cid, trang):
+    QUYEN.thoi_xin(cid)
+    return _quyen_reply(cid)
+
+
+@app.route("/api/quyen/tra_loi", methods=["POST"])
+@quyen_route
+def api_quyen_tra_loi(body, cid, trang):
+    """Người đang giữ quyền cấp (`cap` = true) hoặc từ chối yêu cầu `id`."""
+    loi = QUYEN.tra_loi(cid, body.get("id"), body.get("cap") is True)
+    if loi == "KHONG_CO_QUYEN":
+        return _khong_quyen()
+    if loi:
+        return _ctl_err(loi, "yêu cầu này không còn", 409)
+    return _quyen_reply(cid)
+
+
+@app.route("/api/quyen/nha", methods=["POST"])
+@quyen_route
+def api_quyen_nha(body, cid, trang):
+    return _quyen_reply(cid) if QUYEN.nha(cid) else _khong_quyen()
+
+
+@app.route("/api/quyen/ten", methods=["POST"])
+@quyen_route
+def api_quyen_ten(body, cid, trang):
+    QUYEN.dat_ten(cid, body.get("ten"), request.remote_addr)
+    return _quyen_reply(cid)
+
+
+@app.route("/api/quyen/roi", methods=["POST"])
+@quyen_route
+def api_quyen_roi(body, cid, trang):
+    """Trang đang đóng (sendBeacon). Tính là lần liên lạc cuối: xe đang RUN thì PAUSE sau 3 s kể từ đây."""
+    giu = QUYEN.giu(cid)
+    QUYEN.roi(cid, trang)               # TRƯỚC nhịp cuối: hết ân hạn (người chờ nhận quyền) không muộn hơn hạn PAUSE
+    if giu and CTL is not None:
+        _route().heartbeat(cid)
+        CTL.heartbeat(cid)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/quyen/ep", methods=["POST"])
+def api_quyen_ep():
+    """Ép nhả quyền: CHỈ từ chính máy Pi (127.0.0.1). Có người chờ thì họ nhận như khi nhả tay. Không gửi gì tới xe."""
+    if request.remote_addr != "127.0.0.1":
+        return _ctl_err("CAM_IP", "chi nhan tu 127.0.0.1", 403)
+    if not request.is_json:
+        return _ctl_err("CAN_JSON", "can than JSON (Content-Type: application/json)", 415)
+    return jsonify({"ok": True, "da_nha": QUYEN.ep_nha()})
+
+
+# ---------------------------------------------------------------- SCAN / TAGOK (2.3.0)
+# Đang SCAN: máy chủ trả 409 cho mọi yêu cầu GHI trừ các đường sau (PAUSE / GO / STOP / TAGOK / nhịp sống / xem).
+SCAN_CHO_PHEP = ("/api/quyen/", "/api/quet/", "/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat", "/api/live/trail", "/api/track")
+# CHẾ ĐỘ QUÉT (2.4.2, chưa chạy SCAN): chỉ mục "Lộ trình dò tag" + STOP (dừng khẩn) + nhịp sống + xem.
+# 2.4.3: thêm /api/ctl/unlock – nút Mở khoá phải bấm được ngay trong chế độ quét, nếu không thì
+# điều kiện "Web đang khoá lệnh chạy" không bao giờ gỡ được và nút "Xác nhận SCAN" không bao giờ hiện.
+CHEDO_CHO_PHEP = ("/api/quyen/", "/api/quet/", "/api/ctl/stop", "/api/ctl/unlock", "/api/ctl/heartbeat",
+                  "/api/live/trail", "/api/track")
+CHEDO_LY_DO = "Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét"
+# Firmware QUÉT còn trên xe (không ở SCAN): chặn các đường chạy lộ trình thường.
+SCAN_CHAN_FW = ("/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
+
+
+@app.before_request
+def _khoa_dang_scan():
+    if QUET is None or request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    p = request.path
+    if QUET.dang_quet():
+        if not p.startswith(SCAN_CHO_PHEP):
+            return _ctl_err("DANG_SCAN", "Đang SCAN", 409)
+    elif QUET.che_do_quet():
+        if not p.startswith(CHEDO_CHO_PHEP):
+            return _ctl_err("CHE_DO_QUET", CHEDO_LY_DO, 409)
+    elif p in SCAN_CHAN_FW:
+        ly = QUET.chan_lo_trinh()
+        if ly:
+            return jsonify({"ok": False, "ma_loi": "FW_QUET", "info": ly, "da_gui": False,
+                            "nap_lai": QUET.nap_lai()}), 409
+    return None
+
+
+def _quet_ban_do():
+    d = map_store.dang_dung()
+    return {"file": d["file"], "name": d["name"], "khung": d["khung"], "tuong": d["tuong"]}
+
+
+def _quet_route(fn):
+    """Hàng rào chung của /api/quet/* (ghi): IP + JSON + QuetLoi -> JSON có mã lỗi."""
+    @functools.wraps(fn)
+    def wrap():
+        if not ctl_ip_ok(request.remote_addr):
+            return _ctl_err("CAM_IP", "chi nhan tu 127.0.0.1 hoac Tailscale", 403)
+        body = request.get_json(silent=True) if request.is_json else None
+        if not isinstance(body, dict):
+            return _ctl_err("CAN_JSON", "can than JSON (Content-Type: application/json)", 415)
+        if QUET is None:
+            return _ctl_err("TAT", "SCAN chua khoi tao", 503)
+        try:
+            kq = _chay_lenh(fn, body)
+            return kq if isinstance(kq, tuple) else jsonify({"ok": True, **kq})
+        except quet_tag.QuetLoi as e:
+            return jsonify({"ok": False, "ma_loi": e.ma_loi, "info": e.info, **e.them}), e.code
+    return wrap
+
+
+@app.route("/api/quet")
+def api_quet():
+    if QUET is None:
+        return jsonify({"ok": False, "ma_loi": "TAT", "info": "SCAN chua khoi tao"}), 503
+    return jsonify({"ok": True, **QUET.trang_thai()})
+
+
+@app.route("/api/quet/che_do", methods=["POST"])
+@_quet_route
+def api_quet_che_do(body, cid):
+    """Vào / ra CHẾ ĐỘ QUÉT (2.4.2). Trạng thái ở máy chủ nên tải lại trang / nhiều tab vẫn đúng."""
+    return QUET.dat_che_do(body.get("bat") is True)
+
+
+@app.route("/api/quet/xem_truoc", methods=["POST"])
+@_quet_route
+def api_quet_xem_truoc(body, cid):
+    return QUET.xem_truoc(body.get("ke_hoach"), bool(body.get("nhap")), body.get("o_canh"))
+
+
+@app.route("/api/quet/xac_nhan", methods=["POST"])
+@_quet_route
+def api_quet_xac_nhan(body, cid):
+    r = QUET.xac_nhan(body.get("ke_hoach"), bool(body.get("nhap")), body.get("tick") is True, body.get("ten_phong"),
+                      ghi_de=body.get("ghi_de") is True)
+    r.pop("ok", None)
+    return r
+
+
+@app.route("/api/quet/bat_dau", methods=["POST"])
+@_quet_route
+def api_quet_bat_dau(body, cid):
+    r = QUET.bat_dau(cid)
+    r.pop("ok", None)
+    return r
+
+
+@app.route("/api/quet/tiep", methods=["POST"])
+@_quet_route
+def api_quet_tiep(body, cid):
+    """Chạy tiếp sau PAUSE: gửi GO (firmware quét chuyển cho máy trạng thái quét). Chỉ khi đang SCAN."""
+    if not QUET.dang_quet():
+        raise quet_tag.QuetLoi("KHONG_SCAN", "Không có phiên SCAN đang mở.", 409)
+    res = CTL.execute("GO", cid)
+    return {"ok_xe": res["ok"], "ma_loi": res["ma_loi"], "da_gui": res["da_gui"]}
+
+
+@app.route("/api/quet/tagok", methods=["POST"])
+@_quet_route
+def api_quet_tagok(body, cid):
+    return {"ket_qua": QUET.tagok(body.get("da_doi") or [], body.get("force") is True,
+                                  neo=body.get("neo") or [])}
+
+
+@app.route("/api/quet/phan_tich", methods=["POST"])
+@_quet_route
+def api_quet_phan_tich(body, cid):
+    csv = body.get("csv")
+    if not isinstance(csv, str):
+        raise quet_tag.QuetLoi("SAI", "thieu csv", 400)
+    kq = QUET.phan_tich(csv, body.get("da_doi") or [], body.get("neo") or [])
+    kq["nap_lai"] = QUET.nap_lai()
+    QUET.ket_qua = kq
+    return {"ket_qua": kq}
+
+
+@app.route("/api/quet/csv")
+def api_quet_csv():
+    if not ctl_ip_ok(request.remote_addr) or QUET is None:
+        return _ctl_err("CAM_IP", "chi nhan tu 127.0.0.1 hoac Tailscale", 403)
+    try:
+        p = QUET._csv_hop_le(request.args.get("f", ""))
+    except quet_tag.QuetLoi as e:
+        return _ctl_err(e.ma_loi, e.info, e.code)
+    if not p.exists():
+        return _ctl_err("KHONG_CO", "chưa có dòng nào được ghi", 404)
+    return Response(p.read_bytes(), mimetype="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % p.name})
 
 
 # ---------------------------------------------------------------- người xác nhận trước lệnh chạy
@@ -922,10 +1197,14 @@ def api_ctl_unlock(body, cid):
 
 
 @app.route("/api/ctl/heartbeat", methods=["POST"])
-@ctl_route
-def api_ctl_heartbeat(body, cid):
+@quyen_route
+def api_ctl_heartbeat(body, cid, trang):
+    """Nhịp sống 1 s của tab ĐANG GIỮ QUYỀN; tab khác thì không tính (chủ cũ không giữ xe chạy được nữa)."""
+    giu = QUYEN.nhip(cid, trang)
+    if not giu or CTL is None:
+        return jsonify({"ok": True, "theo_doi": False, "giu_quyen": giu})
     _route().heartbeat(cid)
-    return jsonify({"ok": True, "theo_doi": CTL.heartbeat(cid)})
+    return jsonify({"ok": True, "theo_doi": CTL.heartbeat(cid), "giu_quyen": True})
 
 
 # Danh sách điểm đích (lưu ở máy chủ). Không lệnh nào tới ESP; hàng rào như các API điều khiển.
@@ -1154,6 +1433,47 @@ def _tags_payload():
     return d
 
 
+# ---------------------------------------------------------------- điểm tin cậy tag (2026-12-20)
+# CHỈ ĐỌC: `tag_tin.json` do agv-loc (localize.py) ghi cạnh esp.sock + kết quả TAGOK gần nhất trong bộ nhớ.
+# Không ghi file nào ở đây; việc ghi apriltag.yaml vẫn đi qua /api/tags/batch (sao lưu + hoàn tác + chờ nạp lại).
+
+def _tin_song():
+    """Trạng thái tin cậy agv-loc đang báo, hoặc None."""
+    try:
+        with open(os.path.join(POSE_DIR, tin_tag.TEP_TIN), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+@app.route("/api/tag_tin")
+def api_tag_tin():
+    """Xếp loại tin cậy từng tag + bảng đề xuất. Nguồn ưu tiên: lần khảo sát TAGOK gần nhất (quét cả phòng),
+    không có thì lấy trạng thái sống của agv-loc."""
+    song = _tin_song()
+    quet = (QUET.ket_qua or {}).get("tin_cay") if QUET is not None and QUET.ket_qua else None
+    goc, nguon = (quet, "quet") if quet else ((song or {}), "song" if song else "")
+    loai = {int(i): t.get("loai") for i, t in ((goc.get("tom_tat") or {}).get("tag") or {}).items()}
+    de_xuat = goc.get("de_xuat") or []
+    # Kho WLS cộng dồn (data/tag_wls.json, `pi_nav/tag_wls.py`) – CHỈ ĐỌC: qua cổng σ̂ / n thì số của nó thay
+    # số của riêng lần quét này, vì kho gồm cả số đo tay và mọi lần quét trước.
+    try:
+        cfg_tin = navconfig.load_config(TAG_CFG)
+        ng = tin_tag.nguong(cfg_tin.tin_tag)
+        uoc = tag_wls.uoc_luong(tag_wls.tai(str(DATA_DIR / tag_wls.TEP_KHO)), ng)
+        de_xuat = tag_wls.hop_de_xuat(de_xuat, uoc, ng, cfg_tin.room_mm(), tin_tag.tuong_gan_nhat, cfg_tin.tags)
+    except Exception as e:                                  # noqa: BLE001 – kho hỏng không được làm hỏng trang
+        log.warning("khong doc duoc kho WLS: %s", e)
+    for d in de_xuat:
+        if d.get("moi"):
+            loai.setdefault(int(d["id"]), "moi")
+    return jsonify({"ok": True, "nguon": nguon, "loai": {str(k): v for k, v in sorted(loai.items())},
+                    "de_xuat": de_xuat, "tom_tat": goc.get("tom_tat"),
+                    "t_song": (song or {}).get("t"), "co_song": song is not None,
+                    "duoc_sua": ctl_ip_ok(request.remote_addr)})
+
+
 @app.route("/api/tags")
 def api_tags():
     try:
@@ -1300,13 +1620,26 @@ def start_listener(sim=False, path=esp_listen.SOCK_PATH):
     return LISTENER
 
 
+def start_quet(link_dir=None):
+    """Dựng SCAN / TAGOK (chỉ nhớ trạng thái + ghi tệp; lệnh tới xe vẫn đi qua CTL). Gọi cả ở --sim (không có CTL)."""
+    global QUET
+    if QUET is None:
+        QUET = quet_tag.QuetTag(
+            STATE, lambda: CTL, map_store.USER_DIR, DATA_DIR, link_dir or os.path.expanduser("~/agv_link"),
+            _quet_ban_do, lambda: navconfig.load_config(TAG_CFG),
+            header_room=PHONG_FILE or xuat_phong.HEADER, camera_fn=PREDICTOR.camera)
+    return QUET
+
+
 def start_ctl(sim=False, path=esp_listen.SOCK_PATH):
     """Bật đường điều khiển. `--sim` KHÔNG BAO GIỜ có đường ghi."""
     global CTL, POSE_DIR
+    start_quet(os.path.dirname(path))
     if sim:
         CTL = None
     elif CTL is None:
         CTL = ctl_watch.Deadman(esp_ctl.EspCtl(path), STATE).start()
+        CTL.truoc_tick = lambda: QUYEN.xet()
         _route().attach_csv(ctl_csv.NhatKy(DATA_DIR))
         _route().attach_obstacles(hinh_chan)           # né chướng ngại (1.6.0)
         thu_muc = os.path.dirname(path)                # localize ghi pose_last.json cạnh esp.sock
@@ -1355,8 +1688,6 @@ def main():
     start_listener(sim=SIM_MODE)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(message)s")
     start_ctl(sim=SIM_MODE)
-    if not SIM_MODE:
-        _thong_ke().start()                            # thống kê "Vị trí thực tế" tính nền
     # Nạp trước cfg + file hiệu chuẩn cho bộ dự đoán tag (numpy / cv2 ~1 s) để lần vẽ đầu không chờ.
     threading.Thread(target=PREDICTOR.available, name="tag-warmup", daemon=True).start()
     print("Nguồn xe LIVE: " + ("giả lập (--sim)" if SIM_MODE

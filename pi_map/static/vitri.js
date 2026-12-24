@@ -1,12 +1,11 @@
-// Khối "Vị trí thực tế" (thẻ Điều khiển): đặt pose tay, đo thước, bảng thống kê sai số.
-// Đặt pose luôn qua xác nhận 2 bước tại chỗ rồi POST /api/ctl/pose; không tự gửi gì.
-// Ô x, y, θ của khung POSE và của khối này là MỘT bộ giá trị: ghi qua vttDien / vttDongBo.
-const VTT_CAP = [["vtt-x", "ctl-px"], ["vtt-y", "ctl-py"], ["vtt-th", "ctl-pth"]];
-let vttNguon = "tay";        // tay | camera | ô | đo thước
+// Hàng POSE của thẻ Điều khiển: "Lấy từ camera", "Từ lượt đo cuối", "Chọn ô" + θ nhanh, cảnh báo ngoài vùng ESP.
+// Chỉ ĐIỀN ba ô x, y, θ (ctl-px, ctl-py, ctl-pth); gửi `pose` vẫn là nút POSE + xác nhận 2 bước của ctl.js.
+// Đo thước + bảng sai số đã chuyển sang AGV Live, mục Hiệu chỉnh, Đo thực tế (2.3.5).
+const VTT_CAP = ["ctl-px", "ctl-py", "ctl-pth"];
+let vttNguon = "tay";        // tay | camera | ô | đo thước (gửi kèm lệnh pose để ghi sự kiện)
 let vttChoose = false;       // đang chờ bấm ô trên bản đồ
 let vttCam = null;           // POSE camera mới nhất (máy chủ)
-let vttKq = null;            // kết quả đo vừa lưu
-let vttCho = null;           // pose đang chờ xác nhận
+let vttDo = null;            // dòng đo thước mới nhất hôm nay (máy chủ)
 let vttLan = 0;
 
 function vttSo(id) {
@@ -14,97 +13,50 @@ function vttSo(id) {
     return s === "" ? NaN : Number(s.replace(",", "."));
 }
 
-function vttDatDuoc() {
-    return !ctlPoseWhy();                       // cùng luật khoá với nút POSE (ctl.js)
-}
-
 function vttRender() {
-    const duoc = vttDatDuoc();
-    $("vtt-dat").disabled = !duoc;
-    $("vtt-kq-dat").disabled = !duoc;
-    $("vtt-cam").disabled = !vttCam;
-    for (const id of ["vtt-chon", "ctl-pose-chon"]) $(id).setAttribute("aria-pressed", String(vttChoose));
-    if (!duoc && vttCho) vttBoXacNhan();
+    const khoa = !!ctlPoseWhy();                // cùng luật khoá với nút POSE (ctl.js)
+    $("ctl-pose-cam").disabled = !vttCam || khoa;
+    $("ctl-pose-do").disabled = !vttDo || khoa;
+    $("ctl-pose-chon").disabled = khoa;         // xe đang chạy: không chọn ô để đặt pose
+    if (khoa && vttChoose) vttChonDat(false);
+    $("ctl-pose-chon").setAttribute("aria-pressed", String(vttChoose));
 }
 
-// đổi giá trị ở bất kỳ đâu: câu hỏi xác nhận đang mở của cả hai khung không còn đúng
-function vttDoi() {
-    vttBoXacNhan();
+// đổi giá trị ở ba ô: câu hỏi xác nhận đang mở không còn đúng
+function vttDoi(chu) {
     ctlPoseBo();
-    ctlPoseMsg = "";
+    ctlPoseMsg = chu || "";
     ctlPoseRender();
 }
 
-function vttGhi(k, v) {
-    for (const id of VTT_CAP[k]) $(id).value = v;
-}
-
-function vttDien(x, y, th, nguon) {
-    [x, y, th].forEach((v, k) => vttGhi(k, v));
+function vttDien(x, y, th, nguon, chu) {
+    [x, y, th].forEach((v, k) => { $(VTT_CAP[k]).value = v; });
     vttNguon = nguon;
-    vttDoi();
-}
-
-// gõ tay ở một ô: chép sang ô cùng cặp
-function vttDongBo(k, id) {
-    const v = $(id).value;
-    for (const kia of VTT_CAP[k]) if (kia !== id) $(kia).value = v;
-    vttNguon = "tay";
-    vttDoi();
-}
-
-// "θ nhanh" (hai ô chọn, một giá trị)
-function vttGoc(id) {
-    const v = $(id).value;
-    for (const s of ["vtt-goc", "ctl-pose-goc"]) $(s).value = v;
-    vttGhi(2, v);
-    vttDoi();
-}
-
-function vttBaoChon(chu) {
-    $("vtt-msg").textContent = chu;
-    ctlPoseMsg = chu;
-    ctlPoseRender();
-}
-
-function vttBoXacNhan() {
-    vttCho = null;
-    $("vtt-xn").hidden = true;
-}
-
-// bước 1: đọc ba ô, hỏi lại ngay tại chỗ
-function vttHoi() {
-    const x = Math.round(vttSo("vtt-x")), y = Math.round(vttSo("vtt-y")), th = vttSo("vtt-th");
-    if (!isFinite(x) || !isFinite(y) || !(Math.abs(th) <= 180)) {
-        $("vtt-msg").textContent = "Nhập đủ x, y và θ (−180…180)";
-        return;
-    }
-    if (!vttDatDuoc()) return;
-    vttCho = { x_mm: x, y_mm: y, th_deg: Math.round(th * 10) / 10, nguon: vttNguon };
-    $("vtt-hoi").textContent = `Đặt (${x}, ${y}, ${vttCho.th_deg}°)?`;
-    $("vtt-xn").hidden = false;
-    $("vtt-msg").textContent = "";
-}
-
-// bước 2
-async function vttGui() {
-    const p = vttCho;
-    vttBoXacNhan();
-    if (!p || !vttDatDuoc()) return;
-    $("vtt-msg").textContent = "đang gửi…";
-    const j = await ctlPost("pose", p);
-    $("vtt-msg").textContent = j.ok ? "Đã đặt pose" : `Không đặt được: ${j.info || j.ma_loi}`;
+    vttDoi(chu);
 }
 
 function vttTuCam() {
-    if (vttCam) vttDien(vttCam.x_mm, vttCam.y_mm, vttCam.yaw_deg, "camera");
+    if (vttCam) vttDien(vttCam.x_mm, vttCam.y_mm, vttCam.yaw_deg, "camera",
+        `Camera: (${vttCam.x_mm}, ${vttCam.y_mm}, ${vttCam.yaw_deg}°) · tag ${vttCam.tags || "?"} – bấm POSE để đặt`);
+}
+
+function vttTuDo() {
+    if (!vttDo) return;
+    vttDien(vttDo.x_mm, vttDo.y_mm, vttDo.th_deg, "đo thước",
+        `Lượt đo ${vttDo.gio} (${vttDo.tep}): bấm POSE để đặt`);
+}
+
+// "θ nhanh": một giá trị, ghi vào ô θ
+function vttGoc() {
+    $(VTT_CAP[2]).value = $("ctl-pose-goc").value;
+    vttDoi();
 }
 
 function vttChonDat(on) {
     vttChoose = on;
     if (on && typeof ctlPickOn === "function" && ctlPickOn()) ctlPickSet(false);
-    if (on) vttBaoChon("Bấm một ô trên bản đồ");
-    for (const id of ["vtt-goc-hang", "ctl-pose-goc-hang"]) $(id).hidden = !on && vttNguon !== "ô";
+    $("ctl-pose-goc-hang").hidden = !on && vttNguon !== "ô";
+    vttDoi(on ? "Bấm một ô trên bản đồ" : "");
     vttRender();
 }
 
@@ -114,56 +66,12 @@ function vttPickDown(e) {
     const o = ctlInfo.o;
     const [mx, my] = canvasToMm(e.offsetX, e.offsetY);
     const i = Math.floor((mx - o.x0_mm) / o.cell_mm), j = Math.floor((my - o.y0_mm) / o.cell_mm);
-    vttDien(o.x0_mm + (i + .5) * o.cell_mm, o.y0_mm + (j + .5) * o.cell_mm, Number($("vtt-goc").value || 0), "ô");
+    vttDien(o.x0_mm + (i + .5) * o.cell_mm, o.y0_mm + (j + .5) * o.cell_mm, Number($("ctl-pose-goc").value || 0), "ô",
+        `Ô (${i}, ${j}): chọn θ rồi bấm POSE`);
     vttChonDat(false);
-    vttBaoChon(`Ô (${i}, ${j}): chọn θ rồi bấm Đặt hoặc POSE`);
+    ctlPoseMsg = `Ô (${i}, ${j}): chọn θ rồi bấm POSE`;
+    ctlPoseRender();
     return true;
-}
-
-async function vttLuu() {
-    const body = { luot: $("vtt-luot").value, huong: Number($("vtt-huong").value || 0), ghi_chu: $("vtt-ghi").value };
-    for (const k of ["Lx", "Ly", "Rx", "Ry"]) {
-        body[k] = vttSo("vtt-" + k);
-        if (!isFinite(body[k])) { $("vtt-kq").textContent = `Thiếu số ${k}`; return; }
-    }
-    let j;
-    try {
-        const r = await fetch("/api/vitri/do", { method: "POST", headers: { "Content-Type": "application/json" },
-                                                body: JSON.stringify(body) });
-        j = await r.json();
-    } catch (e) { j = { ok: false, info: "mất mạng" }; }
-    if (!j.ok) { $("vtt-kq").textContent = `Chưa lưu: ${j.info || j.ma_loi}`; return; }
-    vttKq = j.row;
-    $("vtt-kq").textContent = `Đã lưu: thật (${vttKq.x_that}, ${vttKq.y_that}, ${vttKq.th_that}°)`
-        + (j.canh.length ? " – " + j.canh.join("; ") : "");
-    $("vtt-kq-dat").hidden = false;
-    for (const k of ["Lx", "Ly", "Rx", "Ry"]) $("vtt-" + k).value = "";
-    vttLan = 0;
-    await vttTai();
-}
-
-function vttDatThucTe() {
-    if (!vttKq) return;
-    vttDien(vttKq.x_that, vttKq.y_that, vttKq.th_that, "đo thước");
-    vttHoi();
-}
-
-const VTT_NGUON = { odometry: "odo", camera: "cam" };
-
-function vttBang(tk) {
-    const o = v => v === "" || v === undefined ? "–" : v;
-    const mm = v => o(v) === "–" ? "–" : Math.round(v);          // bảng hẹp: mm làm tròn, CSV giữ số lẻ
-    const dong = (tk.dong || []).map(d => {
-        const nhom = d.nhom === "tất cả" ? "tất cả" : d.nhom === "tag" ? (d.gia_tri === "không rõ tag" ? d.gia_tri
-            : "tag " + d.gia_tri) : d.gia_tri;
-        return `<tr><td>${esc(nhom)} · ${VTT_NGUON[d.nguon]}</td><td>${d.vt_n || d.huong_n}</td>`
-            + `<td>${mm(d.vt_tb)}/${mm(d.vt_rms)}/${mm(d.vt_max)}</td>`
-            + `<td>${o(d.huong_tb)}/${o(d.huong_rms)}/${o(d.huong_max)}</td></tr>`;
-    });
-    $("vtt-tk").innerHTML = dong.length
-        ? "<tr><th>nhóm</th><th>n</th><th title='trung bình / RMS / lớn nhất'>mm</th>"
-          + "<th title='trung bình / RMS / lớn nhất'>độ</th></tr>" + dong.join("")
-        : "<tr><td>chưa có số đo</td></tr>";
 }
 
 async function vttTai() {
@@ -172,12 +80,15 @@ async function vttTai() {
     try {
         const j = await (await fetch("/api/vitri")).json();
         vttCam = j.camera;
-        $("vtt-cam-st").textContent = vttCam
-            ? `Camera: (${vttCam.x_mm}, ${vttCam.y_mm}, ${vttCam.yaw_deg}°) · tag ${vttCam.tags || "?"}`
-            : "Camera: không có POSE mới";
-        vttBang(j.thong_ke || {});
+        vttDo = j.do_cuoi || null;
     } catch (e) { /* mất mạng: giữ số cũ */ }
     vttRender();
+}
+
+// liên kết sang AGV Live (cổng 8083): host lấy từ địa chỉ đang mở, không ghi cứng IP
+function vttLien() {
+    const lien = $("vtt-lien");
+    if (lien && typeof location !== "undefined") lien.href = `${location.protocol}//${location.hostname}:8083/#hc`;
 }
 
 // ctl.js gọi mỗi khung live
@@ -191,15 +102,11 @@ function vttOnLive(d) {
 }
 
 (function () {
-    if (!$("vtt-dat")) return;
-    $("vtt-dat").addEventListener("click", vttHoi);
-    $("vtt-co").addEventListener("click", vttGui);
-    $("vtt-khong").addEventListener("click", vttBoXacNhan);
-    $("vtt-cam").addEventListener("click", vttTuCam);
-    $("vtt-chon").addEventListener("click", () => vttChonDat(!vttChoose));
-    $("ctl-pose-chon").addEventListener("click", () => vttChonDat(!vttChoose));
-    for (const id of ["vtt-goc", "ctl-pose-goc"]) $(id).addEventListener("change", () => vttGoc(id));
-    VTT_CAP.forEach((cap, k) => { for (const id of cap) $(id).addEventListener("input", () => vttDongBo(k, id)); });
-    $("vtt-luu").addEventListener("click", vttLuu);
-    $("vtt-kq-dat").addEventListener("click", vttDatThucTe);
+    if (!$("ctl-pose-cam")) return;
+    $("ctl-pose-cam").addEventListener("click", vttTuCam);
+    $("ctl-pose-do").addEventListener("click", vttTuDo);
+    $("ctl-pose-chon").addEventListener("click", () => { if (!ctlPoseWhy()) vttChonDat(!vttChoose); });
+    $("ctl-pose-goc").addEventListener("change", vttGoc);
+    for (const id of VTT_CAP) $(id).addEventListener("input", () => { vttNguon = "tay"; vttDoi(); });
+    vttLien();
 })();

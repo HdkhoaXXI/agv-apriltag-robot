@@ -1,7 +1,15 @@
 # -*- coding: utf-8 -*-
 """Vật cản tự phát hiện, mức A (2.0.0). Thuần Python: chỉ tính ô, không đọc / ghi tệp, không gửi gì.
 
-Nguồn (firmware): ``$EVT,PAUSE,TOF`` và ``$EVT,PAUSE,BUMP``; bên cản lấy từ ``$EVT,LIMIT,L|R`` gửi ngay trước đó.
+Nguồn (firmware): ``$EVT,PAUSE,TOF`` và ``$EVT,PAUSE,BUMP``; bên cản lấy từ ``$EVT,LIMIT,L|R[,<hướng>]``
+gửi ngay trước đó.
+
+**Khung xe 4 cản (2026-12-20).** Bốn công tắc ở 4 góc nhưng chỉ hai chân đọc (mắc song song từng bên:
+GPIO35 = trước trái // sau trái, GPIO21 = trước phải // sau phải), nên chân chỉ nói BÊN. Firmware suy
+TRƯỚC / SAU từ hướng chuyển động 200 ms trước lúc chạm và gửi kèm trường thứ hai ``F|B|CCW|CW|0``
+(``ESP32_AGV/include/bump_dir_core.h`` – bảng suy luận gốc). Ở đây chỉ *dùng lại* bảng đó để chọn ô vẽ:
+cản sau thì ô nằm SAU xe (θ + 180°), lệch trái / phải theo bên. Không rõ hướng → vẽ như bản cũ (ô trước
+mặt lệch bên), nhãn "cản ?".
 """
 import math
 
@@ -11,18 +19,46 @@ from lap_duong import tuong_phong            # pi_nav, lap_duong đã đặt sys
 TRUOC_MM = 250                                    # điểm tính "ô trước mặt": cách tâm trục theo hướng θ
 NET_MM = 1                                        # nét của hình ô tự động (check_shapes đòi > 0)
 _HUONG = ((1, 0), (0, 1), (-1, 0), (0, -1))       # +x, +y, −x, −y (ngược chiều kim đồng hồ)
+# (bên, hướng lúc chạm) -> góc xe. GIỐNG HỆT bumpSpotOf() của firmware; sửa một bên phải sửa cả hai.
+_GOC = {("L", "F"): "TT", ("R", "F"): "TP",
+        ("L", "B"): "ST", ("R", "B"): "SP",
+        ("L", "CCW"): "ST", ("R", "CCW"): "TP",   # quay trái: sau trái quét về sau, trước phải quét tới trước
+        ("L", "CW"): "TT", ("R", "CW"): "SP"}
+NHAN_GOC = {"TT": "cản TT", "TP": "cản TP", "ST": "cản ST", "SP": "cản SP"}
+
+
+def goc_can(ben, huong):
+    """("L"|"R", "F"|"B"|"CCW"|"CW"|"0"|None) -> "TT"|"TP"|"ST"|"SP"|None (None = không suy được)."""
+    return _GOC.get((ben, huong))
+
+
+def _ben_huong(ben):
+    """Chuẩn hoá tham số `ben`: dict {bên: hướng} (mới) hoặc set {bên} (bản cũ) -> (bên, hướng) | (None, None)."""
+    if isinstance(ben, dict):
+        d = ben
+    else:
+        d = {s: None for s in (ben or ())}
+    if len(d) != 1:
+        return None, None                      # không bên nào, hoặc chạm cả hai bên
+    s, h = next(iter(d.items()))
+    return (s, h) if s in ("L", "R") else (None, None)
 
 
 def o_va_nhan(why, ben, x_mm, y_mm, th_rad):
-    """-> (ô, nhãn). TOF: ô trước mặt. BUMP một bên: ô bên trái / phải của ô trước mặt; không rõ bên: ô trước mặt."""
+    """-> (ô, nhãn). TOF: ô trước mặt. BUMP: ô ở góc xe bị chạm (suy từ bên + hướng lúc chạm);
+    không rõ bên / chạm cả hai bên: ô trước mặt."""
     o = lap_duong.o_cua(x_mm + TRUOC_MM * math.cos(th_rad), y_mm + TRUOC_MM * math.sin(th_rad))
     if why == "TOF":
         return o, "ToF"
-    if ben not in ({"L"}, {"R"}):
+    s, huong = _ben_huong(ben)
+    if s is None:
         return o, "cản"
     k = int(round(th_rad / (math.pi / 2))) % 4
-    dx, dy = _HUONG[(k + (1 if ben == {"L"} else -1)) % 4]
-    return (o[0] + dx, o[1] + dy), "cản T" if ben == {"L"} else "cản P"
+    goc = goc_can(s, huong)
+    if goc in ("ST", "SP"):                    # cản SAU: điểm gốc nằm sau xe (θ + 180°)
+        o = lap_duong.o_cua(x_mm - TRUOC_MM * math.cos(th_rad), y_mm - TRUOC_MM * math.sin(th_rad))
+    dx, dy = _HUONG[(k + (1 if s == "L" else -1)) % 4]       # lệch sang bên của chính công tắc đó
+    return (o[0] + dx, o[1] + dy), NHAN_GOC.get(goc, "cản ?")
 
 
 def da_co(hinh, o):

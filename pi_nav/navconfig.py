@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 import yaml
 
+import tin_tag
 from geometry import Extrinsic
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,7 +62,12 @@ class NavConfig:
     send: dict
     tags: dict      # id -> Tag
     map: dict       # {'x': (min, max), 'y': (min, max), 'obstacles': [(x0, x1, y0, y1), ...]} (m)
+    tin_tag: dict = None        # ngưỡng điểm tin cậy tag (tin_tag.py); mặc định = tin_tag.NGUONG_MAC_DINH
     phong_xe: tuple = None      # (x0, x1, y0, y1) m: phòng NẠP KÈM mà xe đang báo ($EVT,ROOM); None = không
+
+    def room_mm(self):
+        """Biên PHÒNG THẬT theo mm, dạng tin_tag / tag_table dùng."""
+        return {k: (1000.0 * v[0], 1000.0 * v[1]) for k, v in self.map["room"].items()}
 
     def dat_phong_xe(self, ma, x_min_mm, x_max_mm, y_min_mm, y_max_mm):
         """Theo khung `$EVT,ROOM`. Mã "00000000" = firmware không nạp kèm phòng -> chỉ dùng map.x/y."""
@@ -140,7 +146,9 @@ _FILTER_DEFAULTS = {"max_hamming": 0, "min_margin": 30, "max_view_deg": 60, "max
                     "conf_ref_mm": 30.0, "conf_ref_deg": 2.0, "tag_disagree_mm": 200, "edge_warn_px": 20, "gate_mm": 300,
                     "gate_deg": 20,
                     "gate_speed_mm_s": 200, "gate_rate_deg_s": 60, "gate_accept_after": 3}
-_LIMIT_DEFAULTS = {"fps": 5, "rss_limit_mb": 400, "min_avail_mb": 200}
+# idle_period_s (18/12/2026): --send mà send() chắc chắn từ chối thì chỉ đọc 1 khung giữ ấm mỗi chừng này giây
+# (phải < --client-idle-stop 30 s của camlive; localize.py kẹp vào 1..25).
+_LIMIT_DEFAULTS = {"fps": 5, "rss_limit_mb": 400, "min_avail_mb": 200, "idle_period_s": 10}
 # min_conf: KHÔNG còn dùng để chặn gửi từ 1.7.0 (giữ khoá vì apriltag.yaml vẫn có).
 _SEND_DEFAULTS = {"sock": "~/agv_link/esp.sock", "max_hz": 2.0, "min_conf": 0.5,
                   "still_v_mm_s": 50, "still_w_mrad_s": 200}
@@ -246,7 +254,7 @@ def load_config(path=None):
         filters={**_FILTER_DEFAULTS, **(d.get("filters") or {})},
         limits={**_LIMIT_DEFAULTS, **(d.get("limits") or {})},
         send={**_SEND_DEFAULTS, **(d.get("send") or {})},
-        tags=tags, map=mp)
+        tags=tags, map=mp, tin_tag=tin_tag.nguong(d.get("tin_tag")))
 
 
 # --------------------------------------------------------------------------------------------- nạp lại bảng tag

@@ -4,7 +4,7 @@
 Bốn số đo Lx, Ly, Rx, Ry = khoảng cách (mm) từ mép NGOÀI lốp trái / phải (tại điểm chạm sàn) tới tường −x và
 tường −y của bản đồ đang dùng. Bánh trái = tâm + W/2·(−sinθ, cosθ); bánh phải = tâm − W/2·(−sinθ, cosθ).
 
-Chỉ đọc tệp của pi_map / pi_nav; chỉ ghi data/<ngày>/kiem_tag_6diem.csv và do_lo_trinh.csv.
+Chỉ đọc tệp của pi_map / pi_nav; chỉ ghi data/<ngày>/kiem_tag_6diem.csv, do_lo_trinh.csv, vi_tri_thuc.csv và do_tag_tai_cho.csv.
 Không chạm camera, không mở esp.sock.
 """
 import csv
@@ -30,14 +30,25 @@ RONG_MM = 192.0                 # bề rộng mép ngoài hai lốp
 LECH_BANH_MM = 10.0             # khoảng cách hai điểm đo lệch quá ngần này so với bề rộng -> cảnh báo
 POSE_MOI_S = 5.0                # POSE gửi trong ngần này giây -> "POSE", cũ hơn -> "NOFIX"
 DO = ("Lx", "Ly", "Rx", "Ry")
+TU_DO = "TUDO"                  # tên "điểm" của tab Tự do (không có kế hoạch)
 
-TEP = {"tag": "kiem_tag_6diem.csv", "moc": "do_lo_trinh.csv"}
+TEP = {"tag": "kiem_tag_6diem.csv", "moc": "do_lo_trinh.csv", "tudo": "vi_tri_thuc.csv",
+       "dotag": "do_tag_tai_cho.csv"}
 # header CŨ giữ nguyên thứ tự; cột mới chỉ thêm vào sau
 COT_CU = {
     "tag": "gio,tag,tuong,bang_doc_tuong_mm,cam_dat_x,cam_dat_y,cam_tinh_x,cam_tinh_y,yaw_tinh_deg,dist_m,"
            "ghi_chu".split(","),
     "moc": "gio,luot,moc,o_i,o_j,x_dich_mm,y_dich_mm,xoay_deg,x_thuoc_mm,y_thuoc_mm,huong_thuoc_deg,"
            "sai_vi_tri_mm,sai_huong_deg,pose_luc_toi,ghi_chu".split(","),
+    # "Tự do": không có điểm kế hoạch; cột cố định, không có cột mới
+    # "Đo tag tại chỗ" (do_tag.py): một dòng = một tag, trung vị N khung. Tên cột góc = check_pose.OBS_FIELDS.
+    "dotag": ("gio,diem,nguon_xe,x_xe_mm,y_xe_mm,th_xe_deg,Lx,Ly,Rx,Ry,tag_id,known,so_khung,margin,hamming,view_deg,"
+              "dist_m,rms_px,tl_u,tl_v,tr_u,tr_v,br_u,br_v,bl_u,bl_v,x_cam_mm,y_cam_mm,z_cam_mm,yaw_cam_deg,"
+              "x_bang_mm,y_bang_mm,z_bang_mm,yaw_bang_deg,d_doc_tuong_mm,d_vuong_goc_mm,dz_cam_mm,dyaw_deg,"
+              "z_thuoc_mm,doc_tuong_thuoc_mm,dz_thuoc_cam_mm,extrinsic_x,extrinsic_z,extrinsic_pitch,"
+              "ghi_chu").split(","),
+    "tudo": "gio,luot,huong_kh_deg,Lx,Ly,Rx,Ry,tuong_x,tuong_y,rong_banh_mm,kc_banh_mm,x_that,y_that,th_that,"
+            "x_web,y_web,th_web,cam_xe_x,cam_xe_y,cam_xe_yaw,tag_dung,dist_m,nguon_pose,ghi_chu".split(","),
 }
 _WEB = ["x_web", "y_web", "th_web", "nguon_pose", "tag_dung"]
 COT_MOI = {
@@ -45,11 +56,15 @@ COT_MOI = {
                                   "sai_huong_deg", "kc_banh_mm", "rong_banh_mm", "tuong_x", "tuong_y"] + _WEB,
     "moc": list(DO) + ["huong_kh_deg", "kc_banh_mm", "rong_banh_mm", "tuong_x", "tuong_y"] + _WEB
            + ["cam_x", "cam_y", "cam_yaw"],
+    "tudo": [],
+    "dotag": [],
 }
 
 
 def loai_diem(diem):
-    """"ID3" -> "tag"; "a" -> "moc"."""
+    """"ID3" -> "tag"; "a" -> "moc"; "TUDO" -> "tudo"."""
+    if diem == TU_DO:
+        return "tudo"
     return "tag" if str(diem).startswith("ID") else "moc"
 
 
@@ -151,7 +166,10 @@ def _cac_tep(root, loai):
 
 def _cua_diem(row, diem):
     """Dòng do trang này ghi (có số đo bánh) của điểm `diem`."""
-    ten = row.get("tag") if loai_diem(diem) == "tag" else row.get("moc")
+    loai = loai_diem(diem)
+    if loai == "tudo":
+        return bool(row.get("Lx"))
+    ten = row.get("tag") if loai == "tag" else row.get("moc")
     return ten == diem and bool(row.get("Lx"))
 
 

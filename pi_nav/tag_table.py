@@ -247,14 +247,39 @@ def _number(v, name, loi):
     return float(v)
 
 
+def la_dong_yaw(d):
+    """Dòng khai theo TOẠ ĐỘ CHÍNH XÁC + góc yaw (thay vì tên tường + toạ độ dọc tường).
+
+    Cần cho tag nằm trên tường BÊN TRONG phòng chữ L: chiếu nó lên mặt tường bao ngoài sẽ sai hàng trăm mm
+    (người dùng chốt 2026-12-20: "ghi đúng toạ độ thước, không chiếu lên mặt tường bao ngoài")."""
+    return d.get("kieu") == "yaw" or ("yaw_deg" in d and "x_mm" in d and "y_mm" in d)
+
+
 def make_row(d, doc):
-    """d = {id, tuong, doc_mm, z_mm, size_mm} -> dòng tag đã kiểm. `doc` = bảng KHÔNG gồm tag đang sửa."""
+    """d = {id, tuong, doc_mm, z_mm, size_mm} (đặt lên mặt tường bao) hoặc {id, kieu: "yaw", x_mm, y_mm,
+    yaw_deg, z_mm, size_mm} (toạ độ chính xác) -> dòng tag đã kiểm. `doc` = bảng KHÔNG gồm tag đang sửa."""
     loi = []
     tag_id = d.get("id")
     if isinstance(tag_id, bool) or not isinstance(tag_id, int) or not 0 <= tag_id <= TAG36H11_MAX:
         raise TagError(f"ID phải là số nguyên 0..{TAG36H11_MAX}")
     if any(int(t["id"]) == tag_id for t in doc.get("tags") or []):
         raise TagError(f"ID {tag_id} đã có trong bảng tag")
+    if la_dong_yaw(d):
+        x = _number(d.get("x_mm"), "x", loi)
+        y = _number(d.get("y_mm"), "y", loi)
+        yaw = _number(d.get("yaw_deg"), "yaw", loi)
+        z = _number(d.get("z_mm"), "z", loi)
+        size = _number(d.get("size_mm"), "size", loi)
+        if loi:
+            raise TagError(loi)
+        if not 0 < size <= SIZE_MAX_MM:
+            raise TagError(f"size phải trong 0..{SIZE_MAX_MM} mm")
+        if not size / 2 <= z <= Z_MAX_MM:
+            raise TagError(f"z phải trong {size / 2:g}..{Z_MAX_MM} mm (tâm tag so với sàn)")
+        row, loi, _ = build_tag_yaw(tag_id, x, y, yaw, z, size, doc)
+        if loi:
+            raise TagError(loi)
+        return {k: (int(v) if isinstance(v, float) and v.is_integer() else v) for k, v in row.items()}
     wall = d.get("tuong")
     if wall not in WALLS:
         raise TagError("chọn tường: +x, -x, +y hoặc -y")
@@ -424,9 +449,11 @@ def change(path, thao_tac, data, ver, log_path=None):
         return mo_ta
 
 
-def apply_batch(path, ops, ver, log_path=None):
+def apply_batch(path, ops, ver, log_path=None, ghi_chu=None):
     """Cả bản nháp của thẻ "Tag" (1.8.2): kiểm HẾT rồi mới ghi MỘT lần, một bậc hoàn tác.
-    ops = [{thao_tac: "them"|"sua"|"xoa", id, id_cu?, tuong, doc_mm, z_mm, size_mm}]. -> (mô tả, số thay đổi, huy())
+    ops = [{thao_tac: "them"|"sua"|"xoa", id, id_cu?, tuong, doc_mm, z_mm, size_mm}] hoặc dòng toạ độ chính
+    xác {kieu: "yaw", x_mm, y_mm, yaw_deg, ...}. `ghi_chu` = chú thích cuối dòng yaml (mặc định: sửa trên web).
+    -> (mô tả, số thay đổi, huy())
     `huy()` trả file về đúng bản trước lần ghi này (dùng khi dịch vụ không nạp được)."""
     if not isinstance(ops, list) or not ops or not all(isinstance(o, dict) for o in ops):
         raise TagError("không có thay đổi")
@@ -443,7 +470,7 @@ def apply_batch(path, ops, ver, log_path=None):
         nl = "\r\n" if "\r\n" in text else "\n"
         if lines and not lines[-1].endswith(("\n", "\r")):
             lines[-1] += nl
-        ghi_chu = time.strftime("sửa trên web %Y-%m-%d %H:%M")
+        ghi_chu = ghi_chu or time.strftime("sửa trên web %Y-%m-%d %H:%M")
         xoa, sua, them = [], {}, []
         for o in ops:
             kind = o.get("thao_tac")
@@ -459,8 +486,9 @@ def apply_batch(path, ops, ver, log_path=None):
                 raise TagError(f"ID {tid} có hai thay đổi trong bản nháp")
             if kind == "xoa":
                 xoa.append(tid)
-            elif old[tid]["tuong"] is None:
-                raise TagError(f"ID {tid} dán nghiêng / không sát tường – sửa tay, hoặc xoá rồi thêm lại")
+            elif old[tid]["tuong"] is None and not la_dong_yaw(o):
+                raise TagError(f"ID {tid} dán nghiêng / không sát tường – sửa bằng dòng toạ độ chính xác "
+                               f"(kieu: yaw), sửa tay, hoặc xoá rồi thêm lại")
             else:
                 sua[tid] = o
         keep = [t for t in doc.get("tags") or [] if int(t["id"]) not in sua and int(t["id"]) not in xoa]
@@ -471,8 +499,10 @@ def apply_batch(path, ops, ver, log_path=None):
             except TagError as e:
                 raise TagError([f"ID {o.get('id')}: {p}" for p in e.problems], e.ma)
             done.append(row)
-            line = yaml_line(row, o["tuong"], f"tường {o['tuong']}; {ghi_chu}") + nl
-            moi = _mo_ta(dict(row, tuong=o["tuong"]))
+            tuong_o = o.get("tuong")
+            chu = f"tường {tuong_o}; {ghi_chu}" if tuong_o else ghi_chu
+            line = yaml_line(row, tuong_o, chu) + nl
+            moi = _mo_ta(dict(row, tuong=tuong_o))
             if id_cu is None:
                 new_lines.append(line)
                 mo_ta.append("thêm " + moi)

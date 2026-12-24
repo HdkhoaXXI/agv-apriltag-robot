@@ -7,6 +7,7 @@ import tests                                          # noqa: F401, E402  (rào 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import map_store
+import quyen_thu
 
 
 class TestMapStore(unittest.TestCase):
@@ -115,7 +116,7 @@ class TestMapStore(unittest.TestCase):
         webapp.STATE.sta_now = lambda: sta or {"mode": "IDLE", "age_s": 0.1}
         webapp.CTL = None if route is None else object()
         webapp._route = lambda: type("R", (), {"snapshot": lambda self: route})()
-        return webapp.app.test_client()
+        return quyen_thu.may()
 
     def test_phong_api_cap_nhat_va_ban_dang_dung(self):
         import app as webapp

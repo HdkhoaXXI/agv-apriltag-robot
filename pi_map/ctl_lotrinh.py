@@ -691,7 +691,7 @@ class LoTrinh:
             return {"ok": False, "ma_loi": ma, "info": info, "da_gui": False}
         with self._gate:
             if self.watch.khoa:
-                return tu_choi("KHOA", "web đang khoá – bấm STOP đỏ để mở khoá")
+                return tu_choi("KHOA", "web đang khoá – bấm Mở khoá")
             sta = self.watch.state.sta_now()
             if sta["mode"] is None or sta["age_s"] > ctl_watch.STA_FRESH_S:
                 return tu_choi("STATE", "không rõ trạng thái xe")
@@ -735,7 +735,7 @@ class LoTrinh:
         if name == "PAUSE":
             self.note("Người dùng bấm PAUSE: " + ("ESP ACK" if res["ok"] else f"LỖI {res['ma_loi']}"), not res["ok"])
         elif name == "STOP":
-            self.note("Người dùng bấm RUN (gửi STOP): " + ("ESP ACK – web đã khoá lệnh" if res["ok"]
+            self.note("Người dùng gửi STOP: " + ("ESP ACK – web đã khoá lệnh" if res["ok"]
                       else f"LỖI {res['ma_loi']} – web CHƯA khoá"), not res["ok"])
         if name != "PAUSE" and is_nak(res):
             self.cancel(f"{name} bị NAK {res['ma_loi']}")
@@ -754,16 +754,16 @@ class LoTrinh:
         if d <= lap_duong.LECH_DOAN_MM:
             return None
         why = (f"xe lệch đoạn đang đi {d:.0f} mm (> {lap_duong.LECH_DOAN_MM} mm), đường cũ có thể cắt chướng ngại"
-               " – bấm RUN (STOP), POSE rồi Chạy mốc hiện tại")
+               " – bấm STOP, POSE rồi Chạy mốc hiện tại")
         self.note(f"TỪ CHỐI GO: {why}")
         self.cancel("GO bị từ chối: xe lệch đoạn đang đi")
         return {"ok": False, "ma_loi": "LECH", "info": why, "da_gui": False}
 
     def unlock(self):
-        """Người dùng bấm nút "STOP" đỏ: mở khoá lệnh của web, KHÔNG gửi gì."""
+        """Người dùng bấm nút "Mở khoá": mở khoá lệnh của web, KHÔNG gửi gì."""
         with self._gate:
             self.watch.khoa = False
-        self.note("Người dùng bấm STOP: mở khoá lệnh của web (không gửi gì)", False)
+        self.note("Người dùng bấm Mở khoá: mở khoá lệnh của web (không gửi gì)", False)
 
     def user_cancel(self, owner):
         """Nút "Huỷ lộ trình" → (đã huỷ?, trả lời PAUSE | None nếu không gửi).
@@ -795,6 +795,23 @@ class LoTrinh:
         if leg and (leg["t_ack"] is None or s["sta_t"] < leg["t_ack"] + STA_LAG_S):
             return True
         return s["mode"] == "RUN"
+
+    def chuyen_chu(self, moi, han_s=0.0, tiep=True):
+        """Quyền điều khiển sang trình duyệt `moi` (2.7.0): `moi` TIẾP NỐI lộ trình đang chạy và nhịp sống.
+
+        Giữ `_gate`: không chặng nào đang gửi dở mang chủ cũ. Không gửi gì tới xe."""
+        with self._gate:
+            with self._lk:
+                r = self._r
+                chay = bool(r and r["chay"])
+                if chay:
+                    r["owner"] = moi
+                    if tiep:
+                        r["last_hb"] = self._clock()
+                self.watch.chuyen_chu(moi, han_s, tiep)
+        if chay and tiep:
+            self.note("Lộ trình chuyển sang người điều khiển mới, chạy tiếp", False)
+        return chay
 
     def heartbeat(self, owner):
         with self._lk:
@@ -881,6 +898,7 @@ class LoTrinh:
 
     # ---------- vòng canh ----------
     def tick(self):
+        self.watch.xet_quyen()
         s = self.state.route_now()
         now = self._clock()
         with self._lk:
@@ -890,7 +908,7 @@ class LoTrinh:
             leg, rid = r["leg"], r["id"]
         self._ghi_vet()
         with self._lk:
-            lost = now - r["last_hb"] > ctl_watch.HB_TIMEOUT_S
+            lost = self.watch.mat_nhip(r["last_hb"])
         if lost:
             self.cancel("mất nhịp sống của trình duyệt")
             return

@@ -13,6 +13,7 @@ import test_cho_pose as goc          # ChoBase (+ hàng rào nohw)
 
 import tests  # noqa: F401, E402  (cô lập trạng thái máy thật)
 import app as webapp
+import quyen_thu
 import cho_pose
 import esp_ctl
 import tag_predict
@@ -81,13 +82,21 @@ class TestChonTag(unittest.TestCase):
         if not tp.available():
             self.skipTest("khong co numpy / cv2 / file hieu chuan")
         t = min(tp._cfg.tags.values(), key=lambda t: t.id)
-        # đứng trước tag 0,8 m theo pháp tuyến, quay lưng lại: phải tìm được góc quay gần 180°
-        x, y = (t.x + 0.8 * math.cos(t.yaw)) * 1000, (t.y + 0.8 * math.sin(t.yaw)) * 1000
-        sau = t.yaw * 1000
-        g = tp.quay_toi(int(t.id), x, y, sau)
-        self.assertIsNotNone(g)
-        self.assertGreater(abs(g), 2800)
-        self.assertEqual(tp.quay_toi(int(t.id), x, y, sau + g), 0)
+        # Đứng trước tag theo pháp tuyến, quay lưng lại: phải tìm được góc quay gần 180°.
+        # Cự ly KHÔNG viết cứng: tag chỉ lọt TRỌN khung trong một dải (quá gần thì tràn khung – với extrinsic
+        # 20/12 (z 0,310, pitch 0) thì 0,8 m đã là "một phần"), nên quét dải rồi lấy cự ly đầu tiên hợp lệ.
+        goc, cu_ly = None, None
+        for cm in range(80, 201, 10):
+            d = cm / 100.0
+            x, y = (t.x + d * math.cos(t.yaw)) * 1000, (t.y + d * math.sin(t.yaw)) * 1000
+            g = tp.quay_toi(int(t.id), x, y, t.yaw * 1000)
+            if g is not None:
+                goc, cu_ly = g, (x, y, d)
+                break
+        self.assertIsNotNone(goc, "khong cu ly nao trong 0,8..2,0 m thay tron tag ID%d" % t.id)
+        x, y, _ = cu_ly
+        self.assertGreater(abs(goc), 2800)
+        self.assertEqual(tp.quay_toi(int(t.id), x, y, t.yaw * 1000 + goc), 0)
 
 
 class QuetBase(goc.ChoBase):
@@ -326,7 +335,7 @@ class TestApiQuet(QuetBase):
         cu = webapp.CTL, webapp.CHO_FILE
         self.addCleanup(lambda: (setattr(webapp, "CTL", cu[0]), setattr(webapp, "CHO_FILE", cu[1])))
         webapp.CTL, webapp.CHO_FILE = self.watch, p
-        self.c = webapp.app.test_client()
+        self.c = quyen_thu.may()
 
     def post(self, bat, ip="127.0.0.1"):
         return self.c.post("/api/ctl/quet_tag", json={"cid": "w1", "bat": bat}, environ_base={"REMOTE_ADDR": ip})

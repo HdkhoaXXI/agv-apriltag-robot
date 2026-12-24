@@ -1,10 +1,10 @@
 "use strict";
 // ===== Thẻ "Điều khiển" (Pha 2): GOTO / GO / PAUSE / STOP; ô "Xoay" -> máy chủ gửi TURN trong lộ trình =====
 // Mỗi lệnh chỉ đi khi người dùng bấm nút; không tự gửi lại. Vùng chọn đích lấy từ máy chủ (live.ctl.o).
-// Nút RUN / STOP = KHOÁ LỆNH CỦA WEB, trạng thái do máy chủ giữ (live.ctl.khoa), mọi trình duyệt thấy chung:
-//   LAM "RUN"  = web đang cho ra lệnh; bấm -> gửi STOP; ESP ACK thì máy chủ khoá (không ACK: giữ RUN, bấm lại)
-//   ĐỎ  "STOP" = web đã khoá (GOTO / GO bị máy chủ từ chối); bấm -> chỉ mở khoá, KHÔNG gửi gì tới ESP
-// PAUSE luôn bấm được. KHÔNG liên quan cờ phiên `Agvrun` của agv-link; lệnh gõ terminal vẫn tới xe.
+// Nút "Mở khoá" / "Khoá lại" (#ctl-stop) = KHOÁ LỆNH CỦA WEB, trạng thái do máy chủ giữ (live.ctl.khoa), mọi trình duyệt thấy chung:
+//   LAM "Khoá lại" = web đang cho ra lệnh; bấm -> gửi STOP; ESP ACK thì máy chủ khoá (không ACK: vẫn mở, bấm lại)
+//   ĐỎ  "Mở khoá"  = web đã khoá (GOTO / GO bị máy chủ từ chối); bấm -> chỉ mở khoá, KHÔNG gửi gì tới ESP
+// PAUSE luôn bấm được (cặp PAUSE / STOP duy nhất: #noi-lenh, dưới bản đồ). KHÔNG liên quan cờ phiên `Agvrun` của agv-link; lệnh gõ terminal vẫn tới xe.
 
 let ctlInfo = null;          // d.ctl của khung live gần nhất
 let ctlLocked = true;
@@ -12,7 +12,6 @@ let ctlPicking = false;
 // ĐÚNG MỘT ô được đánh dấu: {cell: [i, j], mode: "chon" (chờ xác nhận) | "gui" (chờ ACK) | "chay", t0}
 let ctlMark = null;
 let ctlPose = null;          // tư thế xe gần nhất ($ODO) của khung live
-let ctlHbTimer = null;
 let ctlSta = null;           // $STA còn mới (null = chưa có / cũ)
 let ctlPaused = false;       // $STA (còn mới) báo PAUSE -> mới bấm được GO
 let ctlLoop = false;         // LOOP TOUR bật: "Chạy lộ trình" chạy lặp `ctl-vong` vòng, hoặc liên tục
@@ -40,7 +39,7 @@ function ctlGoNote() {
         const k = r.da_toi;
         chang = `\nTiếp tục chặng ${k ? ctlNhan(k - 1) : "xuất phát"} → ${ctlNhan(k)} của lộ trình.`;
     }
-    return `Xe đang PAUSE, lý do: ${ly}.${chang}` + (ctlLocked ? "\nBấm STOP đỏ để mở khoá trước." : "");
+    return `Xe đang PAUSE, lý do: ${ly}.${chang}` + (ctlLocked ? "\nBấm Mở khoá trước." : "");
 }
 
 // Lý do "danh sách / nút đang bận" khi máy chủ CHƯA chạy lộ trình nào ("" = không phải): trang đang chờ
@@ -65,21 +64,64 @@ function ctlMapKhacVe() {
     if ($("map-khac-chu").textContent !== t) $("map-khac-chu").textContent = t;
 }
 
-// "Chạy mốc hiện tại": "" = bấm được
+// Khoá mọi thao tác CHỈNH lộ trình khi xe / lộ trình đang chạy ("" = cho chỉnh).
+// Gồm cả lúc PAUSE giữa lộ trình: danh sách mốc phải giữ nguyên để còn chạy tiếp.
+// KHÔNG áp cho PAUSE / STOP / "Huỷ lộ trình", và không áp cho POSE / "Chạy mốc hiện tại"
+// (hai thứ đó theo luật riêng của ctlPoseWhy / ctlTiepWhy).
+function ctlBanWhy() {
+    if (ctlRunning()) return ctlPaused ? "Lộ trình đang dừng dở" : "Lộ trình đang chạy";
+    const m = ctlSta && ctlSta.mode;
+    // PAUSE mà máy chủ không còn lộ trình nào (đã "Huỷ lộ trình"): cho chỉnh lại danh sách
+    if (m && m !== "PAUSE" && ["IDLE", "READY", "DONE"].indexOf(m) < 0) return `Xe đang ${m}`;
+    return "";
+}
+
+// Tab này không giữ quyền điều khiển (quyen.js): chỉ xem, trừ PAUSE / STOP
+function ctlXemThoi() { return typeof quyenLai === "function" && !quyenLai(); }
+
+// Máy này chưa / không điều khiển được ("" = được), cùng điều kiện với ctlReady()
+function ctlMayWhy() {
+    if (!ctlInfo) return "chờ máy chủ";
+    if (!ctlInfo.bat) return "điều khiển đang tắt";
+    if (!ctlInfo.duoc_phep) return "máy này chỉ được xem";
+    return ctlXemThoi() ? "chưa có quyền điều khiển" : "";
+}
+
+// ctlBanWhy() viết nối sau "Khoá: "; đang chờ hộp hỏi phòng / chờ máy chủ thì nói đúng việc đó
+function ctlBanLy() {
+    const ban = ctlBanWhy();
+    return ban && (ctlChoLy() || ban[0].toLowerCase() + ban.slice(1));
+}
+
+// "Chạy từ mốc đầu": "" = bấm được. Chữ hiện nguyên văn ở dòng #ctl-run-ly ngay dưới nút.
+function ctlRunWhy() {
+    if (ctlMayWhy()) return "Khoá: " + ctlMayWhy();
+    if (ctlXemKhac()) return "Khoá: đang xem map khác";
+    if (ctlBanWhy()) return "Khoá: " + ctlBanLy();
+    if (ctlLocked) return "Khoá: bấm Mở khoá";
+    if (!ctlList.length) return "Khoá: chưa có mốc nào";
+    if (ctlChiMoPhong()) return "Khoá: " + ctlChiMoLy();
+    const k = ctlList.findIndex(ctlNgoai);
+    return k < 0 ? "" : `Khoá: mốc ${ctlNhan(k)} ngoài diện tích chạy`;
+}
+
+// "Chạy mốc hiện tại": "" = bấm được. Chữ hiện nguyên văn ở dòng #ctl-tiep-ly ngay dưới nút.
+// Lộ trình đang PAUSE là lúc nút này PHẢI bấm được, nên ctlBanWhy() chỉ tính ngoài trường hợp đó.
 function ctlTiepWhy() {
+    if (ctlXemThoi()) return "Khoá: " + ctlMayWhy();
     if (ctlChoLy()) return "Khoá: " + ctlChoLy();
     if (ctlXemKhac()) return "Khoá: đang xem map khác";
     const dung = ctlRunning() && ctlPaused;
-    if (dung && ctlInfo && ctlInfo.can_pose) return "Cần POSE trước";
+    if (dung && ctlInfo && ctlInfo.can_pose) return "Khoá: cần POSE trước";
     if (!dung) {
         const t = ctlInfo && ctlInfo.tien_do;
-        if (ctlRunning()) return "Lộ trình đang chạy";
-        if (!t) return "Chưa có chặng dừng";
-        if (!t.pose_ok) return "Cần POSE trước";
-        if (ctlChiMoPhong()) return ctlChiMoLy();
+        if (ctlBanWhy()) return "Khoá: " + ctlBanLy();
+        if (!t) return "Khoá: chưa có chặng dừng";
+        if (!t.pose_ok) return "Khoá: cần POSE trước";
+        if (ctlChiMoPhong()) return "Khoá: " + ctlChiMoLy();
     }
-    if (!ctlReady()) return "Khoá: chờ máy chủ";
-    return ctlLocked ? "Khoá: bấm STOP đỏ để mở khoá" : "";
+    if (ctlMayWhy()) return "Khoá: " + ctlMayWhy();
+    return ctlLocked ? "Khoá: bấm Mở khoá" : "";
 }
 
 function ctlTiep() {
@@ -264,16 +306,15 @@ function ctlProgress() {
     return { xong: r.da_toi, toi: r.chay ? r.da_toi : -1 };
 }
 
-const ctlCid = "w" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-
 const CTL_MA = {
     STATE: "xe không ở trạng thái cho phép (đang chạy, chưa định vị, chưa có đường…)",
     RANGE: "ngoài vùng cho phép", NOPATH: "không lập được đường", FULL: "đường quá dài",
     FAULT: "xe đang lỗi", TIMEOUT: "không thấy trả lời – KHÔNG RÕ ESP đã nhận chưa",
+    KHONG_CO_QUYEN: "máy này không giữ quyền điều khiển",
     LOI_SOCKET: "đứt kết nối esp.sock – KHÔNG RÕ ESP đã nhận chưa",
     KHONG_NOI: "không nối được agv-link, chưa gửi gì", CAM_IP: "máy này không được điều khiển",
     TAT: "điều khiển đang tắt", MANG: "không gọi được máy chủ pi_map",
-    KHOA: "web đang khoá lệnh (nút STOP đỏ)", LO_TRINH: "đang có lộ trình chạy", HUY: "lộ trình đã bị huỷ",
+    KHOA: "web đang khoá lệnh (bấm Mở khoá)", LO_TRINH: "đang có lộ trình chạy", HUY: "lộ trình đã bị huỷ",
     NOLOC: "xe chưa định vị", WALL: "quá sát biên để quay tại chỗ (< 350 mm)", BUMP: "đang chạm cản",
     BATT: "pin kiệt", TOF: "ToF còn thấy vật cản",
     CHAN: "chướng ngại: không chạy", LECH: "không gửi GO",
@@ -293,12 +334,12 @@ function ctlDraw() { if (typeof draw === "function") draw(); }
 let ctlPoseCho = null;       // pose đang chờ xác nhận
 let ctlPoseMsg = "";         // phản hồi lần gửi gần nhất
 
-// lý do khoá đặt pose (cả nút "Đặt" của khối Vị trí thực tế); "" = được
+// lý do khoá đặt pose (cả các nút điền ô của hàng POSE); "" = được
 function ctlPoseWhy() {
     if (!ctlInfo) return "Khoá: chờ trạng thái máy chủ";
     if (!ctlInfo.bat) return "Khoá: điều khiển đang tắt";
-    if (!ctlInfo.duoc_phep) return "Khoá: máy này chỉ được xem";
-    if (ctlLocked) return "Khoá: bấm STOP đỏ để mở khoá";
+    if (ctlMayWhy()) return "Khoá: " + ctlMayWhy();
+    if (ctlLocked) return "Khoá: bấm Mở khoá";
     if (!ctlSta) return "Khoá: chưa có trạng thái xe";
     if (ctlSta.mode === "RUN") return "Khoá: xe đang chạy";
     if (["IDLE", "DONE", "PAUSE"].indexOf(ctlSta.mode) < 0) return `Khoá: xe đang ${ctlSta.mode}`;
@@ -323,7 +364,7 @@ function ctlPoseHoi() {
         ctlPoseMsg = `Ngoài diện tích chạy (bao x ${kb.x_min_mm}…${kb.x_max_mm}, y ${kb.y_min_mm}…${kb.y_max_mm})`;
     else {
         ctlPoseMsg = "";
-        ctlPoseCho = { x_mm: x, y_mm: y, th_deg: Math.round(th * 10) / 10, nguon: "tay" };
+        ctlPoseCho = { x_mm: x, y_mm: y, th_deg: Math.round(th * 10) / 10, nguon: typeof vttNguon === "string" ? vttNguon : "tay" };
         $("ctl-pose-hoi").textContent = `Đặt pose (${x}, ${y}, ${ctlPoseCho.th_deg}°)?`;
         $("ctl-pose-xn").hidden = false;
     }
@@ -357,7 +398,7 @@ let ctlQuetRSua = false;                     // đang gõ dở: không ghi đè 
 function ctlQuetWhy() {
     if (!ctlInfo) return "Khoá: chờ trạng thái máy chủ";
     if (!ctlInfo.bat) return "Khoá: điều khiển đang tắt";
-    if (!ctlInfo.duoc_phep) return "Khoá: máy này chỉ được xem";
+    if (ctlMayWhy()) return "Khoá: " + ctlMayWhy();
     if (ctlRunning()) return "Khoá: đang chạy lộ trình";
     return "";
 }
@@ -401,8 +442,8 @@ let ctlChoMsg = "";
 function ctlChoWhy() {
     if (!ctlInfo) return "Khoá: chờ trạng thái máy chủ";
     if (!ctlInfo.bat) return "Khoá: điều khiển đang tắt";
-    if (!ctlInfo.duoc_phep) return "Khoá: máy này chỉ được xem";
-    if (ctlLocked) return "Khoá: bấm STOP đỏ để mở khoá";
+    if (ctlMayWhy()) return "Khoá: " + ctlMayWhy();
+    if (ctlLocked) return "Khoá: bấm Mở khoá";
     if (!ctlSta) return "Khoá: chưa có trạng thái xe";
     if (ctlSta.mode === "RUN") return "Khoá: xe đang chạy";
     return "";
@@ -451,29 +492,36 @@ function ctlRender() {
     const s = $("ctl-stop");
     s.disabled = !ready;
     s.className = ctlLocked ? "khoa" : "mo";
-    iconSet(s, ctlLocked ? "i-stop-locked" : "i-stop-open");
-    $("ctl-stop-text").textContent = ctlLocked ? "STOP" : "RUN";
-    s.title = ctlLocked ? "STOP: web đã khoá lệnh – bấm để cho chạy" : "RUN: bấm để gửi STOP và khoá lệnh của web";
+    iconSet(s, ctlLocked ? "i-lock" : "i-unlock");
+    $("ctl-stop-text").textContent = ctlLocked ? "Mở khoá" : "Khoá lại";
+    s.title = ctlLocked ? "Web đã khoá lệnh – bấm để cho chạy, không gửi gì tới xe" : "Gửi STOP tới xe và khoá lệnh của web";
     if (s.setAttribute) s.setAttribute("aria-label", s.title);
     $("ctl-lock").textContent = !ready ? "" : ctlLocked ? "Web khoá; terminal vẫn gửi được" : "Web mở; bấm để khoá";
     const tiep = ctlTiepWhy();
     $("ctl-tiep").disabled = !!tiep;
     $("ctl-tiep").title = tiep || (ctlPaused ? ctlGoNote() : "Chạy từ mốc đang dở tới hết");
+    $("ctl-tiep-ly").textContent = $("ctl-tiep-ly").title = tiep;
     $("ctl-td").textContent = $("ctl-td").title = ctlTdText();
     ctlPoseRender();
     ctlChoRender();
     ctlQuetRender();
-    $("ctl-pick").disabled = !ready || ctlLocked || ctlRunning();
-    $("ctl-pause").disabled = !ready;
+    const ban = ctlBanWhy();
+    $("ctl-ban").hidden = !ban;
+    $("ctl-ban").textContent = $("ctl-ban").title = ban
+        ? "Đang chạy – khoá chỉnh lộ trình (PAUSE/STOP/Huỷ vẫn dùng được)" : "";
+    $("ctl-pick").disabled = !ready || ctlLocked || !!ban;
+    $("ctl-pick").title = ban ? `Khoá: ${ban}` : "Bật rồi bấm ô để thêm mốc";
     $("noi-pause").disabled = !ready;
     $("noi-stop").disabled = !ready;
     ctlMapKhacVe();
-    $("ctl-run").disabled = !ready || ctlLocked || ctlRunning() || !ctlList.length
-        || ctlChiMoPhong() || ctlList.some(ctlNgoai) || !!ctlXemKhac();
-    $("ctl-run").title = ctlXemKhac() ? "Khoá: đang xem map khác" : "";
+    const run = ctlRunWhy();
+    $("ctl-run").disabled = !!run;
+    $("ctl-run").title = run || "Chạy cả lộ trình từ mốc đầu";
+    $("ctl-run-ly").textContent = $("ctl-run-ly").title = run;
     $("ctl-khung").hidden = !ctlChiMoPhong();
     if (ctlChiMoPhong()) $("ctl-khung").textContent = ctlChiMoLy();
-    $("ctl-clear").disabled = !ready || ctlRunning() || !ctlList.length;
+    $("ctl-clear").disabled = !ready || !!ban || !ctlList.length;
+    $("ctl-clear").title = ban ? `Khoá: ${ban}` : "";
     $("ctl-cancel").hidden = !ctlRunning();
     $("ctl-cancel").disabled = !ready;
     ctlRenderList();
@@ -488,7 +536,7 @@ function ctlRender() {
 
 function ctlListKey() {
     const ready = ctlReady();
-    return JSON.stringify([ctlList, ctlProgress(), ctlRunning(), ready, ready && !ctlLocked, !!ctlInfo,
+    return JSON.stringify([ctlList, ctlProgress(), ctlRunning(), ctlBanWhy(), ready, ready && !ctlLocked, !!ctlInfo,
                            ctlPlan && ctlPlan.o, ctlInfo && ctlInfo.o, ctlPaused, ctlRoute && ctlRoute.ngay, ctlInfo && ctlInfo.can_pose,
                            !!ctlXemKhac()]);
 }
@@ -496,7 +544,7 @@ function ctlListKey() {
 // trả về false nếu không đặt được (giá trị sai / đang chạy)
 function ctlSetTurn(k, text) {
     const c = ctlList[k];
-    if (!c || ctlRunning() || !ctlReady()) return false;
+    if (!c || ctlBanWhy() || !ctlReady()) return false;
     const x = String(text).trim() === "" ? 0 : Number(text);
     if (!Number.isInteger(x) || x < -CTL_XOAY_MAX || x > CTL_XOAY_MAX) {
         $("ctl-msg").textContent = `Góc xoay phải là số nguyên từ -${CTL_XOAY_MAX} đến ${CTL_XOAY_MAX}.`;
@@ -515,8 +563,8 @@ function ctlSetTurn(k, text) {
 
 // chỉ dựng lại khi đổi (khung live đến 5 Hz: dựng liên tục thì bấm nút trượt)
 function ctlRenderList() {
-    const p = ctlProgress(), run = ctlRunning(), ready = ctlReady(), di = ready && !ctlLocked && !ctlChiMoPhong()
-        && !ctlXemKhac();
+    const p = ctlProgress(), run = ctlRunning(), ready = ctlReady(), ban = ctlBanWhy();
+    const di = ready && !ctlLocked && !ctlChiMoPhong() && !ctlXemKhac() && !ban;
     const sig = ctlListKey();
     if (sig === ctlListSig) return;
     ctlListSig = sig;
@@ -538,7 +586,8 @@ function ctlRenderList() {
         const goc = document.createElement("input");
         goc.type = "number"; goc.min = String(-CTL_XOAY_MAX); goc.max = String(CTL_XOAY_MAX); goc.step = "1";
         goc.value = String(c.xoay || 0);
-        goc.disabled = run || !ready;
+        goc.disabled = !!ban || !ready;
+        if (ban) nhan.title = `Khoá: ${ban}`;
         nhan.appendChild(chu);
         nhan.appendChild(goc);
         li.appendChild(nhan);
@@ -555,7 +604,8 @@ function ctlRenderList() {
             li.appendChild(b);
         } else li.appendChild(document.createElement("span"));        // giữ cột "Đi ngay"
         const x = document.createElement("button");
-        x.type = "button"; x.textContent = "Xoá"; x.disabled = run || !ready;
+        x.type = "button"; x.textContent = "Xoá"; x.disabled = !!ban || !ready;
+        if (ban) x.title = `Khoá: ${ban}`;
         x.addEventListener("click", () => ctlRemove(k));
         li.appendChild(x);
         const canh = document.createElement("small");
@@ -660,6 +710,7 @@ function ctlStartWhy() {
         + `j ${o.j[0]}–${o.j[1]}). Dời xe vào trong vùng rồi thử lại.`;
 }
 
+// `j.bao` = câu viết sẵn cho người dùng: hiện NGUYÊN VĂN, không kèm tên lệnh / mã lỗi / giờ
 function ctlLog(ten, j) {
     let text = `${ten}: ` + (j.mo ? "OK" : j.ok
         ? "ACK" + (j.info ? " " + j.info : "")
@@ -667,11 +718,12 @@ function ctlLog(ten, j) {
     const them = !j.ok && j.ma_loi === "STATE" && ten.indexOf("GOTO") === 0 ? ctlStartWhy() : "";
     if (them) text += "\n" + them;
     if (!j.ok && (j.ma_loi === "CHAN" || j.ma_loi === "LECH") && j.info) text += "\n" + j.info;
+    if (j.bao) text = j.bao;
     ctlReplies.unshift({ t: Date.now(), text, bad: !j.ok });
     ctlReplies.length = Math.min(ctlReplies.length, 8);
     if (typeof renderEvents === "function") renderEvents();
     // trả lời nằm ở thẻ Sự kiện: lỗi thì nhắc ngay tại thẻ Điều khiển
-    if (!j.ok) $("ctl-msg").textContent = `${new Date().toLocaleTimeString()}  ${text}`;
+    if (!j.ok) $("ctl-msg").textContent = j.bao || `${new Date().toLocaleTimeString()}  ${text}`;
 }
 
 // Lệnh CHẠY bị máy chủ từ chối vì chưa xác nhận phòng: hỏi (phong.js), xác nhận thì gửi lại ĐÚNG lệnh đó một lần.
@@ -686,7 +738,7 @@ async function ctlPost(path, body, method) {
     ctlRender();                                 // ghi đúng lý do khoá trong lúc chờ
     const dung = await phXacNhan(j.xn);
     ctlChoXn--;
-    if (!dung) return { ok: false, ma_loi: "HUY", info: "chưa xác nhận phòng – không gửi" };
+    if (!dung) return { ok: false, ma_loi: "HUY", bao: "Đã huỷ: chưa xác nhận phòng" };
     const k = await ctlGui("xac_nhan", { phien: j.xn.phien });
     return k.ok ? ctlGui(path, body, method) : k;
 }
@@ -704,13 +756,7 @@ async function ctlGui(path, body, method) {
     }
 }
 
-// Nhịp sống 1 s: bắt đầu từ lúc trình duyệt này ra lệnh GOTO / GO / lộ trình. Đóng trang = hết nhịp.
-function ctlHeartbeatStart() {
-    if (!ctlHbTimer) ctlHbTimer = setInterval(() => { ctlPost("heartbeat"); }, 1000);
-}
-
 async function ctlSend(ten, path, body) {
-    if (path === "tiep" || path === "goto") ctlHeartbeatStart();
     $("ctl-msg").textContent = `đang gửi ${ten}…`;
     const j = await ctlPost(path, body);
     $("ctl-msg").textContent = "";
@@ -780,7 +826,7 @@ function ctlListChanged() {
 
 // trả về "" nếu thêm được, ngược lại lý do
 function ctlAdd(i, j) {
-    if (ctlRunning()) return (ctlChoLy() || "đang chạy lộ trình") + ": danh sách bị khoá";
+    if (ctlBanWhy()) return (ctlChoLy() || ctlBanWhy().toLowerCase()) + ": danh sách bị khoá";
     if (ctlList.length >= CTL_MAX_DIEM) return `đã đủ ${CTL_MAX_DIEM} điểm`;
     if (ctlList.length && ctlCung(ctlList[ctlList.length - 1], { i, j })) return `ô (${i}, ${j}) trùng điểm liền trước`;
     if (ctlBiChan(i, j)) return `ô (${i}, ${j}) nằm trong vùng chướng ngại chặn: không thêm mốc`;
@@ -791,7 +837,7 @@ function ctlAdd(i, j) {
 }
 
 function ctlRemove(k) {
-    if (ctlRunning() || !ctlReady() || !ctlList[k]) return;
+    if (ctlBanWhy() || !ctlReady() || !ctlList[k]) return;
     ctlConfirmClose();
     ctlEdit("DELETE", { k, o: ctlList[k] });
     ctlList.splice(k, 1);
@@ -818,7 +864,7 @@ function ctlPickDown(e) {
 // "Đi ngay": GOTO đơn, vẫn phải xác nhận
 function ctlGoNow(k) {
     const c = ctlList[k];
-    if (!c || ctlRunning() || !ctlReady() || ctlLocked || ctlXemKhac()) return;
+    if (!c || ctlBanWhy() || !ctlReady() || ctlLocked || ctlXemKhac()) return;
     ctlPickSet(false);
     let cls = "duoi";
     if (typeof view !== "undefined") {
@@ -828,7 +874,6 @@ function ctlGoNow(k) {
     ctlAsk(`Đi tới điểm ${ctlNhan(k)}, ô (${c.i}, ${c.j})?`, "Gửi GOTO", cls, async () => {
         const m = ctlMark = { cell: [c.i, c.j], mode: "gui", t0: Date.now() };
         ctlDraw();
-        ctlHeartbeatStart();
         $("ctl-msg").textContent = "đang gửi…";
         const j = await ctlPost("goto", { i: c.i, j: c.j });
         $("ctl-msg").textContent = "";
@@ -850,7 +895,7 @@ function ctlGoNow(k) {
 }
 
 function ctlRunRoute() {
-    if (!ctlList.length || ctlRunning() || !ctlReady() || ctlLocked || ctlXemKhac()) return;
+    if (!ctlList.length || ctlBanWhy() || !ctlReady() || ctlLocked || ctlXemKhac()) return;
     ctlPickSet(false);
     const trung = ctlList.findIndex((c, k) => k && ctlCung(c, ctlList[k - 1]));
     if (trung > 0) {                             // chỉ xảy ra sau khi xoá điểm ở giữa
@@ -875,7 +920,6 @@ function ctlRunRoute() {
 async function ctlSendRoute(diem, soVong) {
     ctlRouteSent = true;                         // khoá nút ngay: bấm hai lần không gửi hai lộ trình
     ctlMark = null;
-    ctlHeartbeatStart();
     ctlRender();
     const j = await ctlPost("route", { diem, so_vong: soVong });
     ctlRouteSent = false;
@@ -969,7 +1013,7 @@ $("ctl-stop").addEventListener("click", async () => {
     if (!ctlReady()) return;
     if (ctlLocked) {
         const j = await ctlPost("unlock");
-        ctlLog("STOP → mở khoá web (không gửi gì tới xe)", j.ok ? { ok: true, mo: true } : j);
+        ctlLog("Mở khoá web (không gửi gì tới xe)", j.ok ? { ok: true, mo: true } : j);
         if (j.ok) ctlSetLock(false);
         ctlRender();
         return;
@@ -980,14 +1024,14 @@ $("ctl-stop").addEventListener("click", async () => {
 // gửi STOP; ESP ACK thì máy chủ khoá web. -> true nếu được xác nhận
 async function ctlStop() {
     ctlPickSet(false);
-    const j = await ctlSend("RUN → STOP", "stop");
+    const j = await ctlSend("STOP", "stop");
     if (j.ok) { ctlSetLock(true); ctlMark = null; ctlDraw(); }
     else $("ctl-msg").textContent = "STOP KHÔNG được xác nhận, web CHƯA khoá – bấm lại, hoặc ngắt công tắc pin.";
     ctlRender();
     return j.ok;
 }
 
-// Màn hẹp: PAUSE / STOP cố định ngoài ngăn kéo. STOP ở đây LUÔN gửi STOP (kể cả khi web đang khoá, không mở khoá).
+// PAUSE / STOP cố định ngoài ngăn kéo: cặp DUY NHẤT của trang, hiện ở mọi độ rộng. STOP ở đây LUÔN gửi STOP (kể cả khi web đang khoá, không mở khoá).
 // Ngăn kéo có thể đang đóng nên lỗi phải hiện cả ở dòng thông báo trên bản đồ.
 function ctlNoiBao(ok, ten) {
     if (typeof phBao !== "function") return;
@@ -1026,7 +1070,6 @@ $("ctl-quet-r").addEventListener("input", () => { ctlQuetRSua = true; ctlQuetMsg
 $("ctl-cho-dat").addEventListener("click", () => ctlChoGui(vttSo("ctl-cho")));
 $("ctl-cho-md").addEventListener("click", () => ctlChoGui(null));
 $("ctl-cho").addEventListener("input", () => { ctlChoMsg = ""; ctlChoRender(); });
-$("ctl-pause").addEventListener("click", () => { if (ctlReady()) ctlSend("PAUSE", "pause"); });
 $("ctl-pick").addEventListener("click", () => {
     if (!ctlReady() || ctlLocked || ctlRunning()) return;
     ctlPickSet(!ctlPicking);
@@ -1044,7 +1087,7 @@ $("ctl-yes").addEventListener("click", () => {
 });
 $("ctl-run").addEventListener("click", ctlRunRoute);
 $("ctl-clear").addEventListener("click", () => {
-    if (ctlRunning() || !ctlReady()) return;
+    if (ctlBanWhy() || !ctlReady()) return;
     ctlConfirmClose();
     ctlEdit("DELETE", { tat_ca: true });
     ctlList = [];

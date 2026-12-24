@@ -199,6 +199,16 @@ class TestXacNhan(Base):
         self.assertEqual(self.lenh(), ["/api/ctl/goto"])
         self.assertEqual(self.j("__kq.ma_loi"), "HUY")
 
+    def test_huy_thi_trang_bao_dung_cau(self):
+        """Bấm thật "Huỷ" sau "Chạy từ mốc đầu": dòng báo + thẻ Sự kiện ĐÚNG câu, không kèm tên lệnh / mã lỗi."""
+        self.c.eval("__bam(1);")
+        self.tra("/api/ctl/route", {"ok": False, "ma_loi": "CHUA_XN", "xn": self.XN})
+        self.c.eval("ctlOnLive({ ctl: { bat: true, duoc_phep: true, khoa: false,"
+                    " o: { o_lap: [], i: [1, 9], j: [1, 6] } } }); ctlSendRoute([{i: 1, j: 1}], 1); 0")
+        self.c.eval("__bam(1); 0")
+        self.assertEqual(self.j('[__el("ctl-msg").textContent, ctlReplies[0].text]'),
+                         ["Đã huỷ: chưa xác nhận phòng"] * 2)
+
     def test_pause_di_thang_va_dong_cau_hoi(self):
         self.c.eval("ctlPost('pause'); 0")
         self.assertEqual(self.lenh(), ["/api/ctl/goto", "/api/ctl/pause"])

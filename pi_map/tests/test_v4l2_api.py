@@ -23,6 +23,7 @@ PI_MAP = os.path.dirname(HERE)
 sys.path.insert(0, PI_MAP)
 
 import app as webapp
+import quyen_thu
 import live_state
 import v4l2_cfg
 
@@ -56,7 +57,7 @@ class TestApiV4l2(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         webapp.app.config["TESTING"] = True
-        cls.cli = webapp.app.test_client()
+        cls.cli = quyen_thu.may()
 
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="agvmap_v4l2_test_")
@@ -181,21 +182,23 @@ class TestApiV4l2(unittest.TestCase):
         webapp.STATE.sta_now = lambda: {"mode": "RUN", "age_s": 0.2}
         self.assertEqual(webapp.v4l2_lock(), "xe đang chạy (RUN)")
 
-    def test_bo_ghi_chu_va_phuc_vu_file_dung_chung(self):
-        html = self.cli.get("/").get_data(as_text=True)
-        the = html[html.index('data-panel="v4l2" hidden>'):html.index("<!-- Điều khiển -->")]
-        self.assertNotIn('class="mut small"', the)
-        self.assertNotIn("nguon = pi_map", the)
+    def test_van_phuc_vu_file_dung_chung(self):
+        """2.5.3: AGV Map không nạp `v4l2panel.*` nữa, nhưng route `/static_chung/` GIỮ NGUYÊN
+        (web hiệu chuẩn cổng 5000 dùng chung) và vẫn chỉ phục vụ đúng danh sách trắng."""
         for ten in ("v4l2panel.js", "v4l2panel.css"):
             r = self.cli.get("/static_chung/" + ten)
             self.assertEqual(r.status_code, 200, ten)
             r.close()
         self.assertEqual(self.cli.get("/static_chung/tagview.js").status_code, 404)
 
-    def test_trang_co_the_v4l2_trong_ngan_keo(self):
+    def test_trang_khong_con_the_v4l2(self):
+        """Thẻ "Camera V4L2" đã BỎ ở 2.5.3 – không còn nút ray, không còn bảng, không nạp v4l2panel.*.
+        Ngăn kéo và các nút khung nhìn phải còn nguyên."""
         html = self.cli.get("/").get_data(as_text=True)
-        for tu in ("v4l2-save", "v4l2-load", "v4l2-list", "v4l2-confirm", "rail-btn", "drawer",
-                   "btn-follow", "btn-home", "btn-center", "viewmath.js", "ui.js"):
+        for tu in ('data-panel="v4l2"', "v4l2-save", "v4l2-load", "v4l2-list", "v4l2-confirm",
+                   "v4l2-ctrls", "v4l2panel.js", "v4l2panel.css", "Camera V4L2"):
+            self.assertNotIn(tu, html, tu)
+        for tu in ("rail-btn", "drawer", "btn-follow", "btn-home", "btn-center", "viewmath.js", "ui.js"):
             self.assertIn(tu, html, tu)
 
 

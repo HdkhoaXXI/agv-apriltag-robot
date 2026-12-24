@@ -29,11 +29,45 @@ class TestO(unittest.TestCase):
         for deg, o in ((0, (6, 3)), (90, (5, 4)), (180, (4, 3)), (-90, (5, 2))):
             self.assertEqual(V.o_va_nhan("TOF", set(), self.X, self.Y, math.radians(deg)), (o, "ToF"), deg)
 
-    def test_can_trai_phai_va_khong_phan_biet(self):
+    def test_khong_ro_huong_thi_ve_nhu_ban_cu(self):
+        """Firmware cũ (không có trường hướng) hoặc chạm lúc đứng yên: ô trước mặt lệch bên, nhãn "cản ?"."""
         f = lambda ben, deg=0: V.o_va_nhan("BUMP", ben, self.X, self.Y, math.radians(deg))
-        self.assertEqual((f({"L"}), f({"R"})), (((6, 4), "cản T"), ((6, 2), "cản P")))
-        self.assertEqual((f({"L"}, 90), f({"R"}, 90)), (((4, 4), "cản T"), ((6, 4), "cản P")))
+        self.assertEqual((f({"L"}), f({"R"})), (((6, 4), "cản ?"), ((6, 2), "cản ?")))
+        self.assertEqual((f({"L": None}), f({"R": "0"})), (((6, 4), "cản ?"), ((6, 2), "cản ?")))
+        self.assertEqual((f({"L"}, 90), f({"R"}, 90)), (((4, 4), "cản ?"), ((6, 4), "cản ?")))
+
+    def test_cham_ca_hai_ben_hoac_khong_ben_nao(self):
+        f = lambda ben: V.o_va_nhan("BUMP", ben, self.X, self.Y, 0.0)
         self.assertEqual((f({"L", "R"}), f(set())), (((6, 3), "cản"), ((6, 3), "cản")))
+        self.assertEqual(f({"L": "F", "R": "F"}), ((6, 3), "cản"))
+
+    # Bảng chốt 2026-12-20 (giống hệt bumpSpotOf() của firmware, ESP32_AGV/include/bump_dir_core.h)
+    GOC = {("L", "F"): "TT", ("R", "F"): "TP", ("L", "B"): "ST", ("R", "B"): "SP",
+           ("L", "CCW"): "ST", ("R", "CCW"): "TP", ("L", "CW"): "TT", ("R", "CW"): "SP",
+           ("L", "0"): None, ("R", "0"): None}
+
+    def test_bang_2_ben_x_5_huong_x_4_theta(self):
+        """Ô vẽ tính ĐỘC LẬP: góc trước -> điểm trước mũi, góc sau -> điểm sau đuôi; lệch sang bên của
+        chính công tắc đó. 2 bên × 5 hướng × 4 hướng xe = 40 trường hợp."""
+        for deg in (0, 90, 180, 270):
+            th = math.radians(deg)
+            trai = (round(-math.sin(th)), round(math.cos(th)))     # véc-tơ "sang trái xe" theo ô
+            for (ben, huong), goc in self.GOC.items():
+                dau = -1 if goc in ("ST", "SP") else +1            # cản sau: điểm gốc nằm sau xe
+                bx = self.X + dau * V.TRUOC_MM * math.cos(th)
+                by = self.Y + dau * V.TRUOC_MM * math.sin(th)
+                i, j = L.o_cua(bx, by)
+                k = 1 if ben == "L" else -1
+                cho = (i + k * trai[0], j + k * trai[1])
+                nhan = "cản " + goc if goc else "cản ?"
+                self.assertEqual(V.o_va_nhan("BUMP", {ben: huong}, self.X, self.Y, th), (cho, nhan),
+                                 (deg, ben, huong))
+
+    def test_goc_can_khop_bang(self):
+        for (ben, huong), goc in self.GOC.items():
+            self.assertEqual(V.goc_can(ben, huong), goc, (ben, huong))
+        self.assertIsNone(V.goc_can("L", None))
+        self.assertIsNone(V.goc_can("X", "F"))
 
 
 class TestSuKienEsp(unittest.TestCase):
@@ -50,9 +84,10 @@ class TestSuKienEsp(unittest.TestCase):
         self.s.apply(evt("TOF_FAIL"))
         self.assertEqual(self.got, [])
         self.s.apply(evt("PAUSE", why="TOF", path_idx=0))
-        self.s.apply(evt("LIMIT", side="L"))
+        self.s.apply(evt("LIMIT", side="L", dir="F"))
         self.s.apply(evt("PAUSE", why="BUMP", path_idx=0))
-        self.assertEqual([(d["why"], d["ben"]) for d in self.got], [("TOF", set()), ("BUMP", {"L"})])
+        # `ben` nay la dict {ben: huong luc cham} (truoc 2026-12-20 la set cac ben)
+        self.assertEqual([(d["why"], d["ben"]) for d in self.got], [("TOF", {}), ("BUMP", {"L": "F"})])
         self.assertEqual(self.got[0]["pose"], (115, 125, 0.0))
 
     def test_can_cham_luc_khong_chay_khong_them_o_va_ben_cu_bi_bo(self):
@@ -61,7 +96,7 @@ class TestSuKienEsp(unittest.TestCase):
         self.t[0] += 5
         self.s.apply({"kind": "ODO", "x_mm": 115, "y_mm": 125, "th_mrad": 0})
         self.s.apply(evt("PAUSE", why="BUMP", path_idx=0))
-        self.assertEqual(self.got[0]["ben"], set())
+        self.assertEqual(self.got[0]["ben"], {})
 
 
 class TestThemO(unittest.TestCase):

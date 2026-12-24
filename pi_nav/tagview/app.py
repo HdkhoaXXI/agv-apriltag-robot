@@ -46,6 +46,8 @@ import check_pose                                                # noqa: E402
 import imgstd                                                    # noqa: E402
 import loc_service                                               # noqa: E402
 import place_log                                                 # noqa: E402
+import thuc_te                                                  # noqa: E402
+import do_tag                                                   # noqa: E402
 import prof                                                      # noqa: E402
 import tagdiag                                                   # noqa: E402
 import v4l2mon                                                   # noqa: E402
@@ -120,6 +122,7 @@ class State:
         self.maps_dir = None      # thư mục bản đồ của pi_map (None = mặc định)
         self.live_url = None      # /api/live của pi_map (CHỈ GET)
         self.pose_file = None     # pose_last.json của localize (chỉ đọc)
+        self.tk = None            # thuc_te.ThongKe
         # mẫu "tâm tag ở điểm chính" (hiệu chuẩn roll / pitch / z trực tiếp, 2026-11-19)
         self.center = {"busy": None, "last": None}
         self.slots = {}           # tên chặng -> Slot (chỉ để /api/diag báo số khung bỏ)
@@ -875,6 +878,30 @@ def _so(d, k, thap=0.0, cao=20000.0):
     return v
 
 
+def _odo_web():
+    """(x_mm, y_mm, th_deg) odometry của AGV Map còn mới (≤ 5 s), hoặc None."""
+    p = ((_read_json(S.live_url) if S.live_url else None) or {}).get("pose")
+    if not p or p.get("age_s", 99) > thuc_te.CAM_MOI_S:
+        return None
+    return p["x_mm"], p["y_mm"], math.degrees(p["th_mrad"] / 1000.0)
+
+
+def _save_tu_do(d, do, rong, wall):
+    """Tab "Tự do": không có điểm kế hoạch. Ghi data/<ngày>/vi_tri_thuc.csv (đúng cột thuc_te.COT)."""
+    try:
+        huong = _so(d, "huong", -180, 180)
+        cam = thuc_te.camera_moi(os.path.dirname(S.pose_file)) if S.pose_file else None
+        row, canh = thuc_te.ghi(S.data_root, do, huong, wall, web=_odo_web(), cam=cam,
+                                luot=d.get("luot", ""), ghi_chu=d.get("ghi_chu", ""), rong=rong)
+    except ValueError as e:
+        return _json_err(str(e))
+    except OSError as e:
+        return _json_err(f"khong ghi duoc file: {e}", 500)
+    kq = {k: row[k] for k in ("x_that", "y_that", "th_that", "kc_banh_mm")}
+    return jsonify({"ok": True, "file": os.path.join(S.data_root, time.strftime("%Y-%m-%d"), thuc_te.TEN),
+                    "kq": kq, "canh": canh})
+
+
 @app.route("/api/place/save", methods=["POST"])
 def api_place_save():
     """Ghi MỘT lượt đo. Toạ độ kế hoạch do máy chủ tự lấy (không tin số của trang), trừ hướng sửa tay của mốc."""
@@ -890,6 +917,8 @@ def api_place_save():
         return _json_err(str(e))
     walls = _walls()
     wall = place_log.goc_tuong(walls)
+    if diem == place_log.TU_DO:
+        return _save_tu_do(d, do, rong, wall)
     extra, tag = {}, None
     if place_log.loai_diem(diem) == "tag":
         plan = S.plan or {}
@@ -959,7 +988,8 @@ def api_place_delete():
 
 @app.route("/api/place/csv")
 def api_place_csv():
-    loai = "moc" if request.args.get("loai") == "moc" else "tag"
+    loai = request.args.get("loai")
+    loai = loai if loai in place_log.TEP else "tag"          # tag | moc | tudo | dotag
     path = place_log.tep_moi_nhat(S.data_root, loai)
     if path is None:
         return _json_err("chua co file", 404)
@@ -967,6 +997,127 @@ def api_place_csv():
         body = fh.read()
     ten = f"{os.path.basename(os.path.dirname(path))}_{place_log.TEP[loai]}"
     return Response(body, mimetype="text/csv", headers={"Content-Disposition": f"attachment; filename={ten}"})
+
+
+# ------------------------------------------------------------------------- "Đo tag tại chỗ" (2.3.0)
+def _xe_nguon(nguon, diem):
+    """Tư thế xe theo nguồn: "thuoc" (lượt thước ≤ 10 phút của tab), "web" (pose AGV Map), "localize" (chỉ xem)."""
+    if nguon == "thuoc":
+        return do_tag.pose_thuoc(place_log.lich_su(S.data_root, diem))
+    if nguon == "web":
+        return do_tag.pose_web(_odo_web(), _pose_web())
+    if nguon == "localize":
+        with S.lock:
+            return do_tag.pose_localize(S.diag)
+    return {"loi": "nguồn tư thế xe không hợp lệ"}
+
+
+@app.route("/api/dotag/xem")
+def api_dotag_xem():
+    """Chỉ đọc: mỗi tag đang thấy (cả tag lạ) một hàng, từ kết quả dò của Live (không chạy lại detector)."""
+    S.touch()
+    nguon = request.args.get("nguon", "thuoc")
+    if not S.diag_fresh() or S.plan_K is None:
+        return jsonify({"ok": True, "live": False, "tags": [], "xe": None,
+                        "thong_bao": "Live đang tắt hoặc kết quả dò cũ: bật Live để xem tag"})
+    xe = _xe_nguon(nguon, request.args.get("diem", ""))
+    with S.lock:
+        diag = S.diag or {}
+    pose = None if "loi" in xe else do_tag.pose_m(xe)
+    hang = [do_tag.hang_xem(r, S.plan_K, S.cfg, pose) for r in diag.get("tags") or []]
+    return jsonify({"ok": True, "live": True, "tags": hang, "nguon": nguon, "loi_xe": xe.get("loi", ""),
+                    "xe": None if pose is None else {k: xe[k] for k in ("x_mm", "y_mm", "th_deg", "nguon_pose")}})
+
+
+@app.route("/api/dotag/save", methods=["POST"])
+def api_dotag_save():
+    """Lưu MỘT tag: N khung dò mới -> trung vị -> data/<ngày>/do_tag_tai_cho.csv. Cấm nguồn localize."""
+    S.touch()
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict):
+        return _json_err("can than JSON")
+    nguon = str(d.get("nguon", ""))
+    if nguon == "localize":
+        return _json_err("nguon localize chi de xem: chon 'thuoc' hoac 'web' de luu", 400)
+    if nguon not in do_tag.NGUON:
+        return _json_err("nguon tu the xe khong hop le")
+    try:
+        tag_id = int(d["tag_id"])
+        n = int(d.get("n", do_tag.N_MAC_DINH))
+        if not do_tag.N_MIN <= n <= do_tag.N_MAX:
+            raise ValueError("n ngoai khoang")
+        z_thuoc = "" if d.get("z_thuoc") in (None, "") else _so(d, "z_thuoc", 0, 3000)
+        doc = "" if d.get("doc_tuong_thuoc") in (None, "") else _so(d, "doc_tuong_thuoc", -20000, 20000)
+    except (KeyError, TypeError, ValueError) as e:
+        return _json_err(f"so khong hop le: {e}")
+    if not S.diag_fresh() or S.plan_K is None:
+        return _json_err("Live dang tat hoac ket qua do cu: bat Live de co khung moi truoc khi ghi")
+    diem = str(d.get("diem", ""))[:20]
+    xe = _xe_nguon(nguon, diem)
+    if "loi" in xe:
+        return _json_err(xe["loi"])
+    pose = do_tag.pose_m(xe)
+
+    def lay():
+        return S.t_diag, S.diag, S.diag_fresh()
+    rows, loi = do_tag.thu_khung(lay, n, tag_id, n / DETECT_HZ + 4.0, giu=S.hold_cam)
+    if loi:
+        return _json_err(loi)
+    obs = [do_tag.do_mot_tag(r, S.plan_K, S.cfg, pose) for r in rows]
+    if any(o is None for o in obs):
+        return _json_err(f"tag {tag_id}: khong xep duoc 4 goc o mot so khung, khong ghi")
+    row = do_tag.dong_ghi(diem, xe, S.cfg.tags.get(tag_id), do_tag.trung_vi(obs), S.cfg, z_thuoc, doc,
+                          str(d.get("ghi_chu", ""))[:200], time.strftime("%H:%M:%S"))
+    try:
+        path = place_log.them_dong(S.data_root, "dotag", time.strftime("%Y-%m-%d"), row)
+    except OSError as e:
+        return _json_err(f"khong ghi duoc file: {e}", 500)
+    return jsonify({"ok": True, "file": path, "row": row})
+
+
+@app.route("/api/dotag/log")
+def api_dotag_log():
+    S.touch()
+    rows = place_log._doc(place_log.duong_dan(S.data_root, "dotag", time.strftime("%Y-%m-%d")))[1]
+    return jsonify({"rows": rows, "goi_y": do_tag.goi_y(rows, getattr(S.cfg, "tags", {}) or {})})
+
+
+@app.route("/api/dotag/delete", methods=["POST"])
+def api_dotag_delete():
+    """Xoá dòng đo tag cuối cùng (của hôm nay); đòi confirm."""
+    S.touch()
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict) or d.get("confirm") is not True:
+        return _json_err("thieu xac nhan cua nguoi dung", 409)
+    path = place_log.duong_dan(S.data_root, "dotag", time.strftime("%Y-%m-%d"))
+    cot, rows = place_log._doc(path)
+    if not rows:
+        return _json_err("khong co dong nao de xoa", 404)
+    try:
+        place_log._ghi(path, cot, rows[:-1])
+    except OSError as e:
+        return _json_err(f"khong ghi duoc file: {e}", 500)
+    return jsonify({"ok": True, "file": path})
+
+
+@app.route("/api/do_thuc/thong_ke")
+def api_tk():
+    """Sai số odometry / camera so với thước, tính từ cả ba tệp đo; chỉ chạy khi trang hỏi (không luồng nền)."""
+    S.touch()
+    return jsonify(_tk().lay())
+
+
+@app.route("/api/do_thuc/thong_ke.csv")
+def api_tk_csv():
+    S.touch()
+    return Response("\ufeff" + thuc_te.tk_csv(_tk().lay()["dong"]), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=thong_ke_do_thuc_te.csv"})
+
+
+def _tk():
+    if S.tk is None or str(S.tk.root) != str(S.data_root):
+        S.tk = thuc_te.ThongKe(S.data_root, getattr(S.cfg, "path", None))
+    return S.tk
 
 
 # ------------------------------------------------------------------------- kiểm chứng định vị (2026-11-22)

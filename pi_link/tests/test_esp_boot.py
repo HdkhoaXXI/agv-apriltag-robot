@@ -166,41 +166,46 @@ class TestXungEN(unittest.TestCase):
        15:16  `--en-pulse 2000` -> ca hai duong DAT ngay lan 1
 
     CUNG mot do dai xung (100 ms) cho HAI ket qua trai nguoc trong cung ngay => khong co "do dai dung
-    cho duong nap" nhu ban 1.1.0/1.2.0 doan. Ket luan dung: xung ngan la BIEN, xung >= 2 s luon an.
-    Bai test nay giu lay ket luan do, va chan viec ai do dua 100 ms tro lai.
+    cho duong nap" nhu ban 1.1.0/1.2.0 doan.
+
+    CAP NHAT 2026-12-20 (nguoi dung yeu cau): thang BAT DAU LAI TU 100 ms. Bang chung moi la
+    `ESP32_AGV/tools/gpio_soak.py` ngay 20/12 - 168/168 luot nhay EN an, rieng bac 100 ms 10/10 va
+    200 ms 10/10, moi luot deu IM trong luc giu EN roi ra `rst:0x1` + `$BOOT` khi nha
+    (data/2026-12-20/gpio_soak/README.md). Thang VAN LEO khi bac ngan truot, nen ket luan cu
+    "xung ngan la BIEN" khong bi vut di - no chi khong con la ly do de BO HAN bac ngan.
     """
 
-    def test_hai_thang_rieng_deu_bat_dau_tu_2_s(self):
-        """Yeu cau 1: hai thang RIENG BIET, moi duong mot thang, ca hai bat dau tu 2000 ms."""
-        self.assertEqual(esp_boot.EN_PULSE_NAP_STEPS_MS, (2000, 3000, 5000))
-        self.assertEqual(esp_boot.EN_PULSE_RESET_STEPS_MS, (2000, 3000, 5000))
+    def test_hai_thang_rieng_tang_dan_tu_100_ms(self):
+        """Hai thang RIENG BIET, moi duong mot thang, ca hai bat dau tu 100 ms va tang dan."""
+        self.assertEqual(esp_boot.EN_PULSE_NAP_STEPS_MS, (100, 500, 2000, 5000))
+        self.assertEqual(esp_boot.EN_PULSE_RESET_STEPS_MS, (100, 500, 2000, 5000))
         for b in (esp_boot.EN_PULSE_NAP_STEPS_S, esp_boot.EN_PULSE_RESET_STEPS_S):
-            self.assertAlmostEqual(b[0], 2.0)
+            self.assertAlmostEqual(b[0], 0.1)
             self.assertTrue(all(b[i] < b[i + 1] for i in range(len(b) - 1)))   # tang dan
 
     def test_ten_cu_tro_dung_thang_moi(self):
-        """But danh cu (daemon.py, test cu) phai tro vao thang moi, khong con 0,5 / 0,1 s."""
+        """But danh cu (daemon.py, test cu) phai tro vao thang moi."""
         self.assertEqual(esp_boot.EN_PULSE_STEPS_S, esp_boot.EN_PULSE_RESET_STEPS_S)
-        self.assertAlmostEqual(esp_boot.EN_PULSE_S, 2.0)
-        self.assertAlmostEqual(esp_boot.EN_PULSE_DL_S, 2.0)
+        self.assertAlmostEqual(esp_boot.EN_PULSE_S, 0.1)
+        self.assertAlmostEqual(esp_boot.EN_PULSE_DL_S, 0.1)
         self.assertEqual(esp_boot.BOOT_RETRY_MAX, len(esp_boot.EN_PULSE_RESET_STEPS_S) - 1)
 
-    def test_xung_ngan_khong_con_trong_thang_nao(self):
-        """100 / 500 / 1000 ms da CHUNG MINH la khong du tin -> khong duoc nam trong thang nao."""
-        for xau in (100, 500, 1000):
-            self.assertNotIn(xau, esp_boot.EN_PULSE_NAP_STEPS_MS)
-            self.assertNotIn(xau, esp_boot.EN_PULSE_RESET_STEPS_MS)
-        self.assertNotIn(0.10, esp_boot.pulse_plan())
+    def test_bac_dai_van_con_trong_thang(self):
+        """Bac dai KHONG duoc bo: 100 ms truot thi phai con duong leo len 2 s / 5 s nhu cu."""
+        for dai in (2000, 5000):
+            self.assertIn(dai, esp_boot.EN_PULSE_NAP_STEPS_MS)
+            self.assertIn(dai, esp_boot.EN_PULSE_RESET_STEPS_MS)
+        self.assertIn(5.0, esp_boot.pulse_plan())
 
     def test_ke_hoach_xung_theo_so_lan(self):
-        self.assertEqual(esp_boot.pulse_plan(), [2.0, 3.0, 5.0])
-        self.assertEqual(esp_boot.pulse_plan(retries=0), [2.0])
+        self.assertEqual(esp_boot.pulse_plan(), [0.1, 0.5, 2.0, 5.0])
+        self.assertEqual(esp_boot.pulse_plan(retries=0), [0.1])
         # retries nhieu hon so buoc -> giu buoc dai nhat, khong tu giam
-        self.assertEqual(esp_boot.pulse_plan(retries=4), [2.0, 3.0, 5.0, 5.0, 5.0])
+        self.assertEqual(esp_boot.pulse_plan(retries=5), [0.1, 0.5, 2.0, 5.0, 5.0, 5.0])
 
     def test_ep_mot_do_dai(self):
         """`pulse_s` (but danh cu) -> moi lan deu bang nhau, khong leo thang."""
-        self.assertEqual(esp_boot.pulse_plan(pulse_s=3.0), [3.0, 3.0, 3.0])
+        self.assertEqual(esp_boot.pulse_plan(pulse_s=3.0), [3.0] * len(esp_boot.pulse_plan()))
 
     def test_giu_en_low_that_su_dai_dan(self):
         """Kiem tren doi tuong chan gia: thoi gian `sleep` giua en_low va nha EN phai dai dan."""
@@ -211,7 +216,7 @@ class TestXungEN(unittest.TestCase):
         # moi lan: [pulse, BOOT_HOLD_S] -> lay cac phan tu chan
         xung = ngu[0::2]
         self.assertEqual(xung, list(esp_boot.EN_PULSE_RESET_STEPS_S))
-        self.assertTrue(any("giu LOW 2000 ms" in x for x in ghi))
+        self.assertTrue(any("giu LOW 100 ms" in x for x in ghi))
         self.assertTrue(any("giu LOW 5000 ms" in x for x in ghi))
 
 
@@ -226,23 +231,28 @@ class TestThangRieng(unittest.TestCase):
         shutil.rmtree(self.d, ignore_errors=True)
 
     def test_thang_day_du_khi_chua_biet_gi(self):
-        self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP), (2000, 3000, 5000))
-        self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.RESET), (2000, 3000, 5000))
+        self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP), (100, 500, 2000, 5000))
+        self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.RESET), (100, 500, 2000, 5000))
 
     def test_ep_mot_bac_duy_nhat(self):
         """`--en-pulse-nap 8000` -> DUNG mot bac, khong leo thang (nguoi dung da noi ro)."""
         self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP, forced_ms=8000), (8000,))
         self.assertEqual(esp_boot.pulse_steps_s(esp_boot.RESET, forced_ms=2500), (2.5,))
 
-    def test_bac_da_nho_thi_bo_cac_bac_ngan_hon(self):
-        self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP, start_ms=3000), (3000, 5000))
-        self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP, start_ms=5000), (5000,))
+    def test_bac_da_nho_KHONG_con_cat_thang(self):
+        """2026-12-20 (nguoi dung yeu cau): bac da nho khong duoc keo bac DAU len nua.
 
-    def test_bac_da_nho_dai_hon_moi_bac_trong_thang(self):
-        """Nho 8000 ms (go tay `--en-pulse-nap 8000` lan truoc) -> dung chinh no."""
-        self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP, start_ms=8000), (8000,))
+        Truoc do mot lan phai dung 5000 ms la tu do ve sau MOI lan nap deu bat dau tu 5000 ms
+        (`en_pulse_last.json` ngay 20/12 dang nho 5000 cho ca hai duong) - mat ~9,8 s moi lan nap
+        du bac 100 ms van an. Nay thang luon chay tu bac ngan nhat.
+        """
+        day_du = (100, 500, 2000, 5000)
+        for nho in (3000, 5000, 8000):
+            self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP, start_ms=nho), day_du)
+            self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.RESET, start_ms=nho), day_du)
 
     def test_co_CLI_uu_tien_hon_bac_da_nho(self):
+        """`--en-pulse-nap` VAN la tieng noi cuoi cung: dung mot bac do, khong leo thang."""
         self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP, forced_ms=2000, start_ms=5000), (2000,))
 
     def test_ghi_roi_doc_lai(self):
@@ -263,7 +273,7 @@ class TestThangRieng(unittest.TestCase):
         self.assertIsNone(esp_boot.load_last_pulse_ms(esp_boot.NAP, self.f))
         self.assertEqual(esp_boot.pulse_steps_ms(esp_boot.NAP,
                                                  start_ms=esp_boot.load_last_pulse_ms(esp_boot.NAP, self.f)),
-                         (2000, 3000, 5000))
+                         (100, 500, 2000, 5000))
 
     def test_so_vo_ly_trong_file_bi_bo_qua(self):
         for xau in ("abc", -5, 0, 999999, None):
@@ -285,8 +295,8 @@ class TestThangRieng(unittest.TestCase):
         """Thang da loc theo file trang thai KHONG duoc dem lai cho du retries + 1 phan tu."""
         pins, ngu = FakePins(), []
         esp_boot.reset_and_verify(pins, lambda: APP_DANG_CHAY, sleeper=ngu.append,
-                                  steps_s=esp_boot.pulse_steps_s(esp_boot.RESET, start_ms=5000))
-        self.assertEqual(ngu[0::2], [5.0])      # dung MOT lan, khong phai 3 lan
+                                  steps_s=esp_boot.pulse_steps_s(esp_boot.RESET, forced_ms=5000))
+        self.assertEqual(ngu[0::2], [5.0])      # dung MOT lan, khong phai 4 lan
 
 
 class TestNhayLai(unittest.TestCase):
@@ -880,7 +890,7 @@ def dong_ho(buoc=0.1):
 
 
 def doc_gia(chunks=None, seconds=1.0, ping_at=0.3, answer_ping=None, nhat_ky=None, loi_mo=None,
-            baudrate=460800):
+            baudrate=460800, buoc=0.1):
     cong = FakeSerial(chunks, baudrate=baudrate, answer_ping=answer_ping, nhat_ky=nhat_ky)
 
     def opener(_port, _baud):
@@ -890,7 +900,7 @@ def doc_gia(chunks=None, seconds=1.0, ping_at=0.3, answer_ping=None, nhat_ky=Non
 
     ghi = nhat_ky if nhat_ky is not None else []
     r = esp_boot.BootLogReader("/dev/khong-co", seconds=seconds, ping_at=ping_at, log=ghi.append,
-                               opener=opener, clock=dong_ho(), sleeper=lambda s: None)
+                               opener=opener, clock=dong_ho(buoc), sleeper=lambda s: None)
     return r, cong
 
 
@@ -940,6 +950,38 @@ class TestBootLogReader(unittest.TestCase):
         r, cong = doc_gia([], ping_at=0.0)        # gui PING nhung ESP khong tra loi
         self.assertEqual(esp_boot.classify_boot(r.read()), esp_boot.IM_LANG)
         self.assertIn(b"PING", cong.written)
+
+    def test_read_som_thoat_ngay_khi_co_ket_luan(self):
+        """2026-12-20: `read_som` giu TRAN cu nhung thoat ngay khi da thay $BOOT / dau ROM.
+
+        Dong ho gia buoc 0,02 s nen MOI LAT 0,05 s hut dung 2 chunk; $BOOT nam o chunk thu 2 ->
+        lat dau tien da du ket luan. 20 chunk con lai phai KHONG bi hut (neu doc het tran 1,0 s thi
+        hang doi se can).
+        """
+        r, cong = doc_gia([b"", BOOT_OK.encode()] + [b"x"] * 20, seconds=1.0, ping_at=None,
+                          buoc=0.02)
+        text = r.read_som()
+        self.assertEqual(esp_boot.classify_boot(text), esp_boot.VUA_BOOT)
+        self.assertEqual(len(cong.chunks), 20)      # dung ngay sau $BOOT, khong hut tiep
+
+    def test_read_som_DOWNLOAD_cung_la_ket_luan(self):
+        r, _ = doc_gia([b"rst:0x10 (RTCWDT_RTC_RESET),boot:0x3 (DOWNLOAD_BOOT)\r\n"],
+                       seconds=1.0, ping_at=None, buoc=0.001)
+        self.assertEqual(esp_boot.classify_boot(r.read_som()), esp_boot.DOWNLOAD)
+
+    def test_read_som_im_lang_van_doc_het_tran(self):
+        """Ket luan MO HO khong duoc thoat som: im lang chi dung khi da het tran."""
+        r, cong = doc_gia([b""] * 50, seconds=1.0, ping_at=None, buoc=0.001)
+        self.assertEqual(esp_boot.classify_boot(r.read_som()), esp_boot.IM_LANG)
+        self.assertLess(len(cong.chunks), 50)       # da that su doc nhieu lat
+
+    def test_read_som_van_gui_ping(self):
+        """Lat cua read_som ngan hon `ping_at` nen phai TU gui $PING (firmware hwtest im lang)."""
+        r, cong = doc_gia([], seconds=1.0, ping_at=0.2, answer_ping=ACK_PING, buoc=0.001)
+        text = r.read_som()
+        self.assertEqual(r.pings, 1)
+        self.assertIn(b"$PING,60000*", cong.written)
+        self.assertEqual(esp_boot.classify_boot(text), esp_boot.APP_KHONG_RO)
 
     def test_cong_bi_tien_trinh_khac_giu(self):
         """2 tien trinh tranh cong: mo loi -> tra ve chuoi rong, KHONG nem loi ra ngoai."""

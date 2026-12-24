@@ -42,6 +42,8 @@ class Deadman:
         self._stop = threading.Event()
         self._th = None
         self.route = None                       # ctl_lotrinh.LoTrinh (app gắn)
+        self.truoc_tick = None                  # quyen_lai.QuyenLai.xet (app gắn): xét quyền trước khi xét nhịp
+        self._han_cap = 0.0                     # tới lúc này chưa tính mất nhịp: trình duyệt vừa được cấp đang tải lại
         self.khoa = True                        # khoá lệnh chạy của web (mọi trình duyệt thấy chung)
 
     # ---------- lệnh từ web ----------
@@ -65,6 +67,44 @@ class Deadman:
         log.warning("web %s %s -> %s", name, " ".join(map(str, args)), "ACK" if res["ok"] else res["ma_loi"])
         return res
 
+    def theo_doi(self, owner):
+        """Bắt đầu canh nhịp sống cho `owner` SAU một lệnh chạy không đi qua `execute` (SCAN START, bản 2.3.0): mất nhịp
+        > HB_TIMEOUT_S khi $STA báo RUN thì gửi PAUSE MỘT lần – y như sau GOTO / GO."""
+        now = self._clock()
+        run_end0 = self.state.sta_now()["n_run_end"]
+        with self._lk:
+            self._armed = {"owner": owner, "last_hb": now, "t_cmd": now, "run_end0": run_end0}
+            self._warn = None
+
+    def chuyen_chu(self, moi, han_s=0.0, tiep=True):
+        """Quyền điều khiển sang trình duyệt `moi` (2.7.0): đang canh thì canh nhịp của `moi`, tính từ bây giờ.
+
+        `han_s` (người dùng duyệt 2026-12-23): trang của `moi` tự tải lại một lần nên trong `han_s` giây kể từ lúc cấp
+        chưa tính là mất nhịp. `het_han_cap` (nối lại xong / bỏ quyền) hoặc quá hạn thì về đúng HB_TIMEOUT_S.
+        `tiep` = False: chỉ đổi chủ, KHÔNG tính lại nhịp (nhịp đã mất thì vẫn PAUSE)."""
+        with self._lk:
+            self._han_cap = self._clock() + han_s if han_s else 0.0
+            if self._armed is None:
+                return False
+            self._armed["owner"] = moi
+            if tiep:
+                self._armed["last_hb"] = self._clock()
+            return True
+
+    def het_han_cap(self):
+        with self._lk:
+            self._han_cap = 0.0
+
+    def mat_nhip(self, last_hb):
+        """Mất nhịp sống? Dùng chung cho vòng canh này và lộ trình (ctl_lotrinh)."""
+        now = self._clock()
+        return now - last_hb > HB_TIMEOUT_S and now > self._han_cap
+
+    def xet_quyen(self):
+        """Gọi khi KHÔNG giữ khoá nào."""
+        if self.truoc_tick is not None:
+            self.truoc_tick()
+
     def heartbeat(self, owner):
         with self._lk:
             mine = bool(owner) and self._armed is not None and self._armed["owner"] == owner
@@ -74,6 +114,7 @@ class Deadman:
 
     # ---------- vòng canh ----------
     def tick(self):
+        self.xet_quyen()
         sta = self.state.sta_now()
         now = self._clock()
         fresh = sta["mode"] is not None and sta["age_s"] <= STA_FRESH_S
@@ -90,7 +131,7 @@ class Deadman:
                 if now - a["t_cmd"] > NO_RUN_GRACE_S:
                     self._armed = None
                 return
-            if now - a["last_hb"] <= HB_TIMEOUT_S:
+            if not self.mat_nhip(a["last_hb"]):
                 return
             silent = now - a["last_hb"]
             self._armed = None                  # nhận việc trước khi gửi: đúng MỘT lần

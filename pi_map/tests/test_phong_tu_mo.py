@@ -8,6 +8,7 @@ import unittest
 import test_lap_duong as ld            # đặt đường dẫn + hàng rào phần cứng  # noqa: F401
 import tests  # noqa: F401, E402  (cô lập trạng thái máy thật)
 import app as webapp
+import quyen_thu
 import live_state
 import map_store
 import xuat_phong as X
@@ -33,7 +34,7 @@ class Base(unittest.TestCase):
         webapp.STATE = live_state.LiveState(clock=lambda: self.t)
         map_store.USER_DIR = map_store.Path(d) / "maps"
         webapp._MA_CACHE.clear()
-        self.c = webapp.app.test_client()
+        self.c = quyen_thu.may()
 
     def _tra(self, cu):
         webapp.TAG_CFG, webapp.TAG_LOG, webapp.STATE, webapp.CTL, map_store.USER_DIR = cu

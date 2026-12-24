@@ -28,6 +28,8 @@ API_CU = {"/api/diag", "/api/opts", "/api/verify/write", "/api/v4l2/list", "/api
           "/api/calib/plan", "/api/loc/status", "/api/loc/start",
           "/api/v4l2/controls", "/api/v4l2/set",           # thêm ở 1.8.3
           "/api/place/marks", "/api/place/log", "/api/place/save", "/api/place/delete", "/api/place/csv",   # 2.0.0
+          "/api/dotag/xem", "/api/dotag/save", "/api/dotag/log", "/api/dotag/delete",   # 2.3.0 Đo tag tại chỗ
+          "/api/do_thuc/thong_ke",   # 2.3.0: bảng sai số đo thước
           "/api/live",    # 2.2.1: nút Bật/Tắt Live
           "/api/status"}  # 2.2.6: live.js hỏi camlive (8081, không phải tagview) lấy fps camera cho nấc MAX của ô FPS
 

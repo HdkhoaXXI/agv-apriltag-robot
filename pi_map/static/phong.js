@@ -81,12 +81,17 @@ async function phXacNhan(x) {
                   [x.ma ? `Xe: phòng ${x.ten_room || "—"}` : "Xe: chưa báo phòng", ""],
                   ["Xe đang ở đúng phòng này?", ""]];
     if (typeof x.n_tag_yaml === "number") dong.push([`apriltag.yaml: ${x.n_tag_yaml} tag, khác map`, "canh"]);
-    // màn hẹp: ngăn kéo che hộp hỏi -> đóng, trả lời xong mở lại (như hộp xác nhận đích của ctl.js)
+    return (await hoiMoManHep(dong, [["Đúng, chạy", true], ["Huỷ", false]], "xn")) === true;
+}
+
+// Như hoiMo (chen lên đầu hàng) nhưng ở màn hẹp ngăn kéo che hộp hỏi -> đóng ngăn kéo, trả lời xong mở lại thẻ Điều khiển
+// (như hộp xác nhận đích của ctl.js). Dùng cho xác nhận phòng và các hộp SCAN / TAGOK (static/quet.js).
+async function hoiMoManHep(chu, nut, loai, them) {
     const moLai = typeof ctlNarrow === "function" && ctlNarrow() && typeof setPanel === "function";
     if (moLai) setPanel("", false);
-    const v = await hoiMo(dong, [["Đúng, chạy", true], ["Huỷ", false]], "xn", true);
+    const v = await hoiMo(chu, nut, loai, true, them);
     if (moLai) setPanel("ctl", false);
-    return v === true;
+    return v;
 }
 
 // ---------------------------------------------------------------- tự mở bản đồ
@@ -200,6 +205,9 @@ async function phTuMo() {
 async function phKhoiDong() {
     for (let k = 0; !mapData && k < 100; k++) await new Promise(r => setTimeout(r, 100));
     if (!mapData) return;
+    // máy đang xem: không hỏi nháp, không tự đổi bản đồ. Được cấp quyền thì trang tự tải lại và đi qua đây.
+    for (let k = 0; typeof quyenTT !== "undefined" && !quyenTT && k < 100; k++) await new Promise(r => setTimeout(r, 100));
+    if (typeof quyenLai === "function" && !quyenLai()) return;
     await phHoiNhap();                   // hỏi nháp TRƯỚC: còn nháp thì không tự đổi bản đồ
     if (!SIM_MODE) await phTuMo();
 }

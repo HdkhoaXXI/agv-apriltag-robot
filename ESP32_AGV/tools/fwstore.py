@@ -215,13 +215,16 @@ def _ngay(ts):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
 
-def doc_fw_version(repo=None):
-    """FW_VERSION dang co trong include/config.h (chi de ghi vao mo ta)."""
+def doc_fw_version(repo=None, quet=False):
+    """FW_VERSION dang co trong include/config.h (chi de ghi vao mo ta).
+
+    `quet=True` (firmware quet tag, env new_scan): config.h co THEM mot `#define FW_VERSION` trong `#if SCAN_FW`
+    (vd "1.9.0-quet") - lay dinh nghia CUOI; mac dinh lay dinh nghia DAU (ban phat hanh)."""
     p = os.path.join(repo or REPO, "ESP32_AGV", "include", "config.h")
     try:
         with open(p, "r", encoding="utf-8") as f:
-            m = re.search(r'#define\s+FW_VERSION\s+"([^"]+)"', f.read())
-        return m.group(1) if m else ""
+            ds = re.findall(r'#define\s+FW_VERSION\s+"([^"]+)"', f.read())
+        return (ds[-1] if quet else ds[0]) if ds else ""
     except Exception:       # noqa: BLE001
         return ""
 
@@ -234,7 +237,7 @@ def nguon_boot_app0(pio_dir=None):
 
 
 def them(ten, build_dir, env=None, tom_tat="", phong="", khung="", ma_khung="", khoa=False,
-         kho=None, pio_dir=None, ghi_de=False, now=None, commit=None, commit_ngay=None):
+         kho=None, pio_dir=None, ghi_de=False, now=None, commit=None, commit_ngay=None, ma_quet=""):
     """Them mot ban vao kho tu `build_dir` (.pio/build/<env>). Tra ve mo ta ban vua them.
 
     `khoa=True` -> ban khong cho ghi de ve sau. Ban DA KHOA trong kho thi tu choi ngay
@@ -275,7 +278,7 @@ def them(ten, build_dir, env=None, tom_tat="", phong="", khung="", ma_khung="", 
     mt = {
         "ten": ten,
         "env": env or os.path.basename(os.path.normpath(build_dir)),
-        "fw_version": doc_fw_version(),
+        "fw_version": doc_fw_version(quet=bool(ma_quet)),
         "ngay_build": _ngay(os.path.getmtime(nguon["firmware.bin"])),
         "ngay_them": _ngay(now if now is not None else time.time()),
         "commit": g_commit,
@@ -287,6 +290,9 @@ def them(ten, build_dir, env=None, tom_tat="", phong="", khung="", ma_khung="", 
         # Ban 1.6.0: ma khung cua phong nap kem (8 hex, pi_map/xuat_phong.ma_khung). "" = ban cu / phong
         # mac dinh khong co config_room.h. pi_map so so nay voi $EVT,ROOM cua xe de quyet chay that.
         "ma_khung": ma_khung,
+        # Ban 1.9.0 (firmware QUET TAG, env new_scan): ma quet 8 hex (pi_map/xuat_quet.ma_quet) = diem + huong + ma khung.
+        # "" = ban thuong. pi_map so so nay voi $EVT,SCAN_CFG cua xe truoc khi cho bat dau SCAN.
+        "ma_quet": ma_quet,
         "khoa": bool(khoa),
         "sha256": sha256_cua_thu_muc(d),
         "co": {n: os.path.getsize(os.path.join(d, n)) for n in FILES},
@@ -321,6 +327,8 @@ def mota_md(mt):
         ln.append("| Khung chay | %s |" % mt["khung"])
     if mt.get("ma_khung"):
         ln.append("| Ma khung | %s |" % mt["ma_khung"])
+    if mt.get("ma_quet"):
+        ln.append("| Ma quet | %s (FIRMWARE QUET TAG - khong dung de chay lo trinh thuong) |" % mt["ma_quet"])
     if mt.get("co_thay_doi_chua_commit"):
         ln.append("| Canh bao | luc them, repo CON thay doi chua commit |")
     ln += ["", "## sha256 + dia chi nap", "", "| File | Dia chi | Co (byte) | sha256 |",
@@ -351,7 +359,8 @@ def _gon(txt, rong=RONG, thut=THUT):
 def nhan_ma_khung(mt):
     """'ma khung <8 hex>' cua ban, hoac 'khung mac dinh' neu ban khong co ma (vd fm1.5.2)."""
     ma = mt.get("ma_khung")
-    return "ma khung %s" % ma if ma else "khung mac dinh"
+    nhan = "ma khung %s" % ma if ma else "khung mac dinh"
+    return nhan + (", QUET TAG ma quet %s" % mt["ma_quet"] if mt.get("ma_quet") else "")
 
 
 def dong_mo_ta(mt, dang_chay_ten=None):
@@ -407,6 +416,8 @@ def _parser():
     p.add_argument("--phong", default="", metavar="CHU", help="Phong / noi do (neu co)")
     p.add_argument("--khung", default="", metavar="CHU", help="Khung chay cua ban nay (neu co)")
     p.add_argument("--ma-khung", default="", metavar="HEX", help="Ma khung 8 hex cua phong nap kem (1.6.0)")
+    p.add_argument("--ma-quet", default="", metavar="HEX",
+                   help="Ma quet 8 hex cua firmware QUET TAG (1.9.0, env new_scan); bo trong = ban thuong")
     p.add_argument("--commit", default=None, metavar="HASH",
                    help="Commit da build ban nay (mac dinh: HEAD)")
     p.add_argument("--khoa", action="store_true", help="Danh dau KHOA: khong cho ghi de ve sau")
@@ -426,7 +437,7 @@ def main(argv=None):
             build = os.path.join(REPO, "ESP32_AGV", ".pio", "build", build)
         try:
             mt = them(args.ten, build, tom_tat=args.tom_tat, phong=args.phong, khung=args.khung,
-                      ma_khung=args.ma_khung,
+                      ma_khung=args.ma_khung, ma_quet=args.ma_quet,
                       khoa=args.khoa, ghi_de=args.ghi_de, commit=args.commit)
         except LoiKho as e:
             print("fwstore: %s" % e, file=_sys.stderr)

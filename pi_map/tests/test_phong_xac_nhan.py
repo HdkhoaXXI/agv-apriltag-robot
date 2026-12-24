@@ -7,6 +7,7 @@ import unittest
 import test_ctl_lotrinh as lt
 import tests  # noqa: F401, E402  (cô lập trạng thái máy thật)
 import app as webapp
+import quyen_thu
 import esp_ctl
 import map_store
 import xac_nhan
@@ -53,7 +54,7 @@ class TestApi(lt.RouteBase):
         self.state.apply({"kind": "EVT", "t_ms": 1, "code": "ROOM", "ten": "lab", "ma": ma})
 
     def post(self, path, ip="127.0.0.1", **body):
-        return webapp.app.test_client().post("/api/ctl/" + path, json=dict(body, cid="w1"),
+        return quyen_thu.may().post("/api/ctl/" + path, json=dict(body, cid="w1"),
                                              environ_base={"REMOTE_ADDR": ip})
 
     def hoi(self, path="goto", **body):
@@ -86,7 +87,7 @@ class TestApi(lt.RouteBase):
         self.room()
         xn = self.hoi()
         self.post("xac_nhan", phien=xn["phien"])
-        r = webapp.app.test_client().post("/api/map/default.json/dung", json={})
+        r = quyen_thu.may().post("/api/map/default.json/dung", json={})
         self.assertTrue(r.get_json()["ok"], r.get_json())
         moi = self.hoi()
         self.assertNotEqual(moi["phien"], xn["phien"])

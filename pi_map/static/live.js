@@ -12,7 +12,11 @@ let showCone = true, showPredict = true, showPath = true, showFix = true, showSc
 let liveSrc = null, livePollTimer = null, liveStarted = false;
 
 // ===== Nhận dữ liệu =====
-function liveUrl(base) { return base + "?trail_s=" + encodeURIComponent(trailS); }
+// kèm mã của tab: máy chủ biết luồng này của ai (quyền điều khiển, quyen_id.js)
+function liveUrl(base) {
+    return base + "?trail_s=" + encodeURIComponent(trailS)
+        + (typeof quyenTrang === "string" ? `&cid=${encodeURIComponent(ctlCid)}&trang=${quyenTrang}` : "");
+}
 
 function startLive() {
     if (liveStarted) return;                  // map.js gọi lúc khởi tạo; DOMContentLoaded gọi dự phòng
@@ -46,6 +50,7 @@ function onLive(d) {
     live = d;
     if (liveSrc) stopPoll();                  // SSE đã chạy lại thì thôi poll
     updateLiveUi();
+    if (typeof quyenNhan === "function") quyenNhan(d.quyen);   // quyền điều khiển (quyen.js)
     if (typeof ctlOnLive === "function") ctlOnLive(d);   // thẻ Điều khiển (ctl.js)
     if (typeof tkOnLive === "function") tkOnLive(d);     // mục Thiết kế: khoá "Cập nhật map" (map.js)
     if (typeof vatOnLive === "function") vatOnLive(d);   // ô vật cản tự phát hiện (shapes.js)

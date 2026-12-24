@@ -15,6 +15,10 @@ void speedCtrlSetGains(float kp, float ki, float kd);   // reset integral (R8)
 void speedCtrlGetGains(float& kp, float& ki, float& kd);
 // Lenh DAT hien tai la TIEN (ca hai banh > 0): setpoint RPM o vong kin, % o ho vong; OFF -> false (1.5.2).
 bool speedCtrlCmdForward();
+// Lenh DAT tung banh CO DAU (them 2026-12-20 cho bump_dir_core.h): rpm o vong kin, % o ho vong,
+// 0 khi OFF. CHI DUNG DAU (hai che do khac don vi) - dung lam tri so dieu khien.
+float speedCtrlCmdL();
+float speedCtrlCmdR();
 float speedCtrlRpmL();      // RPM da loc
 float speedCtrlRpmR();
 float speedCtrlPctL();      // % lenh ra driveHardware (sau kep)

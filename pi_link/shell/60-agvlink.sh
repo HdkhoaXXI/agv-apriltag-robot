@@ -6,7 +6,7 @@ AGVLINK_BIN="$HOME/codes_AGV/pi_link/bin/agvlink"
 # ham tro giup dung chung (docs/HELP_TEMPLATE.md)
 type _sc_help >/dev/null 2>&1 || . "$HOME/codes_AGV/tools/bashrc.d/05-helpfmt.sh"
 
-unalias Agvlink Agvlog Agvrun Agvflash Agvterm 2>/dev/null
+unalias Agvlink Agvlog Agvrun Agvflash Agvterm Agvtest 2>/dev/null
 
 # Agvlink - LENH GOC cua ket noi ESP32: chuyen tiep sang chuong trinh 'agvlink'
 #   Agvlink                 -> khong chay gi, chi nhac "go Agvlink --help de xem them"
@@ -112,6 +112,10 @@ Agvflash() {
 # Agvterm - cong cu DUY NHAT de go lenh tay toi ESP32 qua esp.sock (ban 1.9.0): ghi data/<ngay>/term/.
 # Moi tham so (ke ca --help) chuyen thang cho agvterm.py.
 Agvterm() { python3 "$HOME/codes_AGV/pi_link/agvlink/agvterm.py" "$@"; }
+
+# Agvtest - menu chay phep thu chuong 5 qua esp.sock (dung chung code cua Agvterm, khong mo cong serial).
+# Moi muc phai bam Enter moi chay; thoat giua chung / Ctrl+C / het gio -> tu gui `stop`.
+Agvtest() { python3 "$HOME/codes_AGV/pi_link/agvlink/agvtest.py" "$@"; }
 
 # Goi tu 99-startup.sh sau Helpsc: dong "Xe: ... | agv-link ..." + tom tat loi tu lan dang nhap truoc
 _agvlink_login() {

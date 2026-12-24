@@ -3,7 +3,7 @@
 
 Ly do co file nay: daemon agv-link KHONG luu $PWR / $EVT ra file, chi phat qua esp.sock cho client
 dang mo. Khi Pi sap luc 21/11 22:33:08 thi client cuoi da roi tu 21:50:48 -> KHONG co bang chung
-dien ap pin nao trong 15 phut truoc su co (xem docs/noi_bo/AUDIT_PENDING_TASKS.md muc E-11).
+dien ap pin nao trong 15 phut truoc su co.
 
 Nguyen tac (quy tac du an):
   - KHONG mo /dev/ttyUSB* / /dev/ttyAMA* truc tiep: chi noi ~/agv_link/esp.sock.
@@ -215,7 +215,7 @@ def main():
                "  (them 2026-11-21). Env hwtest khac (t01..t06) KHONG phat -> chi co $EVT, va log",
                "  se ghi 1 dong WARN nhac dieu nay sau --no-pwr-warn giay.",
                "Ghi xong moi dong la flush + fsync -> Pi sap dot ngot van con dong cuoi."],
-        xem_them=["Agvlink --help", "pi_link/README.md", "docs/noi_bo/AUDIT_PENDING_TASKS.md (E-11)"])
+        xem_them=["Agvlink --help", "pi_link/README.md"])
     ap.add_argument("--sock", metavar="DUONG", default="~/agv_link/esp.sock",
                     help="socket agv-link (mac dinh: ~/agv_link/esp.sock)")
     ap.add_argument("--log", metavar="DUONG", default="~/agv_logs/telemetry.log",

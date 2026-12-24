@@ -42,10 +42,10 @@ def _vat_phong(path: Path) -> list:
     return [[int(v) for v in r] for r in ds[:vals.get("ROOM_OBST_N", 0)]]
 
 
-def _parse_config_h(path: Path) -> Dict[str, Any]:
+def _parse_config_h(path: Path, phong: bool = None) -> Dict[str, Any]:
     text = path.read_text()
     vals: Dict[str, Any] = {}
-    if _co_phong():                                 # ROOM_* của phòng nạp kèm, nếu có
+    if _co_phong() if phong is None else phong:     # ROOM_* của phòng nạp kèm, nếu có
         _defines(CONFIG_ROOM_H.read_text(), vals)
     _defines(text, vals)                            # rồi mới tới mặc định trong config.h
     for m in re.finditer(r'constexpr\s+\w+\s+(\w+)\s*=\s*([^;]+);', text):
@@ -65,8 +65,11 @@ def _parse_apriltag_yaml(path: Path) -> Dict[str, Any]:
         return yaml.safe_load(f)
 
 
-def generate() -> Dict[str, Any]:
-    cfg = _parse_config_h(CONFIG_H)
+def generate(phong: bool = None) -> Dict[str, Any]:
+    """`phong`: có lấy khung + hình của phòng nạp kèm (`config_room.h`) không. None = có file thì lấy (như firmware);
+    False = luôn dùng khung mặc định của `config.h` (bản đồ mặc định trên đĩa, xem `write_default`)."""
+    co_phong = _co_phong() if phong is None else phong
+    cfg = _parse_config_h(CONFIG_H, co_phong)
     at = _parse_apriltag_yaml(APRILTAG_YAML)
 
     x_min = int(cfg["MAP_X_MIN_MM"])
@@ -83,7 +86,7 @@ def generate() -> Dict[str, Any]:
     obstacles = []
     obst_n = int(cfg.get("MAP_OBST_N", 0))
     at_obs = at.get("map", {}).get("obstacles", [])
-    if _co_phong():                                 # phòng nạp kèm: hình không chạy nằm trong header
+    if co_phong:                                    # phòng nạp kèm: hình không chạy nằm trong header
         obstacles = _vat_phong(CONFIG_ROOM_H)
     else:
         for obs in at_obs[:obst_n]:
@@ -168,7 +171,9 @@ def generate() -> Dict[str, Any]:
 
 
 def write_default():
-    data = generate()
+    # maps/default.json = bản đồ MẶC ĐỊNH, chỉ từ config.h + apriltag.yaml. KHÔNG lấy config_room.h: file đó không
+    # vào git, đổi theo phòng đang nạp, nên nếu lấy thì file trên đĩa sẽ lệch nguồn (test_gen_default bắt lỗi này).
+    data = generate(phong=False)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Đã ghi {OUT}  ({len(data['tags'])} tag, {data['grid']['cells_x']}×{data['grid']['cells_y']} ô)")
@@ -184,6 +189,7 @@ def _parser():
         vi_du=[("python3 pi_map/gen_default.py -n", "chi in tom tat, khong ghi file"),
                ("python3 pi_map/gen_default.py", "ghi de maps/default.json")],
         luu_y=["GHI DE pi_map/maps/default.json (ban do mac dinh, CHI DOC tren web).",
+               "Chi doc config.h + apriltag.yaml; KHONG lay config_room.h (phong nap kem).",
                "Phai chay lai sau moi lan sua ESP32_AGV/include/config.h hoac pi_nav/config/apriltag.yaml.",
                "Khong dong toi ban do nguoi dung trong ~/agv_maps/."],
         xem_them=["pi_map/README.md", "Agvmap --help"])
@@ -194,7 +200,7 @@ if __name__ == "__main__":
     ap.add_argument("-n", "--dry-run", action="store_true", help="Chi in tom tat, khong ghi file")
     a = ap.parse_args()
     if a.dry_run:
-        d = generate()
+        d = generate(phong=False)
         print(f"(thu) se ghi {OUT}  ({len(d['tags'])} tag: "
               f"{', '.join('ID%d z=%g' % (t['id'], t['z_mm']) for t in d['tags'])}; "
               f"{d['grid']['cells_x']}x{d['grid']['cells_y']} o)")

@@ -234,6 +234,10 @@ function alert(m) { __errors.push("alert: " + m); }
 function confirm() { return true; }
 function prompt(q, d) { return d; }
 
+var __SS = {}, sessionStorage = {
+  getItem: function (k) { return k in __SS ? __SS[k] : null; },
+  setItem: function (k, v) { __SS[k] = String(v); }, removeItem: function (k) { delete __SS[k]; } };
+var location = { __n: 0, reload: function () { this.__n++; } };
 var __LS_THROW = false, __LS = {};
 var localStorage = {
   getItem: function (k) { if (__LS_THROW) throw new Error("SecurityError"); return k in __LS ? __LS[k] : null; },
@@ -250,6 +254,7 @@ function fetch(url, opt) {
   else if (url === "/api/v4l2/list") j = { device: "sim", folder: "/tmp/x", files: [] };
   else if (url === "/api/firmware") j = { bounds: { x_min_mm: -1510, x_max_mm: 1355,
                                                     y_min_mm: -1000, y_max_mm: 1200 } };
+  else if (url === "/api/loc-nguong") j = { min_m: 0.4, max_m: 1.75, tags: { 6: 1.75 }, loi: "" };
   return Promise.resolve({ status: 200, json: function () { return Promise.resolve(j); } });
 }
 """
@@ -328,10 +333,10 @@ class TestTrangTrongV8(unittest.TestCase):
             c.eval("__SYS_DARK = %s;" % ("true" if sys_dark else "false"))
         for k, v in (ls or {}).items():               # giá trị đã nhớ TRƯỚC khi ui.js chạy
             c.eval("__LS[%s] = %s;" % (json.dumps(k), json.dumps(v)))
-        for f in ("icons.js", "viewmath.js", "theme.js", "geom.js", "layers.js", "shapes.js",
-                  "map.js", "bang_dinh.js", "live.js", "v4l2panel.js", "ui.js"):
-            thu_muc = ("..", "pi_nav", "tagview", "static") if f == "v4l2panel.js" else ("static",)
-            c.eval(_doc(*thu_muc, f))
+        # 2.5.3: trang không nạp `v4l2panel.js` nữa (thẻ V4L2 đã bỏ) nên bộ dựng cũng không nạp.
+        for f in ("quyen_id.js", "icons.js", "viewmath.js", "theme.js", "geom.js", "layers.js", "shapes.js",
+                  "map.js", "bang_dinh.js", "live.js", "ui.js"):
+            c.eval(_doc("static", f))
         c.eval(SETUP_SUFFIX)
         return c
 
@@ -873,18 +878,19 @@ class TestTrangTrongV8(unittest.TestCase):
         self.assertAlmostEqual(d["d"][1], 30, places=4)
         self.assertFalse(d["keo"])
 
-    def test_H_va_canh_giua_xe_va_theo_xe(self):
+    def test_H_va_canh_giua_goc_O_va_theo_xe(self):
         c = self.ctx()
         c.eval("__boot();")
-        # ⌖ : xe về giữa khung
+        # ⌖ "Căn giữa gốc O" (2.5.2): gốc (0, 0) về giữa khung, giữ nguyên zoom, không đụng "Theo xe"
         d = json.loads(c.eval("""(function () {
+          var z0 = view.scale;
           document.getElementById("btn-center").fire("click");
-          var p = mmToCanvas(live.pose.x_mm, live.pose.y_mm);
-          return JSON.stringify({ p: p, follow: followVehicle });
+          return JSON.stringify({ p: mmToCanvas(0, 0), follow: followVehicle, z: [z0, view.scale] });
         })()"""))
         self.assertAlmostEqual(d["p"][0], 640, places=4)
         self.assertAlmostEqual(d["p"][1], 360, places=4)
         self.assertFalse(d["follow"])
+        self.assertAlmostEqual(d["z"][0], d["z"][1], places=6)
         # H : cả phòng vừa khung
         d = json.loads(c.eval("""(function () {
           document.getElementById("btn-home").fire("click");
@@ -946,7 +952,7 @@ class TestTrangTrongV8(unittest.TestCase):
         c = self.ctx()
         c.eval("__boot();")
         d = json.loads(c.eval("""(function () {
-          setPanel("v4l2");
+          setPanel("show");
           var mo = drawer.classList.contains("open");
           setPanel("");
           return JSON.stringify({ mo: mo, dong: drawer.classList.contains("open"), ls: __LS });
@@ -1096,7 +1102,7 @@ class TestTrangTrongV8(unittest.TestCase):
         c = self.ctx()
         c.eval("__boot();")
         d = json.loads(c.eval("""(function () {
-          var r = [], the = ["map", "show", "evt", "v4l2", "ctl", "", "dong", "esc"];
+          var r = [], the = ["map", "show", "evt", "sim", "ctl", "", "dong", "esc"];
           for (var k = 0; k < the.length; k++) {
             setPanel("draw");
             var b = document.getElementById(k % 2 ? "btn-line" : "btn-poly");
@@ -1122,7 +1128,7 @@ class TestTrangTrongV8(unittest.TestCase):
 
     def test_ve_doan_thang_roi_chuot_mac_dinh_chon_va_keo(self):
         c = self.ctx()
-        c.eval("__boot();")
+        c.eval("__boot(); setPanel('');")
         d = json.loads(c.eval("""(function () {
           document.getElementById("btn-line").fire("click");
           canvas.fire("mousedown", { button: 0, offsetX: 400, offsetY: 300 });
@@ -1212,7 +1218,7 @@ class TestTrangTrongV8(unittest.TestCase):
 
     def test_thanh_cong_cu_hinh_doi_mau_do_day_va_khoa(self):
         c = self.ctx()
-        c.eval("__boot();")
+        c.eval("__boot(); setPanel('');")
         d = json.loads(c.eval("""(function () {
           document.getElementById("btn-rect").fire("click");
           canvas.fire("mousedown", { button: 0, offsetX: 300, offsetY: 300 });

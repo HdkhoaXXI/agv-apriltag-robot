@@ -5,6 +5,7 @@ import unittest
 
 import test_js_dom as dom
 import app as webapp
+import quyen_thu
 import cho_pose
 import ctl_lotrinh
 import map_layers
@@ -46,7 +47,7 @@ class TestMayChu(unittest.TestCase):
         self.addCleanup(lambda: (setattr(webapp, "CTL", cu[0]), setattr(webapp, "_route", cu[1])))
         webapp.CTL = object()
         webapp._route = lambda: type("R", (), {"vet_xoa": lambda s: goi.append(1)})()
-        self.assertTrue(webapp.app.test_client().delete("/api/track").get_json()["ok"])
+        self.assertTrue(quyen_thu.may().delete("/api/track").get_json()["ok"])
         self.assertEqual(goi, [1])
 
 

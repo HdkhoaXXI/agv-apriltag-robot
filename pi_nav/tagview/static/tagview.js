@@ -71,6 +71,12 @@ function render(j) {
     let res;
     if (t.accepted) {
       res = `<span class="tag-ok">ĐẠT</span>${t.amb ? " <span class='viol'>(nghiệm mơ hồ)</span>" : ""}`;
+      // Trang chạy lenient=True nên nới tầm / cạnh tag / mép khung; dịch vụ gửi POSE thì không.
+      if (t.dich_vu_bo && t.dich_vu_bo.length) {
+        res += `<br><span class="tag-bad">${t.dich_vu_bo.indexOf("xa") >= 0
+          ? "QUÁ XA – không gửi POSE" : "DỊCH VỤ LOẠI – không gửi POSE"}</span>` +
+          `<br><span class="small">${(t.dich_vu_bo_text || []).map(esc).join("; ")}</span>`;
+      }
     } else {
       res = `<span class="tag-bad">LOẠI: ${esc(t.reason_short)}</span><br><span class="small">${esc(t.reason)}</span>`;
       if (t.also_text && t.also_text.length)
@@ -118,9 +124,12 @@ function render(j) {
     : `<span class="dim small">chưa có – nhập Vị trí xe THẬT (cần tag xếp được 4 góc).</span>`;
 
   renderVerify(j, d);
+  // Không tag nào qua nổi ngưỡng của DỊCH VỤ: pose dưới đây chỉ là số của trang chẩn đoán.
+  const chiCd = d.n_dich_vu === 0
+    ? `<br><span class="viol small">(chỉ chẩn đoán, dịch vụ KHÔNG gửi)</span>` : "";
   $("pose").innerHTML = d.pose
     ? `<p>Pose XE: x ${num(d.pose.x, 3)} · y ${num(d.pose.y, 3)} m · yaw ${num(d.pose.yaw, 1)}° · tin cậy ${num(d.conf, 2)}
-       (±${num(d.sig_mm, 0)} mm ±${num(d.sig_deg, 1)}°, rms ${num(d.rms, 2)} px${d.amb ? ", MƠ HỒ" : ""})</p>`
+       (±${num(d.sig_mm, 0)} mm ±${num(d.sig_deg, 1)}°, rms ${num(d.rms, 2)} px${d.amb ? ", MƠ HỒ" : ""})${chiCd}</p>`
     : `<p class="dim">Pose xe: không có (không tag nào qua bộ lọc).</p>`;
   $("pose").title = $("pose").textContent.trim();
 }

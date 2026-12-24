@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "pi_link"))      # agvlin
 sys.path.append(os.path.expanduser("~/calibration_codes"))              # cam_calib_loader (chỉ đọc)
 
 import geometry as geo                                                    # noqa: E402
+import tin_tag                                                            # noqa: E402
 from navconfig import TagWatch, ConfigError, ack_path, load_config                 # noqa: E402
 from agvlink import flashlock                                             # noqa: E402 - G4
 from agvlink import protocol                                              # noqa: E402
@@ -48,11 +49,38 @@ from agvlink import protocol                                              # noqa
 SEQ_MAX = 59999         # 60000..65535 dành cho $PING của agv-link
 POSE_INFO_NAME = "pose_last.json"      # cạnh esp.sock; pi_map đọc (ctl_lotrinh)
 POSE_INFO_KEEP = 8
+TIN_TAG_NAME = tin_tag.TEP_TIN         # cạnh esp.sock: xếp loại tin cậy tag + đề xuất; AGV Map CHỈ ĐỌC
+TIN_TAG_CHU_KY_S = 5.0                 # ghi lại nhiều nhất mỗi chừng này giây
+SIZE_LA_MM = 168.5                     # cỡ giả định cho tag LẠ (chưa có trong bảng) – như khảo sát
 IMG_EXT = (".png", ".jpg", ".jpeg", ".bmp")
 
 
 class SourceError(Exception):
     pass
+
+
+def sach(v):
+    """NaN / inf -> None, set / numpy -> kiểu thường: JSON đọc được bằng mọi bộ phân tích."""
+    if isinstance(v, dict):
+        return {k: sach(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple, set, frozenset)):
+        return [sach(x) for x in v]
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, (np.integer, np.floating)):
+        return sach(v.item())
+    return v
+
+
+def ghi_tin_tag(thu_muc, payload):
+    """Ghi `tag_tin.json` cạnh esp.sock (nguyên tử). Lỗi đĩa KHÔNG được chặn định vị."""
+    path = os.path.join(thu_muc, TIN_TAG_NAME)
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
 
 
 # --------------------------------------------------------------------------------------------- định vị
@@ -82,6 +110,9 @@ class Localizer:
         self.detector = Detector(families=cfg.family, nthreads=int(cfg.detector["nthreads"]),
                                  quad_decimate=float(cfg.detector["quad_decimate"]))
         self.unknown_ids = set()
+        # Điểm tin cậy tag (2026-12-20): xếp loại trong lúc chạy; tag "nghi dời" bị LOẠI khỏi pose và khỏi POSE.
+        self.theo = tin_tag.TheoDoiTag(cfg.tin_tag)
+        self.la = tin_tag.GopTam(cfg.tin_tag)       # tâm tag LẠ / tag nghi dời, đo bằng pose đã được tag ĐẠT xác nhận
 
     def process_raw(self, img, prior=None, lenient=False):
         """Ảnh GỐC từ camera (xám hoặc BGR). Sai độ phân giải -> SourceError.
@@ -170,12 +201,15 @@ class Localizer:
         lenient: xem process_raw."""
         dets = self.detector.detect(gray)
         obs = []
+        la = []                                     # tag LẠ (không có trong bảng), hamming 0
         for det in dets:
             tag = self.cfg.tags.get(det.tag_id)
             if tag is None:
-                if det.hamming == 0 and det.tag_id not in self.unknown_ids:
-                    self.unknown_ids.add(det.tag_id)
-                    print(f"  (bo qua tag id {det.tag_id}: khong co trong cau hinh)", flush=True)
+                if det.hamming == 0:
+                    la.append(det)
+                    if det.tag_id not in self.unknown_ids:
+                        self.unknown_ids.add(det.tag_id)
+                        print(f"  (tag id {det.tag_id} khong co trong cau hinh: chi do vi tri de de xuat)", flush=True)
                 continue
             obs.append(self._solve_tag(det, tag, prior, lenient))
         used = [o for o in obs if "reject" not in o]
@@ -186,9 +220,30 @@ class Localizer:
                 if math.hypot(o["x"] - mx, o["y"] - my) * 1000 > f["tag_disagree_mm"]:
                     o["reject"] = "lech_nhom"
             used = [o for o in used if "reject" not in o]
+        # --- ĐIỂM TIN CẬY TAG (2026-12-20): nạp chứng cứ của khung này, rồi LOẠI tag "nghi dời" khỏi pose
+        # (và do đó khỏi POSE gửi xe); nếu có tag "đạt" thì CHỈ dùng tag đạt. Chưa tag nào được xếp loại ->
+        # `used` y nguyên như trước, hành vi không đổi.
+        if not lenient:
+            self.theo.nap_khung([{"id": o["id"], "x": o["x"], "y": o["y"], "th": o["th"],
+                                  "d": o["d"], "view": o["view"], "rms": o["reproj"]} for o in used])
+        xl = self.theo.xep_loai()
+        for o in used:
+            if xl.get(o["id"], {}).get("loai") == "nghi_doi":
+                o["reject"] = "nghi_doi"
+        used = [o for o in used if "reject" not in o]
+        dat = [o for o in used if xl.get(o["id"], {}).get("loai") == "dat"]
+        if dat and len(dat) != len(used):
+            for o in used:
+                if o not in dat:
+                    o["reject"] = "ngoai_chon"      # có tag ĐẠT rồi thì không trộn tag chưa rõ vào
+            used = dat
         res = {"tags": obs, "pose": None, "conf": 0.0, "n_used": len(used), "rms": 0.0,
                "sig_mm": float("inf"), "sig_deg": float("inf"), "amb": False,
-               "d_pitch_deg": 0.0, "d_roll_deg": 0.0}
+               "d_pitch_deg": 0.0, "d_roll_deg": 0.0,
+               "chon": {"ids": [o["id"] for o in used], "loai_dung": "dat" if dat else "chua_ro",
+                        "dat": sorted(i for i, t in xl.items() if t["loai"] == "dat"),
+                        "nghi_doi": sorted(i for i, t in xl.items() if t["loai"] == "nghi_doi"),
+                        "la": sorted({int(d.tag_id) for d in la})}}
         if not used:
             return res
         # Khởi tạo: trung bình trọng số pose từng tag (∝ cos(góc nhìn)/d², PLAN 3.5 bước 6)
@@ -242,7 +297,46 @@ class Localizer:
             return res
         res.update(pose=pose, conf=conf, sig_mm=sig_mm, sig_deg=sig_deg, amb=amb,
                    d_pitch_deg=dtilt.get("d_pitch_deg", 0.0), d_roll_deg=dtilt.get("d_roll_deg", 0.0))
+        if dat and not lenient:
+            # Pose này do >= 1 tag ĐẠT dựng nên -> dùng làm mốc đo tâm tag LẠ / tag NGHI DỜI (mục 3, 4).
+            self._do_tag_khac(pose, la, obs, xl, [o["id"] for o in dat])
         return res
+
+    def _pnp_la(self, det, size_m):
+        """PnP một tag LẠ (cỡ giả định) -> (t_c, n_c) hoặc None. Cùng mô hình / thứ tự điểm với `_solve_tag`."""
+        h = size_m / 2
+        objp = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float64)
+        imgp = np.asarray(det.corners, dtype=np.float64).reshape(4, 1, 2)
+        try:
+            n, rvecs, tvecs, errs = cv2.solvePnPGeneric(objp, imgp, self.K, None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        except cv2.error:
+            return None
+        if not n:
+            return None
+        k = int(np.argmin(np.asarray(errs, dtype=float).ravel()))
+        t_c = np.asarray(tvecs[k], dtype=float).ravel()
+        n_c = cv2.Rodrigues(rvecs[k])[0][:, 2]
+        if not (np.all(np.isfinite(t_c)) and np.all(np.isfinite(n_c))):
+            return None
+        return t_c, geo.normal_towards_camera(n_c, t_c)
+
+    def _do_tag_khac(self, pose, la, obs, xl, moc_ids):
+        """Tâm tag LẠ và tag NGHI DỜI trên bản đồ, đo từ `pose` (đã được tag đạt xác nhận)."""
+        ds = [(int(d.tag_id), self._pnp_la(d, SIZE_LA_MM / 1000.0), SIZE_LA_MM) for d in la]
+        for o in obs:
+            if xl.get(o["id"], {}).get("loai") == "nghi_doi" and "t_c" in o:
+                t = self.cfg.tags.get(o["id"])
+                ds.append((o["id"], (o["t_c"], o["n_c"]), 1000.0 * t.size_m if t else SIZE_LA_MM))
+        for tid, pnp, size_mm in ds:
+            if pnp is None:
+                continue
+            x, y, z, yaw, _ = geo.tam_tag_ban_do(pose, self.cfg.extrinsic, pnp[0], pnp[1])
+            self.la.nap(tid, x, y, z, yaw, size_mm=size_mm, xac_nhan=moc_ids)
+
+    def tin_tag_payload(self):
+        """Trạng thái tin cậy + đề xuất, dạng JSON cho AGV Map (CHỈ ĐỌC phía web)."""
+        return sach({"t": round(time.time(), 1), "tom_tat": self.theo.tom_tat(),
+                     "de_xuat": self.la.de_xuat(self.cfg.room_mm(), self.cfg.tags)})
 
 
 class PoseGate:
@@ -272,6 +366,38 @@ class PoseGate:
             self.last, self.pending = (t, *pose), []
             return True, "OK_NHAY"
         return False, f"NGOAI_LAI({len(self.pending)}/{self.f['gate_accept_after']})"
+
+    def reset(self):
+        """Quên lần chấp nhận trước: sau một quãng KHÔNG dò (tạm ngưng vì không gửi được POSE) xe có thể đã đi xa hơn
+        mức cổng nới theo thời gian cho phép -> khung đầu sau đó không được bị NGOAI_LAI oan."""
+        self.last, self.pending = None, []
+
+
+class TamNgung:
+    """Máy trạng thái "tạm ngưng dò" của main() khi --send mà send() chắc chắn từ chối (không $ODO mới / xe đang
+    chạy / chưa nối được esp.sock). Mỗi vòng: buoc(lý_do, now) -> (việc, thông_báo, dò_lại).
+    việc: "do" (dò bình thường) | "bo" (bỏ vòng, không tải ảnh) | "giu_am" (chỉ đọc 1 khung cho camlive khỏi tắt
+    camera vì không có client, KHÔNG dò). thông_báo chỉ khác rỗng lúc ĐỔI trạng thái."""
+
+    def __init__(self, chu_ky_s):
+        self.chu_ky = float(chu_ky_s)
+        self.dang = False
+        self.t_am = 0.0
+
+    def buoc(self, ly_do, now):
+        if not ly_do:
+            if self.dang:
+                self.dang = False
+                return "do", "DO LAI (xe dung yen, co $ODO, noi duoc esp.sock)", True
+            return "do", "", False
+        tb = ""
+        if not self.dang:
+            self.dang, self.t_am = True, now
+            tb = f"TAM NGUNG DO: {ly_do} (giu am 1 khung / {self.chu_ky:g} s)"
+        if now - self.t_am >= self.chu_ky:
+            self.t_am = now
+            return "giu_am", tb, False
+        return "bo", tb, False
 
 
 # --------------------------------------------------------------------------------------------- nguồn ảnh
@@ -459,13 +585,16 @@ class PoseSender:
             except OSError:
                 pass
 
-    def _ghi_thong_tin(self, seq, conf, tags, pose):
+    def _ghi_thong_tin(self, seq, conf, tags, pose, chon=None):
         """Id tag / tin cậy / khoảng cách của POSE sắp gửi -> pose_last.json CẠNH esp.sock, cho pi_map ghép với
         $ACK theo seq (CSV lộ trình). Ghi nguyên tử, TRƯỚC khi gửi. Lỗi đĩa không được chặn việc gửi."""
         self.recent = (self.recent + [{"seq": seq, "t": round(time.time(), 3), "conf": round(float(conf), 3),
                                        "x_mm": int(round(pose[0] * 1000)), "y_mm": int(round(pose[1] * 1000)),
                                        "yaw_deg": round(math.degrees(geo.wrap_pi(pose[2])), 1),
-                                       "tags": [[int(i), round(float(d), 3)] for i, d in tags]}])[-POSE_INFO_KEEP:]
+                                       "tags": [[int(i), round(float(d), 3)] for i, d in tags],
+                                       # tag nào dựng nên pose này + xếp loại tin cậy (2026-12-20): nút
+                                       # "Lấy từ camera" của AGV Map ghi rõ đã dùng tag nào.
+                                       "chon": chon or {}}])[-POSE_INFO_KEEP:]
         path = os.path.join(os.path.dirname(self.path), POSE_INFO_NAME)
         try:
             with open(path + ".tmp", "w", encoding="utf-8") as fh:
@@ -474,23 +603,32 @@ class PoseSender:
         except OSError:
             pass
 
-    def send(self, x, y, th, conf, tags=()):
+    def ly_do_khong_gui(self, now=None):
+        """-> "" nếu LÚC NÀY send() không bị từ chối vì xe / liên kết, ngược lại là lý do. Chỉ xét $ODO mới (< 1 s),
+        xe đứng yên (khi still_check) và có socket; KHÔNG xét max_hz. main() dùng để khỏi dò tag phí công (18/12/2026)."""
+        now = time.monotonic() if now is None else now
+        if self.still_check:
+            o = self.odo
+            if o is None or now - o[0] > 1.0:
+                return "chua co $ODO de biet xe dung yen; --no-still-check de bo qua"
+            if abs(o[1]) >= self.c["still_v_mm_s"] or abs(o[2]) >= self.c["still_w_mrad_s"]:
+                return "xe dang chay"
+        if self.sock is None:
+            return "chua noi duoc esp.sock – agv-link co chay khong?"
+        return ""
+
+    def send(self, x, y, th, conf, tags=(), chon=None):
         """-> chuỗi kết quả để in. Giới hạn tần số, chỉ gửi khi (giai đoạn 1) xe gần đứng yên. Từ 1.7.0 KHÔNG còn
         ngưỡng tin cậy: `conf` và `tags` [(id, khoảng cách m)] chỉ để ghi lại."""
         now = time.monotonic()
         if now - self.last_send < 1.0 / float(self.c["max_hz"]):
             return ""
-        if self.still_check:
-            o = self.odo
-            if o is None or now - o[0] > 1.0:
-                return "KHONG GUI (chua co $ODO de biet xe dung yen; --no-still-check de bo qua)"
-            if abs(o[1]) >= self.c["still_v_mm_s"] or abs(o[2]) >= self.c["still_w_mrad_s"]:
-                return "KHONG GUI (xe dang chay)"
-        if self.sock is None:
-            return "KHONG GUI (chua noi duoc esp.sock – agv-link co chay khong?)"
+        ly_do = self.ly_do_khong_gui(now)
+        if ly_do:
+            return f"KHONG GUI ({ly_do})"
         self.seq = (self.seq + 1) % (SEQ_MAX + 1)
         frame = pose_frame(self.seq, x, y, th)
-        self._ghi_thong_tin(self.seq, conf, tags, (x, y, th))
+        self._ghi_thong_tin(self.seq, conf, tags, (x, y, th), chon)
         self.last_send = now
         reply = None
         for _ in range(2):                              # PLAN 3.2: gửi lại sau 100 ms nếu không có trả lời
@@ -604,8 +742,22 @@ def fmt_tags(tags):
     return " ".join(out) or "-"
 
 
+def fmt_chon(c):
+    """Xếp loại tin cậy tag, dạng ngắn cho một dòng log."""
+    if not c:
+        return ""
+    p = []
+    if c.get("dat"):
+        p.append("dat " + ",".join(str(i) for i in c["dat"]))
+    if c.get("nghi_doi"):
+        p.append("LOAI(nghi doi) " + ",".join(str(i) for i in c["nghi_doi"]))
+    if c.get("la"):
+        p.append("la " + ",".join(str(i) for i in c["la"]))
+    return (" {" + "; ".join(p) + "}") if p else ""
+
+
 def fmt_result(res):
-    s = f"tag {res['n_used']}/{len(res['tags'])} [{fmt_tags(res['tags'])}]"
+    s = f"tag {res['n_used']}/{len(res['tags'])} [{fmt_tags(res['tags'])}]{fmt_chon(res.get('chon'))}"
     if res["pose"] is None:
         return s + "  pose --"
     x, y, th = res["pose"]
@@ -620,28 +772,41 @@ def fmt_result(res):
 
 
 # Quét tag khi xe dừng (yêu cầu GVHD, bản 2.1.0): pi_map/tag_predict.py gọi hàm này để thử từng hướng xe.
+def danh_gia_tag(cfg, K, robot, t):
+    """Một tag ở tư thế xe `robot` -> (trạng thái, 4 góc 3D hoặc None). MỘT chỗ duy nhất định nghĩa "thấy trọn"
+    (predict dùng đúng hàm này; hộp SCAN của AGV Map dùng để tô màu tag, không có thuật toán thứ hai).
+    Trạng thái: "tron" (lọt khung + qua mọi bộ lọc) · "khuat" · "sau" (sau lưng camera / quay lưng) · "xa" (ngoài dải
+    khoảng cách) · "goc" (nhìn quá xiên) · "mot_phan" (một phần ngoài khung, sát mép, hoặc quá nhỏ)."""
+    f, ext = cfg.filters, cfg.extrinsic
+    w, h = cfg.image_size
+    c, s = math.cos(robot[2]), math.sin(robot[2])
+    cam = (robot[0] + c * ext.t[0] - s * ext.t[1], robot[1] + s * ext.t[0] + c * ext.t[1])
+    if cfg.view_blocked(cam[0], cam[1], t.x, t.y):
+        return "khuat", None
+    t_c, n_c = geo.observe_tag(robot, ext, (t.x, t.y, t.z), t.yaw)
+    if t_c[2] <= 0.05 or float(n_c @ t_c) >= 0:
+        return "sau", None
+    if not f["min_dist_m"] <= np.linalg.norm(t_c) <= max_dist(f, t.size_m):
+        return "xa", None
+    if geo.view_angle_deg(t_c, n_c) > f["max_view_deg"]:
+        return "goc", None
+    C = geo.tag_corners_map(t.x, t.y, t.z, t.yaw, t.size_m)
+    uv, z = geo.project_points(robot, ext, K, C)
+    m = 8                                           # lề: detector cần viền trắng quanh tag
+    if (np.all(z > 0.05) and np.all((uv[:, 0] > m) & (uv[:, 0] < w - m) & (uv[:, 1] > m) & (uv[:, 1] < h - m))
+            and min_side_px(uv) >= f["min_edge_px"]):
+        return "tron", C
+    return "mot_phan", None
+
+
 def predict(cfg, K, robot):
     """Dự đoán hình học: xe ở robot -> (ID các tag lọt trọn khung + qua bộ lọc, σ_mm, σ_độ).
     Che khuất: chỉ xét các vật cản trong map.view_blockers (tia camera -> tâm tag trên mặt sàn)."""
     f, ext = cfg.filters, cfg.extrinsic
-    w, h = cfg.image_size
     P, ids = [], []
-    c, s = math.cos(robot[2]), math.sin(robot[2])
-    cam = (robot[0] + c * ext.t[0] - s * ext.t[1], robot[1] + s * ext.t[0] + c * ext.t[1])
     for t in cfg.tags.values():
-        if cfg.view_blocked(cam[0], cam[1], t.x, t.y):
-            continue
-        t_c, n_c = geo.observe_tag(robot, ext, (t.x, t.y, t.z), t.yaw)
-        if (t_c[2] <= 0.05 or float(n_c @ t_c) >= 0 or
-                not f["min_dist_m"] <= np.linalg.norm(t_c) <= max_dist(f, t.size_m)):
-            continue
-        if geo.view_angle_deg(t_c, n_c) > f["max_view_deg"]:
-            continue
-        C = geo.tag_corners_map(t.x, t.y, t.z, t.yaw, t.size_m)
-        uv, z = geo.project_points(robot, ext, K, C)
-        m = 8                                           # lề: detector cần viền trắng quanh tag
-        if (np.all(z > 0.05) and np.all((uv[:, 0] > m) & (uv[:, 0] < w - m) & (uv[:, 1] > m) & (uv[:, 1] < h - m))
-                and min_side_px(uv) >= f["min_edge_px"]):
+        tt, C = danh_gia_tag(cfg, K, robot, t)
+        if tt == "tron":
             P.append(C)
             ids.append(t.id)
     if not P:
@@ -820,6 +985,14 @@ def main():
 
     # apriltag.yaml đổi -> nạp lại bảng tag, không cần khởi động lại. Chỉ tiến trình GỬI POSE mới ghi cờ "đã nạp".
     watch = TagWatch(cfg, ack=ack_path(cfg.send["sock"], "agv-loc") if sender else None)
+    # Chỉ khi --send + still_check + camera thật: send() chắc chắn từ chối thì khỏi tải ảnh / dò (kết quả dò chỉ ra
+    # ngoài qua POSE). Giữ ấm: camlive tự tắt camera sau --client-idle-stop 30 s không client -> đọc 1 khung / idle_period_s.
+    tam_ngung = None
+    if sender and sender.still_check and not a.images:
+        tam_ngung = TamNgung(max(1.0, min(25.0, float(cfg.limits.get("idle_period_s", 10)))))
+    # Nơi ghi `tag_tin.json` (xếp loại tin cậy tag + đề xuất vị trí): cạnh esp.sock, như pose_last.json.
+    thu_muc_tin = os.path.dirname(os.path.expanduser(cfg.send["sock"]))
+    t_tin = 0.0
     t0 = time.monotonic()
     n = seq_dry = 0
     code = 0
@@ -830,10 +1003,22 @@ def main():
             if msg:
                 loc.unknown_ids.clear()
                 print(f"[{t_loop - t0:7.1f}s] {msg}", flush=True)
-            try:
-                img, label = src.read()
-            except StopIteration:
-                break
+            viec = "do"
+            if tam_ngung is not None:
+                viec, tb, do_lai = tam_ngung.buoc(sender.ly_do_khong_gui(), t_loop)
+                if tb:
+                    print(f"[{t_loop - t0:7.1f}s] {tb}", flush=True)
+                if do_lai:
+                    gate.reset()
+            if viec == "bo":
+                img, label = None, "khung trung"
+            else:
+                try:
+                    img, label = src.read()
+                except StopIteration:
+                    break
+                if viec == "giu_am":
+                    img, label = None, "khung trung"
             if img is None:
                 if label != "khung trung":
                     print(f"[{t_loop - t0:7.1f}s] {label}", flush=True)
@@ -848,7 +1033,8 @@ def main():
                     if ok:
                         if sender:
                             msg = sender.send(*res["pose"], res["conf"],
-                                              [(o["id"], o["d"]) for o in res["tags"] if "reject" not in o])
+                                              [(o["id"], o["d"]) for o in res["tags"] if "reject" not in o],
+                                              chon=res.get("chon"))
                             line += f"  | {msg}" if msg else ""
                         else:
                             seq_dry = (seq_dry + 1) % (SEQ_MAX + 1)
@@ -856,6 +1042,10 @@ def main():
                 warn = edge.update(res)
                 if warn:
                     line += f"\n           {warn}"
+                payload_tin = getattr(loc, "tin_tag_payload", None)
+                if payload_tin and t_loop - t_tin >= TIN_TAG_CHU_KY_S and os.path.isdir(thu_muc_tin):
+                    t_tin = t_loop
+                    ghi_tin_tag(thu_muc_tin, payload_tin())
                 rss, avail = mem_mb()
                 if n % 10 == 1:
                     line += f"  | RAM {rss:.0f} MB, trong {avail:.0f} MB"

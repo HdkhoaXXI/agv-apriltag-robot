@@ -17,15 +17,17 @@ EXT = geo.Extrinsic(0.150, 0.0, 0.250)
 TAGS = [(0, 1.5, 0.75, 180), (1, 1.5, -0.75, 180), (2, 0.75, 1.5, -90), (3, -0.75, 1.5, -90),
         (4, -1.5, 0.75, 0), (5, -1.5, -0.75, 0), (6, 0.75, -1.5, 90), (7, -0.75, -1.5, 90)]
 # Bảng tag thật: (id, x, y, z (m), yaw pháp tuyến vào phòng (độ), zt).
-# Gốc mới 2026-11-14; ID0 -> ID6 (2026-11-17); x/y tag = toạ độ tường (đo lại 2026-11-19).
-# z = sàn -> TÂM ô đen viền ngoài, đo tay lại 2026-11-19 (ID6 2026-11-22: 470 – các số 485,5 của 21/11
-# và 510 của 19/11 đều SAI; ID1 463 – đo lại 2026-11-21, số 443 cùng ngày sai).
-# ID2 dán lại 03/12/2026: y -0,010, z 0,429 (cũ -0,773 / 0,478).
-# Sa bàn 02/12/2026: ID6 gỡ, thêm ID7 trên tường +y mới. Toạ độ dọc tường ID1/3/4/5/7 sửa 04/12/2026 (data/2026-12-04).
-# ID7 z 0,453 -> 0,760 (đo lại, sửa trên web 09/12/2026 16:25; người dùng xác nhận là số đo thực).
-REAL_TAGS = [(7, -0.210, 1.805, 0.760, -90, [0, 1, 0]), (1, -1.522, 1.010, 0.463, 0, [-1, 0, 0]),
-             (2, -1.522, -0.010, 0.429, 0, [-1, 0, 0]), (3, -0.110, -1.577, 0.464, 90, [0, -1, 0]),
-             (4, 1.355, -0.550, 0.465, 180, [1, 0, 0]), (5, 1.355, 0.537, 0.481, 180, [1, 0, 0])]
+# Gốc mới 2026-11-14; ID0 -> ID6 (2026-11-17, đã gỡ 02/12).
+# BẢNG TAG THEO SỐ THƯỚC 20/12/2026 (người dùng đo, ±10 mm, x/y/z = TÂM tag), phòng «Phòng thử thực tế»:
+# giữ ID1–5 (lệch so với bảng cũ 2…20 mm), THAY ID7 (lệch 349 mm: x −210 -> −370, z 760 -> 450),
+# THÊM ID8–11. ID10 / ID11 / ID9 / ID8 nằm THẤP (z 140…292 mm), thấp hơn camera (z 310).
+# ID3 (−120; −1575) và ID9 (−525; −1575) nằm trên tường TRONG của phòng chữ L, KHÔNG phải tường bao −y
+# (−2312): ghi đúng toạ độ thước, không chiếu lên mặt tường bao (người dùng chốt 20/12).
+REAL_TAGS = [(7, -0.370, 1.800, 0.450, -90, [0, 1, 0]), (8, -0.955, 1.800, 0.230, -90, [0, 1, 0]),
+             (1, -1.515, 1.000, 0.465, 0, [-1, 0, 0]), (2, -1.515, 0.000, 0.430, 0, [-1, 0, 0]),
+             (11, -1.515, 0.500, 0.150, 0, [-1, 0, 0]), (3, -0.120, -1.575, 0.468, 90, [0, -1, 0]),
+             (9, -0.525, -1.575, 0.292, 90, [0, -1, 0]), (4, 1.353, -0.553, 0.485, 180, [1, 0, 0]),
+             (5, 1.353, 0.537, 0.482, 180, [1, 0, 0]), (10, 1.353, 0.000, 0.140, 180, [1, 0, 0])]
 
 
 class TestHandComputed(unittest.TestCase):
@@ -109,19 +111,24 @@ class TestFuseAndMisc(unittest.TestCase):
         self.assertAlmostEqual(geo.view_angle_deg([0, 0, 2], [1, 0, -1]), 45.0, places=6)
 
     def test_default_config_valid(self):
-        """CẤU HÌNH THẬT: bảng tag + phòng theo sa bàn 02/12/2026 (tường +y 1,805; ID7 thay ID6)."""
+        """CẤU HÌNH THẬT: bảng tag theo SỐ THƯỚC 20/12/2026, phòng «Phòng thử thực tế» (mã khung e9f8a8bc).
+
+        10 tag: giữ ID1–5 (lệch thước ≤ 20 mm), thay ID7 (lệch 349 mm), thêm ID8–11. Ghi theo TOẠ ĐỘ THƯỚC,
+        không chiếu lên mặt tường bao ngoài: ID3 / ID9 nằm trên tường TRONG của phòng chữ L (y = −1575), cách
+        tường bao −y (−2312) 737 mm – đó là hình học thật, không phải sai số."""
         cfg = load_config()                      # CẤU HÌNH THẬT
-        self.assertEqual(sorted(cfg.tags), [1, 2, 3, 4, 5, 7])
+        self.assertEqual(sorted(cfg.tags), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
         self.assertEqual(cfg.image_size, (640, 480))
         self.assertEqual((cfg.map["x"], cfg.map["y"]), ((-1.51, 1.355), (-1.0, 1.2)))     # = config.h MAP_X/Y_*
-        self.assertEqual(cfg.map["room"], {"x": (-1.522, 1.355), "y": (-1.577, 1.805)})     # phòng thật; tường +y đổi 02/12/2026
+        # Khung bao TƯỜNG của bản đồ đang dùng: 2877 × 4117 mm (phần chữ L nằm ở 5 hình cấm, không ở đây).
+        self.assertEqual(cfg.map["room"], {"x": (-1.522, 1.355), "y": (-2.312, 1.805)})
         self.assertEqual(cfg.map["obstacles"], [])
-        # extrinsic chốt 03/12/2026: TB 3 mẫu tâm tag ID5/ID4/ID3 (tagview), x theo thước 143 mm.
-        # Trước đó: x 0,096 (28/11) / 0,137 (21/11), z 0,285, roll −1,1, pitch −11,1.
-        self.assertEqual(cfg.extrinsic.rpy_deg, (0.7, -14.8, 0.0))         # camera ngửa lên 14,8°
+        # extrinsic KHUNG V11 (đo thước + app 20/12/2026): x 143 mm, z 310 mm, pitch 0 (camera song song sàn).
+        # Trước đó: 03/12 pitch −14,8 / z 0,285; 18/12 z 0,250. roll 0,7 vẫn là số 03/12, CHƯA đo lại trên V11.
+        self.assertEqual(cfg.extrinsic.rpy_deg, (0.7, 0.0, 0.0))
         # Ghi cứng CÓ CHỦ Ý: cả test này là bản sao các số ĐÃ DUYỆT trong apriltag.yaml để bắt thay đổi
         # vô tình (bảng tag, biên bản đồ cũng ghi cứng); đọc lại từ chính file đó sẽ thành so sánh rỗng.
-        self.assertEqual(tuple(cfg.extrinsic.t), (0.143, 0.0, 0.255))
+        self.assertEqual(tuple(cfg.extrinsic.t), (0.143, 0.0, 0.310))
         self.assertFalse(cfg.in_walls(1.40, 0.0))                          # tường +x 1,355 m
         self.assertFalse(cfg.in_walls(0.0, -1.10))                         # biên tạm −y −1,0 m
         for tid, x, y, z, yaw_deg, zt in REAL_TAGS:
@@ -132,9 +139,9 @@ class TestFuseAndMisc(unittest.TestCase):
             # R_map_tag: trực chuẩn, det = +1, yt chỉ xuống, zt đi vào tường, xt = yt × zt
             self.assertAlmostEqual(float(np.linalg.det(t.R)), 1.0)
             np.testing.assert_allclose(t.R.T @ t.R, np.eye(3), atol=1e-12)
-            np.testing.assert_allclose(t.R[:, 1], [0, 0, -1])
-            np.testing.assert_allclose(t.R[:, 2], zt)
-            np.testing.assert_allclose(np.cross(t.R[:, 1], t.R[:, 2]), t.R[:, 0])
+            np.testing.assert_allclose(t.R[:, 1], [0, 0, -1], atol=1e-12)
+            np.testing.assert_allclose(t.R[:, 2], zt, atol=1e-12)       # dòng yaw_deg: cos(90°) = 6e-17
+            np.testing.assert_allclose(np.cross(t.R[:, 1], t.R[:, 2]), t.R[:, 0], atol=1e-12)
             # điểm trước mặt tag 0,3 m nằm trong phòng thật (ID3: (−0,11; −1,277) ngoài vùng chạy tạm)
             rx, ry = cfg.map["room"]["x"], cfg.map["room"]["y"]
             px, py = x + 0.3 * math.cos(t.yaw), y + 0.3 * math.sin(t.yaw)

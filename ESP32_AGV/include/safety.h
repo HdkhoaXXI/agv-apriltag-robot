@@ -3,6 +3,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "bump_dir_core.h"   // MoveDir / BumpSpot: goc can nao dang cham (khung xe moi 2026-12-20)
+
 // Bitmask err_hex (PLAN 3.4)
 enum : uint16_t {
     ERR_LIM_R = 1u << 0, ERR_LIM_L = 1u << 1, ERR_OBST = 1u << 2, ERR_TIMEOUT = 1u << 3,
@@ -40,6 +42,17 @@ bool safetyStopNow();
 // kich) / nullptr. KHONG gom chot ToF: tu 1.5.2 chot chi chan lenh tien. Hoi THUAN nhu safetyStopNow().
 const char* safetyHardStopWhy();
 uint16_t safetyErrors();
+
+// ---------- Goc can dang cham (khung xe moi 4 cong tac, them 2026-12-20, nguoi dung chot) ----------
+// Hai chan doc mac SONG SONG tung ben (GPIO35 = truoc trai // sau trai, GPIO21 = truoc phai // sau
+// phai) nen chan chi noi BEN; TRUOC / SAU suy tu huong chuyen dong trong BUMP_DIR_WIN_MS truoc luc
+// chot muc (bump_dir_core.h, test_bumpdir). Khung bao: $EVT,LIMIT,<L|R>,<F|B|CCW|CW|0>.
+const char* safetyBumpSpotL();     // "TT" / "ST" / "?" khi ben trai dang nhan, nullptr khi khong nhan
+const char* safetyBumpSpotR();     // "TP" / "SP" / "?"
+// LUAT NHA: huong DUY NHAT duoc phep khi can con nhan (truoc -> lui, sau -> tien); NONE / nullptr =
+// khong co duong thoat (khong ro goc, hoac cham ca hai dau xe) -> dung nhu cu.
+MoveDir safetyBumpEscapeDir();
+const char* safetyBumpEscape();    // "F" / "B" / nullptr (de in ra trong `st`)
 
 // ---------- Phat hien MAT Pi (pilost_core.h; them 2026-11-21, nguoi dung duyet) ----------
 // GIAM SAT THU DONG: agv-link luon $PING dinh ky (200 ms CHAY_XE / 10 s NGHI) -> ESP khong gui gi
