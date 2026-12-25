@@ -20,6 +20,15 @@ ahead, a critical battery, a lost link or leaving the map.
 > This is a cleaned public copy of the project. Lab notes, raw measurement logs and the thesis report are kept private.
 > Comments and some docs are in Vietnamese.
 
+## Interactive system map
+
+<p align="center">
+  <a href="https://hdkhoaxxi.github.io/agv-apriltag-robot/"><img src="media/agv_wiki.gif" width="85%" alt="Rotating 3D map of the AGV system"></a>
+</p>
+
+**[Open the 3D map](https://hdkhoaxxi.github.io/agv-apriltag-robot/)** (in Vietnamese). It runs in any browser, on a phone or a computer. Each of the eight faces is
+one part of the system. Drag to rotate, tap a node to read what it does and open its source file, or play a step-by-step flow.
+
 ## What I worked on
 
 | Area | Details |
