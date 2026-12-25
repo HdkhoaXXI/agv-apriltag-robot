@@ -27,7 +27,6 @@ hoặc ra ngoài bản đồ.
 
 **[Mở bản đồ 3D](https://hdkhoaxxi.github.io/agv-apriltag-robot/)**. Chạy trên mọi trình duyệt, cả điện thoại lẫn máy tính. Mỗi mặt trong tám mặt là một phần của hệ
 thống. Kéo để xoay, bấm một nút để xem nó làm gì và mở tệp mã nguồn, hoặc chạy từng bước một luồng hoạt động.
-Trang còn có 12 bài học, 12 phòng thí nghiệm bấm thử được (tìm đường, PID, cổng POSE, dừng vì ToF…), thẻ ôn và trò bắt bệnh.
 
 ## Phần việc đã làm
 

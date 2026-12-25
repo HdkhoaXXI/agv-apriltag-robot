@@ -28,7 +28,6 @@ ahead, a critical battery, a lost link or leaving the map.
 
 **[Open the 3D map](https://hdkhoaxxi.github.io/agv-apriltag-robot/)** (in Vietnamese). It runs in any browser, on a phone or a computer. Each of the eight faces is
 one part of the system. Drag to rotate, tap a node to read what it does and open its source file, or play a step-by-step flow.
-It also has a 12-lesson course, 12 interactive labs (path planning, PID, pose gating, ToF stopping…), flashcards and a fault-finding quiz.
 
 ## What I worked on
 
