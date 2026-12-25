@@ -6,6 +6,7 @@ import pathlib
 import shutil
 import tempfile
 import threading
+import time
 
 import app as webapp
 import agv_state
@@ -23,7 +24,7 @@ class ClientGia:
     def command(self, name, *args):
         return {"ok": False, "ma_loi": "KHONG_NOI", "info": "gia", "seq": 0, "da_gui": False}
 
-    set_pose = command
+    set_pose = set_v = command
 
 
 class QuyenGia(quyen_lai.QuyenLai):
@@ -84,6 +85,9 @@ def ung_dung(quyen=None):
     gan(webapp, "ctl_ip_ok", lambda ip: True)
     gan(webapp, "PHONG_FILE", str(t / "config_room.h"))              # không đọc / ghi file thật
     gan(webapp, "KHO_FW", str(t / "kho"))
+    gio = time.time() + 3600                                         # nhãn dài nhất dưới nút POSE
+    (t / "pose_tk.json").write_text(json.dumps({"t": gio, "ngung": "", "thay": [], "pose": {
+        "t": gio, "x_mm": -1005, "y_mm": -692, "yaw_deg": -157.4, "tags": [[12, 2.49], [11, 2.39]]}}), encoding="utf-8")
     ngay = t / "data" / "2026-12-04"
     ngay.mkdir(parents=True)
     (ngay / "vi_tri_thuc.csv").write_text(
@@ -139,9 +143,14 @@ MO_THE = """(function (p) {
   setPanel(p, false);
   const g = document.querySelector('.panel[data-panel="' + p + '"]');
   g.querySelectorAll('.lop-list li').forEach(li => li.classList.add('mo'));
-  g.querySelectorAll('#xe-kieu, #xe-cn, #xe-dg, #ctl-vong-row, #ctl-pose-xn, #ctl-pose-goc-hang, #ctl-vat, #vtt-canh, #tk-nhap-btns, #tk-dinh-row')
+  g.querySelectorAll('#xe-kieu, #non-kieu, #xe-cn, #xe-dg, #ctl-vong-row, #ctl-vat, #vtt-canh, #tk-nhap-btns, #tk-dinh-row')
    .forEach(e => { e.hidden = false; });
   g.querySelectorAll('details').forEach(d => { d.open = true; });
+  if (p === 'ctl') {                             // đặt pose ở bước 3, chú thích dài nhất
+    ctlPoseWhy = () => ''; vttXe = null; vttMo = true; vttCach = 'cam'; vttBuoc = 2;
+    vttTkChu = 'ID2 2,49 m, ID11 2,39 m, ID12 2,61 m'; vttTLay = Date.now() + 1e7;
+    vttDien(-1005, -692, -157.4, 'camera tham khảo');
+  }
   // thẻ Bản đồ: mở trình sửa để đo bảng nhập số (kèm một dòng đỏ), đo xong thoát ở thẻ sau
   if (typeof tkNhap !== 'undefined' && mapData) {
     if (p === 'map' && !tkNhap) { mapData.readonly = false; tkSua(); tkbApDung('tuong', 'dai', 0, 0); }

@@ -153,9 +153,39 @@ class TestDoCuoiVaCamera(Base):
     def test_api_vitri_chi_con_camera_tuong_va_do_cuoi(self):
         dong_pose(self.tmp)
         d = self.c.get("/api/vitri").get_json()
-        self.assertEqual(sorted(d), ["camera", "do_cuoi", "tuong_x", "tuong_y"])
+        self.assertEqual(sorted(d), ["cam_ly_do", "camera", "do_cuoi", "tham_khao", "tuong_x", "tuong_y"])
         self.assertEqual((d["camera"]["x_mm"], d["camera"]["yaw_deg"], d["do_cuoi"]), (-132, 2.0, None))
         self.assertEqual(self.esp.rx, [])                           # chỉ đọc: không gửi gì tới xe
+
+    def tk(self, tuoi=0.0, tuoi_pose=0.0, **kw):
+        d = dict({"t": time.time() - tuoi, "ngung": "", "thay": [[2, "xa"], [11, "xa"]],
+                  "pose": {"x_mm": 1005, "y_mm": 692, "yaw_deg": -157.4, "tags": [[2, 2.49], [11, 2.39]],
+                           "t": time.time() - tuoi - tuoi_pose}}, **kw)
+        with open(os.path.join(self.tmp, "pose_tk.json"), "w") as fh:
+            json.dump(d, fh)
+        return self.c.get("/api/vitri").get_json()
+
+    def test_tham_khao_chi_khi_khong_co_pose_va_khong_gui_gi(self):
+        j = self.tk()
+        self.assertIsNone(j["camera"])
+        self.assertEqual((j["tham_khao"]["x_mm"], j["tham_khao"]["chu"]), (1005, "ID2 2,49 m, ID11 2,39 m"))
+        dong_pose(self.tmp)                                         # có POSE đạt chuẩn: không dùng tham khảo
+        j = self.tk()
+        self.assertEqual((j["camera"]["x_mm"], j["tham_khao"]), (-132, None))
+        dong_pose(self.tmp, tuoi=6)
+        self.assertIsNotNone(self.tk()["tham_khao"])
+        self.assertEqual(self.esp.rx, [])
+
+    def test_ly_do_nut_mo(self):
+        self.assertIn("agv-loc không chạy", self.c.get("/api/vitri").get_json()["cam_ly_do"])
+        for kw, chu in (({"tuoi": 9}, "agv-loc không chạy"), ({"pose": None, "thay": []}, "không thấy tag nào"),
+                        ({"pose": None, "thay": [[2, "cat_mep"], [5, "cat_mep"]]}, "ID2, ID5 bị cắt ở mép ảnh"),
+                        ({"pose": None, "thay": [[9, "la"]]}, "ID9 chưa có trong bảng"),
+                        ({"pose": None, "thay": [], "ngung": "xe dang chay"}, "xe đang chạy"),
+                        ({"tuoi_pose": 6}, "quá xa")):
+            j = self.tk(**kw)
+            self.assertIsNone(j["tham_khao"], kw)
+            self.assertIn(chu, j["cam_ly_do"], kw)
 
     def test_do_cuoi_lay_dong_moi_nhat_cua_ba_tep(self):
         goc = pathlib.Path(self.tmp) / "data" / time.strftime("%Y-%m-%d")
@@ -240,56 +270,6 @@ class TestJs(cj.CtlBase):
     def val(self, i):
         return self.j('document.getElementById("%s").value' % i)
 
-    def poses(self):
-        return [p for p in self.j("__posts") if p[0] == "pose"]
-
-    def nut_pose(self, x, y, th):
-        self.v("ctlOnLive(__ON); " + " ".join("document.getElementById('%s').value = '%s';" % kv
-               for kv in (("ctl-px", x), ("ctl-py", y), ("ctl-pth", th))) + " __click('ctl-pose');")
-
-    def chu(self):
-        return self.j('document.getElementById("ctl-pose-note").textContent')
-
-    def test_nut_pose_xac_nhan_roi_gui_va_hien_phan_hoi(self):
-        self.v("__reply = { ok: true, info: 'pose x -135 y -625 mm' };")
-        self.nut_pose("-135.4", "-624.6", "90.04")
-        self.assertEqual(self.poses(), [])
-        self.v("__click('ctl-pose-co');")
-        self.assertEqual({k: self.poses()[0][1][k] for k in ("x_mm", "y_mm", "th_deg", "nguon")},
-                         {"x_mm": -135, "y_mm": -625, "th_deg": 90, "nguon": "tay"})
-
-    def test_nut_pose_so_sai_khong_hoi(self):
-        for x, y, th, chu in (("", "0", "0", "Nhập đủ"), ("0", "0", "181", "θ phải"),
-                              ("1356", "0", "0", "Ngoài diện tích chạy"), ("0", "-1001", "0", "Ngoài diện tích chạy")):
-            self.nut_pose(x, y, th)
-            self.assertIn(chu, self.chu(), (x, y, th))
-            self.assertTrue(self.j('document.getElementById("ctl-pose-xn").hidden'))
-        self.assertEqual(self.poses(), [])
-
-    def test_nut_pose_va_nut_dien_cung_khoa(self):
-        self.v("vttCam = { x_mm: 1, y_mm: 2, yaw_deg: 3 }; vttDo = { x_mm: 1, y_mm: 2, th_deg: 3, gio: '1', tep: 't' };"
-               " vttLan = Date.now();")                              # không để vttTai() ghi đè số giả
-        for js, chu in (("ctlSetLock(true); ctlRender(); vttRender();", "Mở khoá"),
-                        ("__unlock(); ctlOnLive({ ctl: CTL_ON, sta: { mode: 'RUN', age_s: 0 } });", "đang chạy")):
-            self.v("ctlOnLive(__ON); " + js)
-            self.assertEqual(self.j('["ctl-pose", "ctl-pose-cam", "ctl-pose-do"].map(i => document.getElementById(i).disabled)'),
-                             [True, True, True])
-            self.assertIn(chu, self.chu())
-        self.v("__unlock(); ctlOnLive(__ON);")
-        self.assertEqual(self.j('["ctl-pose", "ctl-pose-cam", "ctl-pose-do"].map(i => document.getElementById(i).disabled)'),
-                         [False, False, False])
-
-    def test_chon_o_khoa_khi_xe_dang_chay(self):
-        """21/12/2026: "Chọn ô" phải mờ theo cùng luật với nút POSE."""
-        self.v("ctlOnLive(__ON); vttChonDat(true);")
-        self.assertEqual(self.j('[!!document.getElementById("ctl-pose-chon").disabled, vttChoose]'), [False, True])
-        self.v("ctlOnLive({ ctl: CTL_ON, sta: { mode: 'RUN', age_s: 0 } });")
-        self.assertEqual(self.j('[!!document.getElementById("ctl-pose-chon").disabled, vttChoose]'), [True, False])
-        self.v("__click('ctl-pose-chon');")                      # bấm lúc khoá: không bật lại
-        self.assertFalse(self.j("vttChoose"))
-        self.v("ctlOnLive(__ON);")
-        self.assertFalse(self.j('!!document.getElementById("ctl-pose-chon").disabled'))
-
     def test_cho_moc_ngoai_khoang_khong_gui_va_mac_dinh(self):
         self.v("CTL_ON.cho_moc = { t_max_ms: 500, min: 0, max: 2000, da_chinh: true }; ctlOnLive(__ON);")
         gui = lambda: [p[1].get("t_max_ms", p[1].get("mac_dinh")) for p in self.j("__posts") if p[0] == "cho_moc"]
@@ -299,54 +279,6 @@ class TestJs(cj.CtlBase):
         self.assertEqual(gui(), [])
         self.v("document.getElementById('ctl-cho').value = '0'; __click('ctl-cho-dat'); __click('ctl-cho-md');")
         self.assertEqual(gui(), [0, True])
-
-    def cap(self):
-        return [self.val(i) for i in ("ctl-px", "ctl-py", "ctl-pth")]
-
-    def go(self, i, v):
-        self.v("var __e = document.getElementById('%s'); __e.value = '%s'; __e.fire('input', {});" % (i, v))
-
-    def test_lay_tu_camera_chi_dien_o_khong_gui(self):
-        self.v("ctlOnLive(__ON); vttLan = Date.now(); vttCam = { x_mm: 1, y_mm: 2, yaw_deg: 3, tags: '4' }; vttRender(); __click('ctl-pose-cam');")
-        self.assertEqual(self.cap(), [1, 2, 3])
-        self.assertEqual(self.j("vttNguon"), "camera")
-        self.assertEqual(self.poses(), [])                          # chưa bấm POSE + xác nhận thì không gửi gì
-        self.assertTrue(self.j('document.getElementById("ctl-pose-xn").hidden'))
-        self.v("__click('ctl-pose'); __click('ctl-pose-co');")
-        self.assertEqual({k: self.poses()[0][1][k] for k in ("x_mm", "y_mm", "th_deg", "nguon")},
-                         {"x_mm": 1, "y_mm": 2, "th_deg": 3, "nguon": "camera"})
-
-    def test_tu_luot_do_cuoi_chi_dien_o_khong_gui(self):
-        self.v("ctlOnLive(__ON); vttLan = Date.now(); vttDo = { x_mm: -135, y_mm: -375, th_deg: 90, gio: '10:30:15', tep: 'vi_tri_thuc.csv' };"
-               " vttRender(); __click('ctl-pose-do');")
-        self.assertEqual(self.cap(), [-135, -375, 90])
-        self.assertEqual(self.j("vttNguon"), "đo thước")
-        self.assertIn("10:30:15", self.chu())
-        self.assertEqual(self.poses(), [])
-        self.v("__click('ctl-pose'); __click('ctl-pose-co');")
-        self.assertEqual(self.poses()[0][1]["nguon"], "đo thước")
-
-    def test_go_tay_dat_lai_nguon_va_huy_xac_nhan(self):
-        self.v("ctlOnLive(__ON); vttDien(0, 0, 0, 'camera'); __click('ctl-pose');")
-        self.assertFalse(self.j('document.getElementById("ctl-pose-xn").hidden'))
-        self.go("ctl-px", "10")
-        self.assertEqual((self.j("vttNguon"), self.j('document.getElementById("ctl-pose-xn").hidden')), ("tay", True))
-        self.v("__click('ctl-pose-co');")
-        self.assertEqual(self.poses(), [])
-
-    def test_khung_pose_chon_o_va_goc_nhanh(self):
-        self.v("ctlOnLive(__ON); __click('ctl-pose-chon');")
-        self.assertFalse(self.j('document.getElementById("ctl-pose-goc-hang").hidden'))
-        self.v("var __p = mmToCanvas(120, 100); vttPickDown({ offsetX: __p[0], offsetY: __p[1] });")
-        self.assertEqual(self.cap()[:2], [115, 125])
-        self.assertIn("rồi bấm POSE", self.chu())
-        self.v("var __s = document.getElementById('ctl-pose-goc'); __s.value = '180'; __s.fire('change', {});")
-        self.assertEqual(self.cap()[2], "180")
-        self.assertEqual(self.poses(), [])
-        self.v("__click('ctl-pose'); __click('ctl-pose-co');")
-        self.assertEqual({k: self.poses()[0][1][k] for k in ("x_mm", "y_mm", "th_deg", "nguon")},
-                         {"x_mm": 115, "y_mm": 125, "th_deg": 180, "nguon": "ô"})
-        self.assertEqual(self.j("vttPickDown({ offsetX: 0, offsetY: 0 })"), False)
 
     def test_lien_ket_sang_agv_live_lay_host_tu_location(self):
         self.v("globalThis.location = { protocol: 'http:', hostname: 'pi.local' }; vttLien();")

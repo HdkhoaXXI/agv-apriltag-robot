@@ -113,21 +113,39 @@
       <tbody><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr></tbody></table></div>
     <div id="std-suggest"><b title="Chỉ là chữ, tự chỉnh bằng Camcfig">Gợi ý chỉnh:</b><ul class="sug"><li></li><li></li><li></li><li></li></ul></div>
     </div>
-    <h2 title="Chỉ ghi vào camera khi bạn kéo thanh trượt, gõ ô số hoặc bấm 'Tải cấu hình đang chọn'; chỉ control trong danh sách cho phép; không bao giờ ghi độ phân giải, định dạng, fps, focus, zoom. Khoá khi xe đang chạy.">Camera V4L2 <span id="v4l2-st" class="dim small"></span></h2>
+    <h2 title="Chỉ ghi vào camera khi bạn kéo thanh trượt, gõ ô số hoặc bấm 'Tải cấu hình đang chọn'; chỉ control trong danh sách cho phép; không bao giờ ghi độ phân giải, định dạng, fps, focus, zoom. Khoá khi xe đang chạy.">Camera V4L2 <span id="v4-cd-nhan" class="v4-nhan">Thủ công</span></h2>
+    <div class="v4-hang">
+      <label for="v4-cd-chon">Chế độ</label>
+      <select id="v4-cd-chon" title="Thủ công: tự kéo thanh trượt, lưu / tải cấu hình. Agent tự chỉnh: bảng chỉ để xem, máy dò bộ thông số tốt nhất cho AprilTag rồi đề xuất. Dịch vụ khởi động lại thì về Thủ công.">
+        <option value="thu_cong">Thủ công</option><option value="agent">Agent tự chỉnh</option></select>
+      <button type="button" id="v4-cd-ok" disabled>Xác nhận</button>
+    </div>
+    <p id="v4l2-st" class="dim small giu-cho"></p>
+    <div class="v4-hang">
+      <button type="button" id="tc-bat" disabled title="Dò phơi sáng, gain, độ sáng, tương phản, gamma, độ nét (tối đa khoảng 2 phút) rồi trả camera về bộ cũ và đưa ra đề xuất. Cần: chế độ Agent tự chỉnh, không có lượt chạy, xe đứng yên, thấy ít nhất 1 tag. Không đổi độ phân giải, focus, zoom.">Tự chỉnh cho AprilTag</button>
+      <button type="button" id="tc-dung" hidden>Dừng</button>
+      <button type="button" id="tc-ap" hidden title="Ghi bộ đề xuất vào camera, đọc lại kiểm lệch rồi lưu file ..._tu_chinh.json. File này được tự nạp ở lần khởi động sau.">Áp dụng</button>
+      <button type="button" id="tc-lai" hidden title="Trả camera về bộ thông số trước khi tự chỉnh và bỏ đề xuất.">Quay lại bộ cũ</button>
+    </div>
+    <progress id="tc-td" max="100" value="0" aria-label="Tiến độ tự chỉnh" hidden></progress>
+    <div id="tc-chu" class="small" role="status"></div>
+    <div id="tc-kq"></div>
     <p id="v4l2-nap" hidden></p>
     <p id="v4l2-lock" hidden></p>
     <p id="v4l2-lech" hidden></p>
     <div id="v4l2-ctrls"></div>
+    <div id="v4l2-msg"></div>
+    <div id="v4-tay">
     <div class="v4-hang">
       <input id="v4l2-note" placeholder="ghi chú" aria-label="Ghi chú" autocomplete="off">
       <button type="button" id="v4l2-save">Lưu cấu hình hiện tại</button>
       <button type="button" id="v4l2-load">Tải cấu hình đang chọn</button>
     </div>
-    <div id="v4l2-msg"></div>
     <div id="v4l2-confirm" hidden></div>
     <div id="v4l2-list" class="hist"></div>
     <div id="v4l2-apply-out"></div>
     <div id="v4l2-view"></div>
+    </div>
     <details><summary>Ngưỡng đang dùng (apriltag.yaml)</summary><pre id="thr" data-cuon-ngang="1"></pre></details>
     </div>
     <div data-khu="hc">
@@ -251,6 +269,7 @@
 <script src="/static/nhatky.js"></script>
 <script src="/static/statline.js"></script>
 <script src="/static/v4l2panel.js"></script>
+<script src="/static/v4l2agent.js"></script>
 <script src="/static/live.js"></script>
 <script src="/static/tagview.js"></script>
 <script src="/static/mapview.js"></script>

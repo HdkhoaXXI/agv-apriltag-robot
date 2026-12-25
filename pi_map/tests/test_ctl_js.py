@@ -36,6 +36,7 @@ class CtlBase(unittest.TestCase):
         self.c = dom.TestTrangTrongV8.ctx(dom.TestTrangTrongV8())
         self.c.eval(EXTRA)
         self.c.eval(dom._doc("static", "ctl.js"))
+        self.c.eval(dom._doc("static", "dung_bao.js"))
         self.c.eval("__boot(); ctlOnLive({ ctl: CTL_ON });")
 
     def j(self, expr):
@@ -698,7 +699,7 @@ class TestLoopTour(CtlBase):
         cot = dom.HTML.split('class="ctl-cot">')[1].split('id="ctl-msg"')[0]
         vt = [cot.index('id="%s"' % i) for i in ("ctl-pose", "ctl-pick", "ctl-loop")]
         self.assertEqual(vt, sorted(vt))
-        self.assertEqual(cot.count('class="ctl-chu"'), 4)                 # lý do POSE / chờ mốc / LOOP TOUR / quét tag
+        self.assertEqual(cot.count('class="ctl-chu"'), 5)                 # lý do POSE / chờ mốc / LOOP TOUR / quét tag / tự né / tốc độ
         self.assertIn(">MỐC</button>", cot)
         self.assertNotIn('id="ctl-pause"', dom.HTML)                      # PAUSE chỉ có MỘT nút: #noi-pause
         self.assertEqual(dom.HTML.count(">PAUSE</button>"), 1)

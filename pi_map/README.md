@@ -9,6 +9,7 @@ pi_map/
 ├── app.py              # Flask app chính
 ├── gen_default.py      # Sinh default.json từ config.h + apriltag.yaml
 ├── map_grid.py         # Quy đổi toạ độ ↔ ô lưới, phân loại ô (thuần Python)
+├── tu_ne.py            # Tự né vật cản khi PAUSE vì ToF (mặc định tắt)
 ├── map_store.py        # Lưu / mở / xoá bản đồ người dùng (~/agv_maps/)
 ├── agv_state.py        # Đọc trạng thái AGV (phiên, kết nối ESP)
 ├── map_layers.py       # LỚP BẢN ĐỒ + chuyển đổi file bản đồ sang định dạng 2 (đọc file cũ)
@@ -16,7 +17,7 @@ pi_map/
 ├── esp_frames.py       # Phân tích khung ESP tự phát ($ODO/$STA/$EVT/$CSV/$PWR) – thuần Python
 ├── live_state.py       # Gom khung thành trạng thái LIVE (pose, vệt, sự kiện, đích)
 ├── esp_listen.py       # Đọc ~/agv_link/esp.sock – lớp ĐỌC, không ghi byte nào
-├── esp_ctl.py          # ĐƯỜNG GHI DUY NHẤT: GOTO / GO / PAUSE / STOP / TURN (Pha 2) + dòng chữ `pose x y θ`
+├── esp_ctl.py          # ĐƯỜNG GHI DUY NHẤT: GOTO / GO / PAUSE / STOP / TURN (Pha 2) + dòng chữ `pose x y θ`, `v <mm/s>`
 ├── vi_tri_thuc.py      # hàng POSE: camera, lượt đo thước cuối, cảnh báo vùng ESP
 ├── ctl_watch.py        # Nhịp sống trình duyệt đang lái -> tự PAUSE (không chạm socket)
 ├── quyen_lai.py        # Quyền điều khiển: một thời điểm một tab được lái
@@ -146,7 +147,7 @@ một kết nối, một khung, chờ ACK / NAK đúng `seq` tối đa 1 s, **kh
   `/api/ctl/points` (cùng hàng rào IP; `POST`/`DELETE` bắt buộc JSON; không gửi gì tới ESP). Đang chạy lộ trình thì
   khoá (409). **2.5.1:** trang cũng khoá mọi thao tác CHỈNH lộ trình khi `$STA` ngoài IDLE / READY / DONE (xe chạy
   bằng lệnh gõ terminal cũng tính) hoặc lộ trình đang chạy dở, kể cả lúc PAUSE – "Xoá hết", "Xoá", MỐC, ô "Xoay",
-  "Chạy từ mốc đầu", "Đi ngay", "Chọn ô" mờ và chặn cả trong hàm (`ctlBanWhy()`), kèm dòng xám "Đang chạy – khoá
+  "Chạy từ mốc đầu", "Đi ngay" mờ và chặn cả trong hàm (`ctlBanWhy()`), kèm dòng xám "Đang chạy – khoá
   chỉnh lộ trình". **2.6.1:** "Chạy từ mốc đầu" / "Chạy mốc hiện tại" bị khoá thì hiện "Khoá: <lý do>" ngay dưới nút
   (`ctlRunWhy()` / `ctlTiepWhy()`, gồm cả `ctlBanWhy()`). PAUSE / STOP / "Huỷ lộ trình" không bị chặn; đang PAUSE thì POSE và "Chạy mốc hiện tại" vẫn dùng
   được. pi_map khởi động lại giữa lộ trình → ghi "đã huỷ", **không bao giờ chạy tiếp**. Tải lại trang giữa lộ
@@ -193,7 +194,8 @@ một kết nối, một khung, chờ ACK / NAK đúng `seq` tối đa 1 s, **kh
   trả ô / cạnh chặn + đường dự kiến (chỉ xem). Lệnh terminal không né.
 - **Cỡ biểu tượng** (1.8.3): theo mm thật trên sàn, tối thiểu 6 px – bảng ở [`docs/releases/v1.8.3.md`](../docs/releases/v1.8.3.md).
 - **Lớp lộ trình** (thẻ Hiển thị, 1.8.1; kéo-thả, nút bánh răng; nhớ ở trình duyệt): **Vị trí** (mốc a, b, c…, "Vị trí đầu",
-  "Vị trí đích", nhãn "sai … mm"), **Lộ trình dự kiến**, **Quỹ đạo xe** (nút "Xoá" xoá cả ở máy chủ: `DELETE /api/track`,
+  "Vị trí đích", nhãn "sai … mm"), **Lộ trình dự kiến**, **Ô đang chọn**, **Ô vật cản tự động (ToF/cản)**, **Viền CAUTION 375 mm**
+  (2.8.0; `LT.chon`, `LT.vat`, `LT.vien`), **Quỹ đạo xe** (nút "Xoá" xoá cả ở máy chủ: `DELETE /api/track`,
   `DELETE /api/live/trail`). Thẻ **Mô phỏng**: `docs/releases/v1.6.2.md`. API chỉ xem: `/api/plan/<bản đồ>`, `/api/track`.
 - **Ô đích "Đi ngay"** (viền 2 px màu nhấn): nét liền khi chờ xác nhận / ACK, nét đứt khi đang chạy; bỏ khi Huỷ, NAK /
   lỗi, `PATH_DONE`, `STOP` được ACK, hoặc đi điểm khác. Màn ≤ 900 px: ngăn kéo tự đóng khi chọn ô / hỏi xác nhận.
@@ -249,6 +251,14 @@ gồm cả góc phòng nằm giữa hai tia; camera ngoài khung thì không v�
 duyệt – chỉ đọc, không chép bảng tag). Một lần gọi ~6 ms; trang chỉ gọi lại khi pose đổi > 20 mm / 2°
 và tối đa 2 lần/giây. Thiếu file hiệu chuẩn → vẫn vẽ nón bằng FOV mặc định, phần tag để trống.
 
+**Kết quả PAUSE / STOP** (2.8.0, `dung_bao.js`, băng `#dung-bao`): không được ACK thì máy chủ kèm `xe` (mode, lý do, tuổi khung, còn lăn, link,
+lộ trình) vào câu trả lời; `dungBao()` chọn câu + màu. Chỉ mức đỏ khuyên ngắt công tắc pin; khung gần nhất nói xe đứng yên thì không đỏ.
+PAUSE bị NAK khi lộ trình còn chạy (khe ngay sau DONE ở mốc) → `_pause_bi_nak` huỷ lộ trình khi còn giữ `_gate`, trả `lt_dung` ("tại mốc b"); xe đã PAUSE sẵn thì giữ lộ trình.
+
+**Nón của pose đang nhập** (2.8.0, `vitri.js` + `drawNonPose`): điền / sửa x, y, θ của POSE thì vẽ nón (cùng `drawCamCone`) + khung xe mờ
+tại đó, tắt cùng luật với ô vừa chọn. "Tag dự đoán" bật thì hỏi `/api/live/thay` (trễ 150 ms, cùng `localize.predict`), tô tag và ghi
+"Pose này thấy N tag". Kiểu hai nón: bánh răng của "Nón cam" (`NON` trong `live.js`, trình duyệt nhớ). Không gửi gì tới xe.
+
 > **Extrinsic đang dùng:** x_m **0,143** · y 0 · z **0,255 m** · roll **+0,7°** · pitch **−14,8°** · yaw 0° (nguồn: chốt 03/12/2026, TB 3 mẫu tâm tag ID5/ID4/ID3, tagview; x_m theo thước 143 mm). Lịch sử – trước 03/12: x_m 0,096 · y 0 · z 0,285 m · roll −1,1° · pitch −11,1° · yaw 0°. Hai hạn chế:
 > - bộ tham số chốt từ 3 mẫu, KHÔNG phải quy trình Ghi mẫu 30 khung/mẫu;
 > - 3 mẫu chụp khi tâm tag chưa nằm trong ±10 px của điểm chính (lệch dọc 19-49 px), nên độ bất định còn lớn; roll kém chắc nhất, phân tán ±0,65°.
@@ -262,6 +272,7 @@ và tối đa 2 lần/giây. Thiếu file hiệu chuẩn → vẫn vẽ nón b�
 | `GET /api/live/stream?trail_s=N` | **SSE 5 Hz** (trang dùng mặc định) |
 | `GET /api/live?trail_s=N` | poll (dự phòng khi không dùng được SSE) |
 | `GET /api/live/cam` | extrinsic + FOV của camera |
+| `GET /api/live/thay?x_mm=&y_mm=&th_deg=` | tag camera thấy được ở pose đang nhập (2.8.0, chỉ tính) |
 | `DELETE /api/live/trail` | nút **Xoá vệt** (chỉ xoá vệt trong RAM) |
 
 Đọc socket ở **luồng riêng** (`esp_listen`), Flask chỉ đọc ảnh chụp → đo trên Pi 4 với 1 client SSE:
@@ -394,7 +405,7 @@ bị = CSS × `devicePixelRatio`) chỉ được đặt trong `resize()` của `
 | 2 ngón (cảm ứng) | zoom quanh điểm giữa 2 ngón |
 | **Bấm trái / chạm khi ngăn bên phải đang mở** (2.7.0) | **chỉ đóng ngăn**, không chọn hình; đi quá 6 px thì là kéo như trên |
 
-**Không đóng ngăn** khi đang bật chế độ dùng cú bấm trên bản đồ: vẽ vật cản, Chỉnh sửa map, hình xe, MỐC, Chọn ô, đặt tag,
+**Không đóng ngăn** khi đang bật chế độ dùng cú bấm trên bản đồ: vẽ vật cản, Chỉnh sửa map, hình xe, MỐC, POSE "Từ map", đặt tag,
 mục "Lộ trình dò tag" đang mở. Danh sách nằm ở `banDoBan()` (`map.js`): thêm chế độ mới thì khai ở đó.
 
 **Con trỏ**: mặc định **mũi tên** bình thường · **`move`** khi rê lên một hình vẽ (chỉ khi không bật
@@ -404,7 +415,7 @@ mũi tên · **dấu thập** khi đang bật công cụ vẽ. Menu chuột ph�
 Kéo bằng chuột phải cũng **tự tắt "Theo xe"** như mọi thao tác khung nhìn bằng tay.
 Nhả chuột ngoài vùng bản đồ vẫn thôi kéo (`mouseup` trên `window` + `mouseleave`).
 
-Cảm ứng xử lý ngay trong `map.js` (`touchstart/move/end`): ở chế độ chọn bằng cú bấm (MỐC, Chọn ô, đặt tag,
+Cảm ứng xử lý ngay trong `map.js` (`touchstart/move/end`): ở chế độ chọn bằng cú bấm (MỐC, POSE "Từ map", đặt tag,
 lộ trình dò tag, chỉnh sửa map) thì **chạm (≤ 6 px) = chọn, kéo hoặc hai ngón = kéo / phóng bản đồ** (2.7.0). Khi bật công cụ
 vẽ, hoặc chạm vào hình lúc không có chế độ nào, để trình duyệt tự sinh sự kiện chuột như cũ (vẽ / chọn hình). Giới hạn zoom `0,01 – 4 px/mm` (`VIEW_SCALE_MIN/MAX`); tâm khung nhìn không ra ngoài biên
 bản đồ quá `VIEW_PAN_SLACK_MM` = 1,5 m nên không bao giờ "mất" bản đồ.
@@ -726,7 +737,7 @@ Web không build, không nạp, không tự restart dịch vụ: chỉ ghi `ESP3
 hay hình cấm che. Mỗi đoạn cần ≥ 2 điểm dừng khác nhau.
 
 **CHẾ ĐỘ QUÉT (2.4.2).** Bấm SCAN là vào chế độ quét: **chỉ** mục "Lộ trình dò tag" hoạt động; mọi mục khác của thẻ
-Điều khiển (POSE, Chọn ô, Lấy từ camera, Chờ ở mốc, PAUSE, MỐC, LOOP TOUR, Quét tag khi dừng, Lộ trình…) và các thẻ
+Điều khiển (POSE, Chờ ở mốc, PAUSE, MỐC, LOOP TOUR, Quét tag khi dừng, Lộ trình…) và các thẻ
 Bản đồ / Vật cản / Tag / Hiển thị / Mô phỏng bị **làm mờ + khoá** (`inert`), kèm băng "Đang ở chế độ quét – bấm
 TAGOK hoặc Thoát quét". **Ngoại lệ an toàn: nút STOP luôn bấm được**; thẻ Sự kiện (chỉ xem) vẫn mở. Khoá nằm ở **một
 chỗ duy nhất** (`quet.js: qKhoaUi`, dùng lại đúng cơ chế của RUN / STOP), không rải `disabled` từng nút; ngoài chế độ
@@ -825,24 +836,74 @@ Không có `py_mini_racer`: `test_js_dom.py` **skip hết** (phần JS coi như 
   NAK `TOF` / `BUMP` không tính; cản chạm lúc xe không chạy không thêm ô.
 - Thêm một hình vuông 250 mm vào chướng ngại của **bản đồ đang dùng** (khoá `tu_dong`, `gio`, `luc`): ToF = ô chứa
   điểm trước tâm trục 250 mm; cản trái / phải = ô bên trái / phải của ô đó; không rõ bên = ô trước mặt.
-  Không thêm: ô xe đang đứng, ô có mốc, ngoài diện tích chạy, đã có hình. Mỗi lần ghi một dòng Sự kiện.
-- Lộ trình đang chạy không thấy ô thêm sau khi nó bắt đầu; hiệu lực từ lệnh chạy kế tiếp.
-- Một ô này chặn cả vùng 3×3 (bộ lập đường chặn ô có tâm cách hình < 200 mm) nên xe vừa dừng thường đứng trong ô bị
-  chặn. **Từ 04/12: ô XUẤT PHÁT bị chặn vẫn được đi RA** (không đi xuyên hình; bước đầu đúng một ô). Chỉ miễn cho ô đó:
+  **ToF (2.8.0): ghi ở mọi vị trí**, kể cả ô có mốc, ô xe đang đứng, ngoài diện tích chạy (kẹp trong lưới bản đồ); chỉ không nhân
+  đôi khi đã có hình. Cản: không thêm ở ô xe đang đứng, ô có mốc, ngoài diện tích chạy, đã có hình. Mỗi lần ghi một dòng Sự kiện.
+- **Ô tự động (ToF và cản) chỉ chặn ĐÚNG ô của nó** khi lập đường, không nở 200,5 mm (2.8.0, `lap_duong.o_tu_dong`; người dùng duyệt
+  24/12, biết rủi ro quẹt hông): đường đi qua được 8 ô quanh. Người dùng kéo / co hình thì chặn mọi ô hình đè lên. Vật vẽ tay, hình
+  cấm, tường / biên giữ nguyên độ nở và luật 350 mm khi quay.
+- **CAUTION (sát vật cản)** (2.8.0): tâm xe trong 8 ô quanh một ô tự động, hoặc cách mép nó < 200,5 mm → nhãn vàng cam cạnh nhãn trạng thái
+  trên thanh trên cùng; ra khỏi vùng thì tự tắt. Máy chủ xét 5 lần / giây trên bản đồ đang dùng (`LoTrinh._xet_sat`, `/api/live` khoá
+  `caution`), ghi thẻ Sự kiện và CSV lượt (`CAUTION_VAO`, `CAUTION_RA`) chỉ khi đổi trạng thái. Mất vị trí xe thì ẩn nhãn, không ghi "ra".
+  Không gửi gì tới xe, không đổi tốc độ, không còi.
+- Lộ trình đang chạy không thấy ô thêm sau khi nó bắt đầu; hiệu lực từ lệnh chạy kế tiếp, hoặc từ lần **tự né** (2.8.0).
+- **Ô vừa chọn** (2.8.0, `static/o_sang.js`): mọi chế độ chọn ô của thẻ Điều khiển tô sáng ô vừa bấm (token `--map-o-sang`) kèm nhãn "(i, j)".
+  Chế độ mới: gọi `oSangDat(kieu, lay)` khi chọn xong, `oSangTat(kieu)` khi gửi / huỷ; `lay()` trả ô lúc vẽ. Đổi thẻ, đổi bản đồ đã tắt sẵn.
+- Màu, α, bật / tắt của ô tự động và viền: hai lớp ở "Lớp lộ trình" (2.8.0). Hình có màu / α đặt riêng thì giữ màu riêng. Hai lớp nằm dưới
+  cùng danh sách (mặc định) vẽ cùng lớp "Hình vẽ", dưới tag và xe; kéo lên trên lớp khác thì vẽ ở đó. **Mẫu xem trước** (`drawMauThu`) là
+  hình tạm, không vào danh sách vật cản, không lưu.
+- **Viền 375 × 375 mm** quanh ô (2.8.0) đánh dấu vùng CAUTION; chỉ là hình vẽ, không lưu, không chặn đường.
+- **Số đo ToF** (2.8.0): khung `$EVT,PAUSE,TOF,<node>,<mm>` có số đo thì ô = điểm cách tâm trục 130 mm + số đo; có từ firmware
+  1.8.2, bản cũ hơn dùng 250 mm.
+- **Từ 04/12: ô XUẤT PHÁT bị chặn vẫn được đi RA** (không đi xuyên hình; bước đầu đúng một ô). Xe lệch tâm ô mà đang sát ô tự động cũng
+  đi thẳng sang ô kế, không về tâm trước. Chỉ miễn cho ô xuất phát:
   ô đích / mốc / ô đi qua vẫn chặn, ô ngoài vùng lập đường (lề tường) vẫn từ chối vì firmware không nhận `GOTO` từ đó.
 - Lộ trình cũ còn PAUSE thì phải "Huỷ lộ trình" trước khi ra lệnh mới.
 - Mọi ô bị chặn (viền khung, ô do chướng ngại) vẽ cùng một màu; màu và α chọn ở menu lớp "Diện tích chạy".
-- Ý tưởng chưa làm: tự lập lại đường khi đang chạy.
+
+### Tự né (2.8.0, `tu_ne.py`)
+
+- Ô tick "Tự né" + "Chờ (s)" ở thẻ Điều khiển, **mặc định tắt**, lưu ở `~/agv_maps/tu_ne/<bản đồ>.json`; đổi qua
+  `POST /api/ctl/tu_ne {bat, cho_s}` (cần quyền điều khiển, được cả khi xe chạy).
+- PAUSE vì ToF giữa một chặng → đếm ngược → ToF nhả (`ERR_OBST` trong `$STA`) thì `GO`, còn vật thì lập lại đường và `GOTO`.
+  Không né được → giữ PAUSE, lộ trình còn nguyên, lý do hiện dưới ô "Chờ (s)". Đang "Xoay" / quét tag thì không áp dụng.
+- Đường mới không bao giờ bắt đầu bằng ô trước mũi xe.
+- **Mốc bị ô ToF chặn** (ô mốc TRÙNG ô ToF; mốc chỉ kề ô ToF thì tới như thường): bỏ qua (bỏ cả "Xoay"), đi tới mốc kế không bị chặn, ghi `NE_BO_MOC`.
+  Xét lúc hết giờ chờ né, lúc bấm chạy, lúc rời một mốc; ô thêm giữa lượt có hiệu lực từ lần né kế.
+  - Đang PAUSE: không còn mốc sau, hoặc mốc kế hết đường → giữ PAUSE, mốc đang tới không đổi.
+  - Xe đang đứng ở mốc: các mốc cuối vòng đều bị chặn → hết vòng như thường (nghỉ, xét pin, chạy vòng kế).
+  - Mọi mốc bị chặn → từ chối chạy / huỷ. Mốc còn bị hình vẽ tay hoặc ô "cản" chặn → không bỏ. Tắt Tự né → từ chối chạy như cũ.
+- **Vật nằm đúng ô một mốc:** ô ghi vào bản đồ như thường. Riêng lượt vừa thấy nó thì tới lượt mốc bị ô đó làm tắc vẫn thử vào (vòng
+  sau của LOOP TOUR); vào được thì lượt đó thôi tính ô. Ô không tự xoá: lượt bấm sau sẽ bỏ qua mốc tới khi "Gỡ chặn".
+- **Khung "Lộ trình":** `/api/plan` trả `moc_chan` → tam giác cam + viền cam + nút "Gỡ chặn" (`POST /api/ctl/go_chan {k, o}`, cần
+  quyền, 409 khi còn lượt chạy). Chỉ xoá ô `tu_dong` = "ToF" chưa khoá đang chặn mốc đó.
+- Mốc sau đó mà không còn đường thì lộ trình huỷ lúc tới lượt mốc ấy (luật 1.6.0). CSV: `NE_CHAY_TIEP`, `NE_DUOC`, `NE_BO_MOC`,
+  `NE_HET_DUONG`, `TONG_NE`, `TOC_DO`.
+
+### Ô "Tốc độ" (2.8.0)
+
+- `POST /api/ctl/toc_do {mm_s}`: bội 10, 40…`vmax`; gửi dòng chữ `v <mm/s>` một lần, chờ `$LOG v …`. Chỉ nằm trong RAM của ESP.
+- Có lượt chạy (RUN, PAUSE, đứng chờ ở mốc, tự né) → 409, ô khoá; hết lượt / STOP thì mở. Không giữ quyền → 423.
+- `vmax` nghe từ `$LOG` (xe nói lúc khởi động nếu có số lưu, khi gõ `vmax` / `info` / `v`, khi kẹp); chưa nghe → 200. Trần thật
+  thấp hơn thì xe tự kẹp, web hiện số xe báo.
+- Terminal / Agvterm không bị chặn gì; `v` gõ giữa lượt thì web báo ở thẻ Sự kiện và ghi `TOC_DO` vào CSV lượt.
 
 ## Đặt pose trong hàng POSE (thẻ Điều khiển; khối "Vị trí thực tế" đã gọn ở 2.3.5)
 
 - **Đo thước + bảng sai số đã chuyển sang AGV Live › Hiệu chỉnh › Đo thực tế** (cổng 8083, `pi_nav/tagview/thuc_te.py`);
   chỗ cũ chỉ còn một dòng + liên kết `http://<host>:8083/#hc` (host lấy từ địa chỉ đang mở). Đã bỏ `/api/vitri/do`,
   `/api/vitri/thong-ke.csv` và luồng thống kê nền của agv-map. Tệp CSV cũ không đổi, không xoá.
-- **Hàng POSE** (ô x, y, θ của "Lệnh điều khiển") có: "Chọn ô" + "θ nhanh", **"Lấy từ camera"** (POSE localize ≤ 5 s,
-  `pose_last.json`), **"Từ lượt đo cuối"** (dòng đo thước mới nhất hôm nay trong `vi_tri_thuc.csv` / `do_lo_trinh.csv` /
-  `kiem_tag_6diem.csv`, lấy x, y, θ THẬT). Cả hai nút chỉ ĐIỀN ba ô; gửi `pose x y θ` (như Agvterm) vẫn là nút **POSE** +
-  xác nhận 2 bước, chỉ DONE / IDLE / PAUSE, web không khoá, x, y trong khung chạy. Đang SCAN: `.ctl-cot` bị `inert`.
-- `GET /api/vitri` chỉ đọc: `{camera, tuong_x, tuong_y, do_cuoi}`. `vi_tri_thuc.py` giữ `camera_moi`, `do_cuoi`, `canh_ngoai_vung`.
+- **Nút POSE** (25/12/2026, `static/vitri.js`). Màu = trạng thái xe (`ctlCanPose`, `ctlPoseWhy` trong `ctl.js`), không theo thao tác:
+  - xanh: đang có pose. Trắng: cần đặt pose = `$STA` `loc` 0 (ESP vừa khởi động lại), `can_pose` (PAUSE vì BUMP / LIMIT / NOFIX / STALL_L / STALL_R, chưa có POSE mới; lý do ở `can_pose_vi`),
+    `tien_do.pose_ok` sai (lộ trình dừng giữa chừng). Đang đòi POSE vì PAUSE thì "Chạy mốc hiện tại" cũng khoá.
+  - mờ + lý do: mất máy chủ / ESP, xe hoặc lộ trình đang chạy, không giữ quyền, web chưa "Mở khoá".
+- **Bốn bước:** POSE → "Từ map" (chạm ô) hoặc "Từ cam" → đủ x, y, θ thì nút thành cam kèm "?", hiện ô số + θ nhanh + nón → bấm lại chính nút đó để gửi
+  `pose x y θ`. Bỏ qua lần bấm trong 0,5 s đầu. NAK / hết giờ: giữ nút cam, ghi lý do. Chỉ `vttXacNhan()` gửi lệnh.
+- **"Từ cam":** POSE localize ≤ 5 s (`pose_last.json`), không có thì pose **tham khảo** từ tag bị loại vì xa / lệch nhóm / nghiêng (`pi_nav/tham_khao.py`,
+  `~/agv_link/pose_tk.json`), chữ vàng. Lấy một lần rồi giữ cố định; quá 10 s, hoặc xe di chuyển (> 10 mm/s, > 30 mrad/s, lệch > 20 mm / 2°) thì
+  phải bấm lại để lấy.
+- **Huỷ, không gửi gì:** đổi cách, bấm POSE lần nữa, Esc, đổi thẻ, đổi bản đồ, bật MỐC, vào chế độ quét, hoặc khi nút bị mờ. Đóng ngăn kéo không huỷ.
+- **"Từ lượt đo cuối"** (khối "Vị trí thực tế"): dòng đo thước mới nhất hôm nay trong `vi_tri_thuc.csv` / `do_lo_trinh.csv` / `kiem_tag_6diem.csv`,
+  cũng bấm lại để gửi.
+- `GET /api/vitri` chỉ đọc: `{camera, tham_khao, cam_ly_do, tuong_x, tuong_y, do_cuoi}`. `vi_tri_thuc.py` giữ `camera_moi`, `do_cuoi`, `canh_ngoai_vung`.
 - Cảnh báo một dòng khi pose cách biên firmware < 200 mm.
 

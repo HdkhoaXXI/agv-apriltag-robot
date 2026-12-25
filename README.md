@@ -39,22 +39,30 @@ one part of the system. Drag to rotate, tap a node to read what it does and open
 | **Pi ↔ ESP32 link** | Custom checksummed UART frame protocol, link daemon with recovery, flashing the ESP32 from the Pi through GPIO (IO0/EN) |
 | **Web apps** (Flask, vanilla JS) | Map editor + route control with single-operator lock, live camera with tag overlay, V4L2 camera settings panel |
 | **Linux / deployment** | systemd services, auto-start on boot, CPU profiling on the Pi (localization 75 % → 32 % CPU) |
-| **Testing & releases** | 324 Unity unit tests for firmware logic (`pio test -e native`), ~2 200 Python unit tests, versioned release notes |
+| **Testing & releases** | 328 Unity unit tests for firmware logic (`pio test -e native`), ~2 300 Python unit tests, versioned release notes |
 | **Mechanical** | 3D-printed chassis designed in Autodesk Inventor (PLA / PETG) |
 
 ## Current version
 
-Firmware **1.8.1** · Pi software **2.7.0** (December 2026). Main additions since the first public copy:
+The `main` branch holds firmware **1.8.2** · Pi software **2.8.0**, an **experimental** build (December 2026).
+The stable build used in the thesis is firmware **1.8.1** · Pi **2.7.0**: [browse it at commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
+
+Main additions since the first public copy:
 
 | Version | What changed |
 |---|---|
+| Pi 2.8.0 (experimental) | Obstacle auto-avoidance after a ToF stop (off by default), speed setting, CAUTION label near obstacles, PAUSE / STOP messages that match the real robot state |
+| AGV Live (experimental) | Searches V4L2 camera settings for AprilTag detection and proposes them; the user applies them. Two-step POSE button, not yet tried on the robot |
+| Firmware 1.8.2 | The PAUSE event for a ToF stop carries the measured distance |
 | Pi 2.7.0 | One browser at a time holds control; others watch and can request it. Any browser on the page can still press PAUSE / STOP. Tested in software only, not yet on the robot |
 | Pi 2.6.x | "Localizable area" map layer; tags that are detected but too far to correct the pose are labelled as such |
 | Pi 2.5.x | Per-tag trust score that drops tags that seem to have been moved; weighted least squares (Huber) tag survey accumulated over several scans |
 | Pi 2.3–2.4 | Tag survey mode: plan a scan route on the map, scored by wall coverage. Uses a separate experimental firmware build |
 | Firmware 1.8.1 | Four corner bumpers on two input pins; front / rear is inferred from the motion just before contact, and only the way out is allowed |
 
-**Obstacle auto-avoidance (Pi 2.8.0) is being tested** and is not part of this copy yet.
+> **⚠ Experimental build.** In the 24 December runs the robot still touched obstacles while avoiding them. Automatically marked
+> obstacles block only their own grid cell during planning, even with auto-avoidance off, so the robot can brush against them.
+> Keep someone next to the robot, ready to cut the battery switch.
 
 ## Architecture
 

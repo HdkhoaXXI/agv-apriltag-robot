@@ -7,6 +7,7 @@ chế độ CHỈ NGHE khi chạy thật, nhưng TEST thì chỉ được dùng 
 """
 import os
 import sys
+import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
@@ -16,6 +17,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(_HERE)), "pi_nav
 import nohw          # noqa: E402  (pi_nav/tests/nohw.py)
 
 nohw.install()
+# chế độ camera (Thủ công / Agent tự chỉnh): không đọc / ghi file trạng thái thật của Agvtag
+os.environ["AGV_V4L2_CHE_DO"] = os.path.join(tempfile.mkdtemp(prefix="agv_che_do_test_"), "che_do.json")
 os.environ["AGV_ROOM_FORCE_DEFAULT"] = "1"     # test không phụ thuộc ESP32_AGV/include/config_room.h cục bộ
 
 # Cùng loại hàng rào cho cấu hình thật (2.0.0): test KHÔNG được ghi pi_nav/config/apriltag.yaml.

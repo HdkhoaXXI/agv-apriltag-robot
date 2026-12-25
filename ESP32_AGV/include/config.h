@@ -20,7 +20,9 @@
 // (bump_dir_core.h, test_bumpdir); khung bao them truong CUOI: $EVT,LIMIT,<L|R>,<F|B|CCW|CW|0>.
 // Luat nha (TODO PLAN 2.3 nay da lam): cham phia truoc chi cho LUI, cham phia sau chi cho TIEN.
 // Chan va mach KHONG doi (board_new.h giu nguyen 21 / 35).
-#define FW_VERSION "1.8.1"
+// Ban 1.8.2 (24/12/2026, nguoi dung duyet): $EVT,PAUSE,TOF them truong CUOI <tof_mm> (so do ToF da loc luc dung,
+// pause_evt_core.h, test_pauseevt). Ly do PAUSE khac giu nguyen khung.
+#define FW_VERSION "1.8.2"
 
 // ---------- FIRMWARE QUET TAG (ban 1.9.0, env new_scan, -DSCAN_FW=1; new_release KHONG co co nay) ----------
 // Xe tu di qua cac diem + huong dung cua include/config_scan.h (AGV Map sinh, khong vao git) de camera Pi do lai tag.

@@ -23,14 +23,15 @@
     $n("nk-xoa").disabled = !ds.length;
   }
 
-  function them(muc, chu) {
+  // `luc`: giờ máy chủ ghi dòng đó (bỏ trống = bây giờ)
+  function them(muc, chu, luc) {
     let r = tim(muc, chu);
     if (r) { r.n += 1; ds.splice(ds.indexOf(r), 1); }
     else {
       r = { id: ++so, muc, chu, n: 1 };
       if (muc === "canh" && !daXem.includes(chu)) $n("nhat-ky").open = true;
     }
-    r.gio = gio();
+    r.gio = luc || gio();
     ds.unshift(r);
     ds.length = Math.min(ds.length, TOI_DA);
     ve();

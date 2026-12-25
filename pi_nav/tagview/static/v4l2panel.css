@@ -34,3 +34,15 @@
 .hist tr.sel td { background: var(--soft2, rgba(47, 214, 214, .14)); }
 .hist summary { font-weight: 400; padding: 0; white-space: nowrap; }
 .v4-trong { margin: 2px 0; opacity: .7; }
+/* chế độ + tự chỉnh cho AprilTag (v4l2agent.js) */
+.v4-nhan { display: inline-block; margin-left: 6px; padding: 1px 8px; border: 1px solid var(--ok); border-radius: 9px;
+  color: var(--ok); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.v4-nhan.v4-agent { border-color: var(--warn); color: var(--warn); }
+.v4-hang button:disabled { opacity: .45; cursor: default; }
+.v4-hang [hidden], #tc-td[hidden], #v4-tay[hidden] { display: none; }
+#tc-td { display: block; width: 100%; max-width: 520px; height: 10px; accent-color: var(--ok); }
+#tc-chu { min-height: 1.35em; line-height: 1.35; overflow-wrap: anywhere; }
+#tc-chu.v4-do { color: var(--err); font-weight: 700; }
+#tc-kq table { width: 100%; max-width: 520px; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+#tc-kq th, #tc-kq td { border-bottom: 1px solid var(--line); padding: 2px 4px; text-align: right; overflow-wrap: anywhere; }
+#tc-kq th:first-child, #tc-kq td:first-child { width: 46%; text-align: left; }

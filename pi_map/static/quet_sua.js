@@ -185,7 +185,11 @@ function qSuaDiem(pv0) {
     ed.chonO = (i, j) => {                                         // "Chọn ô trên bản đồ": đổi ô của điểm đang chọn, hoặc thêm điểm
         ed.chon = false;
         if (i < 0 || j < 0 || i > QS_I_MAX || j > QS_J_MAX) { bao(ed.sel ? ed.sel.k : null, "Ô (" + i + ";" + j + ") nằm ngoài lưới (i 0–" + QS_I_MAX + ", j 0–" + QS_J_MAX + ")."); return; }
-        if (ed.sel && ed.diem[ed.sel.k]) ed.datO(ed.sel.k, i, j); else ed.them(i, j, []);
+        const duoc = ed.sel && ed.diem[ed.sel.k] ? (ed.datO(ed.sel.k, i, j), true) : ed.them(i, j, []);
+        if (duoc && typeof oSangDat === "function") {              // theo ĐIỂM, không theo số thứ tự: sửa i / j, đổi chỗ vẫn đúng
+            const p = ed.diem[ed.sel.k];
+            oSangDat("quet", () => qEdHienTai !== ed || ed.diem.indexOf(p) < 0 ? false : qLoVeDuoc() ? [p.i, p.j] : null);
+        }
         ed.ve();
     };
 

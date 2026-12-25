@@ -13,10 +13,15 @@ const LT = {
     moc: { hien: true, hinh: "tron", mau: "", co: 120, alpha: 1, chu: true, mo: false },   // mọi `co` là mm THẬT trên sàn
     dau: { hien: true, hinh: "tron", mau: "", co: 150, alpha: 1 },
     dich: { hien: true, hinh: "ghim", mau: "", co: 150, alpha: 1 },
+    // 2.8.0: ô vừa chọn (o_sang.js) và vật cản tự động (map.js); alpha = độ đậm của NỀN
+    chon: { hien: true, nen: "", khung: "", day: 4, alpha: 0.35, nhan: true },
+    vat: { hien: true, mau: "", alpha: SHAPE_ALPHA },
+    vien: { hien: true, mau: "", alpha: 0.15 },
     don_vi: "mm",
-    thu_tu: ["vt", "moc", "dk", "xc"],
+    thu_tu: ["vt", "moc", "dk", "xc", "chon", "vat", "vien"],
 };
-const LT_LOP = ["vt", "moc", "dk", "xc"];
+const LT_LOP = LT.thu_tu.slice();
+const LT_CO_MAU_THU = ["chon", "vat", "vien"];         // lớp có mẫu xem trước ở thẻ Hiển thị
 const LT_CO_MIN_MM = 20, LT_CO_MAX_MM = 500;
 const LT_CHE = ["lo", "giay", "tat"];
 const LT_HINH = ["tron", "vuong", "tam_giac", "ghim", "co", "chu_thap"];
@@ -28,10 +33,15 @@ const LT_O = {
     moc: ["hien", "hinh", "mau", "co", "alpha", "chu", "mo"].map(f => [f, `moc-${f}`]),
     dau: ["hien", "hinh", "mau", "co", "alpha"].map(f => [f, `vt-dau-${f}`]),
     dich: ["hien", "hinh", "mau", "co", "alpha"].map(f => [f, `vt-dich-${f}`]),
+    chon: ["hien", "nen", "khung", "day", "alpha", "nhan"].map(f => [f, `lt-chon-${f}`]),
+    vat: ["hien", "mau", "alpha"].map(f => [f, `lt-vat-${f}`]),
+    vien: ["hien", "mau", "alpha"].map(f => [f, `lt-vien-${f}`]),
 };
-const LT_BOOL = ["hien", "sai", "chu", "mo"];
-const LT_MAC_MAU = { moc: () => TH.pick, dk: () => TH.goal, xc: () => TH.acc, dau: () => TH.ok, dich: () => TH.goal };
-const ltMau = k => LT[k].mau || LT_MAC_MAU[k]();                          // "" = theo giao diện
+const LT_BOOL = ["hien", "sai", "chu", "mo", "nhan"];
+const LT_TRUONG_MAU = ["mau", "nen", "khung"];
+const LT_MAC_MAU = { moc: () => TH.pick, dk: () => TH.goal, xc: () => TH.acc, dau: () => TH.ok, dich: () => TH.goal,
+                     chon: () => TH.oSang, vat: () => TH.warn, vien: () => TH.warn };
+const ltMau = (k, f) => LT[k][f || "mau"] || LT_MAC_MAU[k]();             // "" = theo giao diện
 const ltSo = (v, thap, cao, mac) => { const n = parseInt(v, 10); return isNaN(n) ? mac : Math.max(thap, Math.min(cao, n)); };
 let ltCheTruoc = "lo";                       // chế độ quỹ đạo trước khi bỏ tích lớp
 
@@ -41,8 +51,8 @@ function ltDat(k, f, v) {
     else if (f === "che") l.che = LT_CHE.indexOf(v) >= 0 ? v : "lo";
     else if (f === "hinh") l.hinh = LT_HINH.indexOf(v) >= 0 ? v : "tron";
     else if (f === "net") l.net = LAYER_NET.indexOf(v) >= 0 ? v : "lien";
-    else if (f === "mau") l.mau = String(v);
-    else if (f === "day") l.day = ltSo(v, 1, 20, 3);
+    else if (LT_TRUONG_MAU.indexOf(f) >= 0) l[f] = String(v);
+    else if (f === "day") l.day = ltSo(v, 1, 20, k === "chon" ? 4 : 3);
     else if (f === "co") l.co = ltSo(v, LT_CO_MIN_MM, LT_CO_MAX_MM, k === "moc" ? 120 : 150);
     else if (f === "alpha") l.alpha = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
 }
@@ -55,7 +65,7 @@ function ltHien() {
         for (const [f, id] of LT_O[k]) {
             const el = $(id);
             if (LT_BOOL.indexOf(f) >= 0) el.checked = LT[k][f];
-            else if (f === "mau") el.value = themeHex(ltMau(k));
+            else if (LT_TRUONG_MAU.indexOf(f) >= 0) el.value = themeHex(ltMau(k, f));
             else if (f === "alpha") el.value = String(Math.round(LT[k].alpha * 100));
             else el.value = String(LT[k][f]);
         }
@@ -93,6 +103,7 @@ function ltNap() {
     if (nho.vt && !(nho.moc && nho.moc.hien !== undefined)) LT.moc.hien = LT.vt.hien;
     let tt = Array.isArray(nho.thu_tu) ? nho.thu_tu.slice() : null;
     if (tt && tt.length === 3 && tt.indexOf("moc") < 0) tt.splice(tt.indexOf("vt") + 1, 0, "moc");
+    if (tt && tt.length === 4) tt = tt.concat(LT_CO_MAU_THU);      // bản nhớ trước 2.8.0: ba lớp mới nằm dưới cùng
     if (tt && tt.length === LT_LOP.length && LT_LOP.every(k => tt.indexOf(k) >= 0)) LT.thu_tu = tt;
     ltHien();
     ltXep();
@@ -107,6 +118,7 @@ function ltGan() {
             const chon = LT_BOOL.indexOf(f) >= 0 || f === "che" || f === "hinh" || f === "net";
             el.addEventListener(chon ? "change" : "input", () => {
                 ltDat(k, f, LT_BOOL.indexOf(f) >= 0 ? el.checked : el.value);
+                if (LT_CO_MAU_THU.indexOf(k) >= 0) ltThu = k;
                 if (chon) ltDoi(); else { ltLuu(); ctlDraw(); }          // đang gõ số: không ghi đè ô
             });
         }
@@ -117,8 +129,50 @@ function ltGan() {
         ltDoi();
     });
     for (const k of LT_LOP) uiBanhRang($("lt-gear-" + k));
+    for (const k of LT_CO_MAU_THU) {                     // mở bánh răng là thấy mẫu, đóng thì thôi
+        const nut = $("lt-gear-" + k), mo = nut.onclick;
+        nut.onclick = () => {
+            mo();
+            if ($("lt-lop-" + k).classList.contains("mo")) ltThu = k; else if (ltThu === k) ltThu = "";
+            ctlDraw();
+        };
+    }
     uiKeoTha(LT_LOP.map(k => $("lt-lop-" + k)),
              li => LT.thu_tu.indexOf(String(li.id).replace("lt-lop-", "")), ltDoiThuTu);
+}
+
+// ----- vật cản tự động: hai lớp nằm dưới cùng danh sách (mặc định) thì vẽ cùng lớp "Hình vẽ" của bản đồ, dưới tag và xe;
+// kéo lên trên một lớp lộ trình khác thì vẽ ở đúng chỗ đó -----
+function ltVatDuoi() {                       // -> các lớp vẽ cùng "Hình vẽ", dưới cùng trước
+    const r = [];
+    for (let i = LT.thu_tu.length - 1; i >= 0 && (LT.thu_tu[i] === "vat" || LT.thu_tu[i] === "vien"); i--) r.push(LT.thu_tu[i]);
+    return r;
+}
+
+function ltVatTren(k) {
+    if (ltVatDuoi().indexOf(k) < 0 && layerHien(mapData, LAYER_HINH)) (k === "vat" ? drawVatTuDong : drawVienTuDong)();
+}
+
+// ----- mẫu xem trước: chỉ ở thẻ Hiển thị, cho lớp đang chỉnh; hình tạm, KHÔNG vào danh sách vật cản, không lưu -----
+let ltThu = "";                              // "" | "chon" | "vat" | "vien" | "non-that" | "non-pose"
+function ltThuTat() { ltThu = ""; }
+
+function ltThuO() {                          // ô chọn gần nhất, chưa có thì ô giữa diện tích chạy
+    if (oSangCuoi) return oSangCuoi;
+    const l = oSangLuoi(), b = tkBao4(khungCua(mapData));
+    return l && [Math.floor(((b.x_min_mm + b.x_max_mm) / 2 - l.x0_mm) / l.cell_mm), Math.floor(((b.y_min_mm + b.y_max_mm) / 2 - l.y0_mm) / l.cell_mm)];
+}
+
+function drawMauThu() {
+    if (!ltThu || uiPanel !== "show") return;
+    if (ltThu.indexOf("non-") === 0) { nonMauVe(ltThu.slice(4)); return; }
+    if (!LT[ltThu].hien) return;
+    const o = ltThuO();
+    if (!o) return;
+    if (ltThu === "chon") { oSangVe(oSangHop(o)); oSangVeNhan(oSangHop(o)); return; }
+    const l = oSangLuoi(), x = l.x0_mm + o[0] * l.cell_mm, y = l.y0_mm + o[1] * l.cell_mm;
+    const s = shapeNorm({ type: "rect", points: [[x, y], [x + l.cell_mm, y + l.cell_mm]], tu_dong: "Mẫu", thu: true });
+    if (ltThu === "vat") drawHinh(s, false); else drawVienTuDong([s]);
 }
 
 const ltTam = c => {
@@ -485,10 +539,12 @@ function drawViTri() {
 }
 
 function drawLoTrinhVe() {
-    const ve = { dk: drawDuKien, xc: drawXeChay, vt: drawViTri,
+    const ve = { dk: drawDuKien, xc: drawXeChay, vt: drawViTri, chon: drawOSang,
+                 vat: () => ltVatTren("vat"), vien: () => ltVatTren("vien"),
                  moc: () => { if (typeof drawCtlDich === "function") drawCtlDich(); } };       // mốc a, b, c…
     for (let i = LT.thu_tu.length - 1; i >= 0; i--) ve[LT.thu_tu[i]]();
     if (typeof showVehicle === "undefined" || showVehicle) drawXeAo();   // xe ảo đi cùng ô "Xe"
+    drawMauThu();
 }
 
 // ---------------------------------------------------------------- menu "Hình xe" (ô "Xe"), trình duyệt nhớ
@@ -699,6 +755,65 @@ function drawXeVe() {
 }
 
 
+// ---------------------------------------------------------------- menu "Nón cam", trình duyệt nhớ (vẽ: live.js)
+const NON_KHOA_NHO = "non-cam";
+const NON_TRUONG = ["hien", "mau", "alpha", "net"];
+
+function nonDat(k, f, v) {
+    const l = NON[k];
+    if (f === "hien") l.hien = !!v;
+    else if (f === "mau") l.mau = String(v);
+    else if (f === "net") l.net = LAYER_NET.indexOf(v) >= 0 ? v : "lien";
+    else l.alpha = v === null ? null : Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+}
+
+function nonHien() {
+    for (const k in NON) {
+        $(`non-${k}-hien`).checked = NON[k].hien;
+        $(`non-${k}-mau`).value = themeHex(NON[k].mau || nonNen(k));
+        $(`non-${k}-alpha`).value = String(Math.round(nonAlpha(k) * 100));
+        $(`non-${k}-net`).value = NON[k].net;
+    }
+}
+
+function nonGan() {
+    let nho = {};
+    try { nho = JSON.parse(uiRecall(NON_KHOA_NHO, "{}")) || {}; } catch (e) {}
+    for (const k in NON) for (const f of NON_TRUONG) {
+        const v = nho[k] && nho[k][f];
+        if (v !== undefined) nonDat(k, f, f === "alpha" && v !== null ? v * 100 : v);
+    }
+    nonHien();
+}
+
+// Mẫu: nón xe thật đang hiện sẵn thì khỏi vẽ thêm. Chỗ đặt: pose nhập gần nhất, chưa có thì tâm ô mẫu, θ = 0
+function nonMauVe(k) {
+    if (!showCone || !NON[k].hien || (k === "that" && showVehicle && live && live.pose)) return;
+    let p = typeof vttNonCuoi !== "undefined" ? vttNonCuoi : null;
+    if (!p) {
+        const o = ltThuO(), l = oSangLuoi();
+        if (!o) return;
+        p = { x_mm: l.x0_mm + (o[0] + .5) * l.cell_mm, y_mm: l.y0_mm + (o[1] + .5) * l.cell_mm, th_deg: 0 };
+    }
+    if (k === "pose") drawNonPose(p); else drawCamCone({ x_mm: p.x_mm, y_mm: p.y_mm, th_mrad: p.th_deg * Math.PI / .18 }, k);
+}
+
+$("non-gear").addEventListener("click", () => {
+    const g = $("non-kieu");
+    g.hidden = !g.hidden;
+    if (!g.hidden) { nonHien(); ltThu = "non-pose"; } else if (ltThu.indexOf("non-") === 0) ltThu = "";
+    ctlDraw();
+});
+for (const k in NON) for (const f of NON_TRUONG) {
+    const el = $(`non-${k}-${f}`);
+    el.addEventListener(f === "mau" || f === "alpha" ? "input" : "change", () => {
+        nonDat(k, f, f === "hien" ? el.checked : el.value);
+        ltThu = "non-" + k;
+        uiRemember(NON_KHOA_NHO, JSON.stringify(NON));
+        ctlDraw();
+    });
+}
+
 function xeGan() {
     $("xe-gear").addEventListener("click", () => { $("xe-kieu").hidden = !$("xe-kieu").hidden; });
     $("xe-ve").addEventListener("click", () => xeVeBat(!xeVe));
@@ -727,4 +842,5 @@ $("sim-dung").addEventListener("click", simPause);
 ltGan();
 ltNap();
 xeGan();
+nonGan();
 simRender();

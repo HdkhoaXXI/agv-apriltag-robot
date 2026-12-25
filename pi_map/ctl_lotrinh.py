@@ -46,6 +46,8 @@ trong khung → không quay (vừa chờ xong ở hướng này); còn lại g�
 + ``DONE`` rồi chờ POSE như trên. Có POSE → thôi quét; hết tag → ``NOFIX``, đi tiếp. KHÔNG quay về hướng cũ.
 ESP trả NAK ``WALL`` → bỏ tag đó, lộ trình chạy tiếp (khác ô "Xoay"); NAK khác / quá hạn / PAUSE như ``TURN`` của
 "Xoay". Mốc có "Xoay": quét SAU khi đã xoay (góc Xoay vẫn tính theo hướng lúc tới). ``t_max_ms`` = 0 thì không quét.
+
+TỰ NÉ (Pi 2.8.0, người dùng duyệt 2026-12-24; mặc định TẮT): PAUSE vì ToF giữa một chặng → xem ``tu_ne.py``.
 """
 from __future__ import annotations
 
@@ -59,10 +61,13 @@ import ctl_watch
 import lap_duong
 from lap_duong import tuong_phong
 import td_luu
+import tu_ne
+import vat_tu_dong
 import mo_phong
 import xuat_phong
 
 MAX_POINTS = 26
+V_XE_MAX_MD = tuong_phong.hang_so_fw("V_XE_MAX_MM_S")     # trần tốc độ khi chưa nghe xe báo `vmax`
 POSE_MOI_S = 2.0           # $ODO cũ hơn thì không lập đường / không cho GO
 VET_MIN_MM = 10            # "Lộ trình xe chạy": ghi điểm mới khi xe đi quá chừng này
 VET_NHAY_MM = 150          # hai điểm cách quá mức này (POSE đặt lại) -> đoạn mới, không nối
@@ -85,6 +90,9 @@ PIN_YEU_MASK = (1 << 4) | (1 << 5) | (1 << 12) | (1 << 13)
 TRANSPORT_ERR = ("TIMEOUT", "LOI_SOCKET", "KHONG_NOI", "CAM", "KHOA")      # không phải ESP trả NAK
 
 log = logging.getLogger("agvmap.ctl")
+
+
+DUNG_CHO_S = 0.4            # NAK STATE về trước khung $STA mới (200 ms một khung): chờ tối đa chừng này
 
 
 def is_nak(res):
@@ -117,6 +125,7 @@ def o_bat_ky(i, j):
 
 
 CHI_MO_PHONG = "Khung tuỳ chỉnh: chỉ mô phỏng"
+MOI_MOC_CHAN = "mọi mốc còn lại đều bị ô ToF chặn"
 CHI_KHAC_PHONG = "Phòng trong xe khác bản đồ đang dùng: chỉ mô phỏng"
 
 
@@ -171,7 +180,7 @@ def check_loop(pts, so_vong):
     return ""
 
 
-class LoTrinh:
+class LoTrinh(tu_ne.TuNe):
     def __init__(self, watch, state, cell_center, clock=time.monotonic):
         self.watch = watch
         self.cell_center = cell_center        # app đưa vào: module này không nhập lớp ghi
@@ -205,6 +214,9 @@ class LoTrinh:
         self._quet_bat = None                # hàm() -> công tắc quét tag (đọc ở MỖI lần dừng)
         self._quet_tag = None                # tag_predict.TagPredictor; None = không quét
         self._quet_r = None                  # hàm() -> phạm vi quét (m), đọc ở MỖI lần dừng
+        self._ne_khoi_tao()
+        self._sat_fn = None                  # hàm(x, y) -> ô tự động sát xe | None (CAUTION); None = không xét
+        self._sat = self._sat_hien = None    # ô ở lần xét gần nhất / ô đang hiện trên trang (mất vị trí thì không hiện)
         self._td = None                      # lộ trình dừng dở: {diem, k, t, n0}
         self._td_tep = None                  # file ghi tiến độ (app đưa vào); None = chỉ trong RAM
 
@@ -263,12 +275,12 @@ class LoTrinh:
             return "" if r["ma"] == xuat_phong.ma_khung(k) else CHI_KHAC_PHONG
         return "" if tuong_phong.la_khung_fw(k) else CHI_MO_PHONG
 
-    def _ngoai(self, ban_do, pts, khung):
+    def _ngoai(self, ban_do, pts, khung, ten=None):
         """Lý do không chạy vì có mốc / chướng ngại ngoài diện tích chạy."""
         o = tuong_phong.o_lap(khung)
         for k, m in enumerate(pts):
             if (m["i"], m["j"]) not in o:
-                return f"mốc {nhan(k)} ngoài diện tích chạy"
+                return f"mốc {ten[k] if ten else nhan(k)} ngoài diện tích chạy"
         if self._hinh is not None:
             try:
                 n = lap_duong.hinh_ngoai(self._hinh(ban_do), khung)
@@ -278,15 +290,18 @@ class LoTrinh:
                 return f"{n} chướng ngại nằm ngoài diện tích chạy"
         return ""
 
-    def _chan(self, ban_do, khung=None, truoc=None):
+    def _chan(self, ban_do, khung=None, truoc=None, tam=None):
         """(BanDoChan | None = không có hình, lý do không dùng được).
-        `truoc` = lúc lượt đang chạy bắt đầu: ô tự động thêm SAU đó chỉ có hiệu lực từ lệnh chạy kế tiếp."""
+        `truoc` = lúc lượt đang chạy bắt đầu: ô tự động thêm SAU đó chỉ có hiệu lực từ lệnh chạy kế tiếp.
+        `tam` = hàm(hình) -> hình, bỏ các ô lượt này sẽ thử lại (`_loc_tam`)."""
         if self._hinh is None:
             return None, ""
         try:
             hinh = self._hinh(ban_do)
             if truoc:
                 hinh = [h for h in hinh if not (h.get("tu_dong") and h.get("luc", 0) > truoc)]
+            if tam:
+                hinh = tam(hinh)
             return (lap_duong.BanDoChan(hinh, *lap_duong.doc_cau_hinh(), khung=khung) if hinh else None), ""
         except Exception as e:                                  # hỏng ở đâu cũng KHÔNG được chạy mù
             log.exception("khong doc duoc chuong ngai")
@@ -303,7 +318,7 @@ class LoTrinh:
 
     def xem_truoc(self, ban_do):
         """Ô / cạnh bị chặn, đường dự kiến từng chặng, dữ liệu mô phỏng (chỉ đọc, không gửi gì)."""
-        d = {"o": [], "canh": [], "chang": [], "loi": "", "mp": None}
+        d = {"o": [], "canh": [], "chang": [], "loi": "", "mp": None, "moc_chan": []}
         with self._lk:
             r = self._r
             khung = r["khung"] if r and r["chay"] and r.get("khung") else None
@@ -327,6 +342,11 @@ class LoTrinh:
             d["ban_kinh_mm"], d["le_mm"] = bd.ban_kinh, bd.le
         if not moc[k0:]:
             return d
+        d["moc_chan"], bo_o = self._moc_chan(ban_do, khung, t0, moc, chay)
+        bo = {k for k, m in enumerate(moc) if (m["i"], m["j"]) in bo_o}
+        if not [k for k in range(k0, len(moc)) if k not in bo]:
+            d["loi"] = MOI_MOC_CHAN
+            return d
         ngoai = [k for k, m in enumerate(moc) if (m["i"], m["j"]) not in bd.o_lap]
         if ngoai:                                      # mốc ngoài diện tích chạy: giữ nguyên, không mô phỏng
             d["loi"] = f"mốc {nhan(ngoai[0])} ngoài diện tích chạy"
@@ -334,8 +354,12 @@ class LoTrinh:
         mocs = [((m["i"], m["j"]), m.get("xoay", 0)) for m in moc]
         vt = self._vi_tri()[0]
         xe = lap_duong.o_cua(*vt) if vt else None
-        cap = [("xe", xe, k0)] if xe else []
-        cap += [(nhan(k - 1), mocs[k - 1][0], k) for k in range(k0 + 1, len(mocs))]
+        di = [k for k in range(k0, len(mocs)) if k not in bo]
+        if chay and r["tam"]:                          # lượt sẽ thử lại các mốc này: đường vẽ không tính ô ToF ở đó
+            bd = self._chan(ban_do, khung, t0, lambda ds: self._cua_luot(r, ds, lambda o: True))[0] or \
+                lap_duong.BanDoChan([], khung=khung)
+        cap = [("xe", xe, di[0])] if xe else []
+        cap += [(nhan(a), mocs[a][0], b) for a, b in zip(di, di[1:])]
         for tu, a, k in cap:
             b = mocs[k][0]
             o = mo_phong.duong_thuc(bd, a, b)
@@ -350,14 +374,67 @@ class LoTrinh:
             x, y = vt
             th = (self.state.route_now().get("th_mrad") or 0.0) / 1000.0
         else:
-            (x, y), th = lap_duong.tam(mocs[0][0]), 0.0
-        mp = mo_phong.mo_phong(bd, co_hinh, mocs, x, y, th)
+            (x, y), th = lap_duong.tam(mocs[di[0]][0]), 0.0
+        mp = mo_phong.mo_phong(bd, co_hinh, mocs, x, y, th, bo)
         mp["diem"] = moc
-        mp["xuat_phat"] = "vị trí xe thật" if that else "giả định tại mốc a, hướng +x"
+        mp["xuat_phat"] = "vị trí xe thật" if that else "giả định tại mốc " + nhan(di[0]) + ", hướng +x"
         d["mp"] = mp
         return d
 
     # ---------- đường xe đã đi ----------
+    def _moc_chan(self, ban_do, khung, t0, moc, chay):
+        """Mốc bị ô ToF chặn, cho trang: ([{o, tof: [{o, gio}], tt}], các ô lượt chạy bỏ qua).
+        `tt`: "bo" = lượt chạy bỏ qua · "moi" = lượt đang chạy chưa tính ô này · "thu" = lượt đang chạy sẽ thử lại · "khac" = còn vật khác chặn · "tat" = tắt Tự né."""
+        if self._hinh is None:
+            return [], set()
+        with self._lk:
+            r = self._r if chay else None
+            ngay = bool(r and r.get("ngay"))
+        ra, bat = [], self._ne_cfg(ban_do)["bat"] and not ngay
+        het, thay = self._tac(ban_do, khung, None, moc), self._tac(ban_do, khung, t0, moc)
+        nay = self._tac(ban_do, khung, t0, moc, r)
+        for c, ds in sorted(vat_tu_dong.tof_chan(self._hinh(ban_do), [(m["i"], m["j"]) for m in moc], khung).items()):
+            tt = "khac" if c not in het else "moi" if chay and c not in thay else "thu" if c not in nay else "bo" if bat else "tat"
+            ra.append({"o": list(c), "tt": tt, "tof": [
+                {"o": list(lap_duong.o_cua(*[(a + b) / 2 for a, b in zip(*h["points"][:2])])), "gio": h.get("gio", "")}
+                for h in ds]})
+        return ra, (nay if bat else set())
+
+    def attach_sat(self, fn):
+        self._sat_fn = fn
+
+    def sat(self):
+        """Ô vật cản tự động đang sát xe [i, j] cho nhãn CAUTION, None = ngoài vùng / không biết vị trí."""
+        with self._lk:
+            return list(self._sat_hien) if self._sat_hien else None
+
+    def _xet_sat(self):
+        """CAUTION: chỉ hiện và ghi khi ĐỔI trạng thái vào / ra. Không gửi gì tới xe, không đổi tốc độ."""
+        if self._sat_fn is None:
+            return
+        vt, why = self._vi_tri()
+        if not why:
+            try:
+                o = self._sat_fn(*vt)
+            except Exception as e:                      # không đọc được hình: không hiện, không ghi "ra"
+                log.warning("khong xet duoc CAUTION: %s", e)
+                why = str(e)
+        with self._lk:
+            if why:
+                self._sat_hien = None
+                return
+            cu, self._sat, self._sat_hien = self._sat, o, o
+            r = self._r if self._r and self._r["chay"] else None
+            ghi = r is not None and bool(r.get("sat")) != bool(o)       # lượt bắt đầu ngay trong vùng: cũng có dòng vào
+            if ghi:
+                r["sat"] = bool(o)
+        o_ghi = o or cu
+        noi = f"xe ({vt[0]:.0f}, {vt[1]:.0f}) mm" + (f", ô vật cản ({o_ghi[0]}, {o_ghi[1]})" if o_ghi else "")
+        if bool(cu) != bool(o):
+            self.state.note_event(f"CAUTION (sát vật cản): {'VÀO' if o else 'RA khỏi'} vùng – {noi}", bool(o))
+        if ghi:
+            self._row(r, "CAUTION_VAO" if o else "CAUTION_RA", ly_do=noi)
+
     def _ghi_vet(self):
         s = self.state.route_now()
         p = s.get("pose")
@@ -577,13 +654,15 @@ class LoTrinh:
             r = self._r
             d = {"chay": False, "tam_dung": False, "id": 0, "diem": [], "da_toi": 0, "ly_do": "",
                  "xong": False, "vong": 0, "so_vong": 1, "nghi": False, "log": list(self._log),
-                 "su_kien": list(self._notes), "xoay": None, "ngay": bool(r and r.get("ngay"))}
+                 "su_kien": list(self._notes), "xoay": None, "ngay": bool(r and r.get("ngay")),
+                 "ne": None, "ne_n": 0, "ne_ly": ""}
             if r:
                 d.update({k: r[k] for k in ("chay", "tam_dung", "id", "da_toi", "ly_do", "xong", "vong",
                                             "so_vong")})
                 d["diem"] = [dict(m) for m in r["diem"]]
                 d["xuat_phat"] = self._xp
                 d["nghi"] = self._resting(r)
+                d.update(self._ne_snap(r))
                 if r["chay"] and r["leg"]:
                     q = r["leg"].get("quet")
                     d["quet"] = q["tag"] if q else None   # đang quét tag này (xoay / chờ POSE), None = không
@@ -614,9 +693,9 @@ class LoTrinh:
             return self.command("GOTO", owner, *self.cell_center(i, j))
         return self.start_route(owner, [{"i": i, "j": j}], 1, ban_do, ngay=True)
 
-    def _kiem_truoc(self, pts, ban_do, ngay, khung=None):
+    def _kiem_truoc(self, pts, ban_do, ngay, khung=None, ten=None):
         khung = khung or self.khung()
-        why = self.chi_mo_phong(khung) or self._ngoai(ban_do, pts, khung)
+        why = self.chi_mo_phong(khung) or self._ngoai(ban_do, pts, khung, ten)
         if why:
             return why
         bd, why = self._chan(ban_do, khung)
@@ -628,7 +707,7 @@ class LoTrinh:
         mocs = [(m["i"], m["j"]) for m in pts]
         if ngay:
             return lap_duong.ke_hoach(bd, vt[0], vt[1], mocs[0])[2]
-        return lap_duong.kiem_tuyen(bd, mocs, vi_tri=vt)[1]
+        return lap_duong.kiem_tuyen(bd, mocs, vi_tri=vt, ten=ten)[1]
 
     def start_route(self, owner, pts, so_vong=1, ban_do="default", ngay=False, bat_dau=0):
         pts = [moc(p, o_bat_ky) for p in pts]
@@ -638,8 +717,11 @@ class LoTrinh:
             if self._r and self._r["chay"]:
                 return {"ok": False, "ma_loi": "LO_TRINH", "info": "dang co lo trinh chay"}
         ten = "Đi ngay" if ngay else "lộ trình"
-        khung = self.khung()
-        why = self._kiem_truoc(pts[bat_dau:], ban_do, ngay, khung) or self._nap_cho()
+        khung, meta0 = self.khung(), self.state.route_now()["meta_n"]
+        tac = self._tac(ban_do, khung, None, pts) if not ngay and self._ne_cfg(ban_do)["bat"] else set()
+        di = [k for k in range(bat_dau, len(pts)) if (pts[k]["i"], pts[k]["j"]) not in tac]
+        why = ("" if di else MOI_MOC_CHAN) or self._kiem_truoc([pts[k] for k in di], ban_do, ngay, khung,
+                                                                 [nhan(k) for k in di]) or self._nap_cho()
         if why:
             self.note(f"KHÔNG chạy được {ten}: {why}")
             return {"ok": False, "ma_loi": "CHAN", "info": why, "da_gui": False}
@@ -651,7 +733,8 @@ class LoTrinh:
             self._r = {"id": self._n, "owner": owner, "diem": pts, "da_toi": bat_dau, "chay": True, "tam_dung": False,
                        "xong": False, "ly_do": "", "last_hb": self._clock(), "leg": None,
                        "vong": 1, "so_vong": so_vong, "pin_yeu": 0, "csv": duong_dan,
-                       "ban_do": ban_do, "khung": khung, "t0": time.time(), "ngay": ngay, "vua_toi": None, "so_re": 0}
+                       "ban_do": ban_do, "khung": khung, "t0": time.time(), "t_dau": time.time(), "ngay": ngay, "vua_toi": None, "so_re": 0,
+                       "meta0": meta0, "v": None, "tam": set(), "tam_qua": set(), "bo_moc": {}}
             self._vet, self._vet_bo = [], 0                 # lượt mới: xoá đường đã đi
             self._vet_lan = int(time.time() * 1000)
             if not ngay:
@@ -676,12 +759,13 @@ class LoTrinh:
                 return False
             turn = r["leg"].get("turn") if r["leg"] else None
             q = r["leg"].get("quet") if r["leg"] else None
-            r.update(chay=False, tam_dung=False, ly_do=why, leg=None)
+            r.update(chay=False, tam_dung=False, ly_do=why, leg=None, ne=None)
         self.note(f"Lộ trình {'DỪNG' if su_kien == 'DUNG_PIN_YEU' else 'HUỶ'}: {why}")
         self._row(r, su_kien, toi=toi, ly_do=why, xoay=None if turn is None else (turn, None, None))
         self._persist()
         if not r.get("ngay"):                    # đang xoay tại mốc = mốc đó đã tới
             self._dat_td(r["diem"], r["da_toi"] + (turn is not None and not (q and q["tiep"] == "re")))
+        self._ne_tong(r)
         log.warning("lo trinh %d: %s – %s", r["id"], su_kien, why)
         return True
 
@@ -705,10 +789,45 @@ class LoTrinh:
         log.warning("web pose %s %s %s -> %s", x_mm, y_mm, th_deg, "OK" if res["ok"] else res["ma_loi"])
         return res
 
+    def toc_do(self):
+        """Ô "Tốc độ": số xe đang dùng, trần `vmax` (chưa nghe xe báo thì mặc định của firmware), đang khoá?"""
+        s = self.state.route_now()
+        return {"mm_s": s["v_dat"], "max": s["vmax"] or V_XE_MAX_MD,
+                "khoa": self.active() or s["mode"] in ("RUN", "PAUSE") or self.watch.snapshot()["theo_doi"]}
+
+    def dat_v(self, mm_s):
+        """Ô "Tốc độ" (người dùng duyệt 2026-12-24): chỉ khi KHÔNG có lượt chạy, để cả lượt giữ một tốc độ. Không xét khoá
+        "Mở khoá": lệnh `v` không làm xe chạy. Lệnh `v` gõ ở terminal không đi qua đây và không bị chặn."""
+        def tu_choi(ma, info):
+            return {"ok": False, "ma_loi": ma, "info": info, "da_gui": False}
+        with self._gate:
+            sta = self.watch.state.sta_now()
+            if self.active():
+                return tu_choi("LO_TRINH", "đang có lượt chạy")
+            if sta["mode"] is None or sta["age_s"] > ctl_watch.STA_FRESH_S:
+                return tu_choi("STATE", "không rõ trạng thái xe")
+            if sta["mode"] not in ("IDLE", "DONE", "READY") or self.watch.snapshot()["theo_doi"]:
+                return tu_choi("STATE", f"xe đang {sta['mode']}, chưa hết lượt chạy")
+            tran = self.toc_do()["max"]
+            if mm_s > tran:
+                return tu_choi("RANGE", f"quá trần của xe ({tran} mm/s)")
+            res = self.watch.client.set_v(mm_s)
+        log.warning("web v %s -> %s", mm_s, "OK" if res["ok"] else res["ma_loi"])
+        return res
+
     def command(self, name, owner, *args):
         """GOTO đơn / GO / PAUSE / STOP của người dùng."""
+        if name in ("PAUSE", "GO"):                      # STOP: cancel() bỏ luôn đếm ngược
+            with self._lk:
+                if self._r:                              # PAUSE tay luôn thắng, kể cả khi ToF vừa dừng xe chưa kịp đếm
+                    self._r["ne_cam"] = name == "PAUSE"
+            self.ne_huy(f"người dùng bấm {name}")
+        dung = ""                                        # lộ trình bị lệnh này dừng ở đâu (cho băng thông báo)
         if name == "STOP":
-            if not self.cancel("người dùng bấm STOP"):   # huỷ TRƯỚC khi gửi
+            cho_nao = self._dang_o()
+            if self.cancel("người dùng bấm STOP"):       # huỷ TRƯỚC khi gửi
+                dung = cho_nao
+            else:
                 with self._lk:                           # STOP lần nữa: POSE phải mới hơn lần này
                     if self._td:
                         self._td["n0"] = self.state.n_pose
@@ -720,26 +839,69 @@ class LoTrinh:
             if name == "GOTO" and self.active():
                 return {"ok": False, "ma_loi": "LO_TRINH", "info": "dang co lo trinh chay", "da_gui": False}
             if name == "PAUSE":
+                cho_nao = self._dang_o()
                 with self._lk:
                     nghi = self._resting(self._r)
                     cho = bool(self._r and self._r["chay"] and self._r["leg"] and self._r["leg"].get("cho"))
                 if nghi:                                # xe đang đứng giữa hai vòng: không được tự chạy tiếp
-                    self.cancel("người dùng bấm PAUSE lúc nghỉ giữa hai vòng")
+                    dung = cho_nao if self.cancel("người dùng bấm PAUSE lúc nghỉ giữa hai vòng") else ""
                 elif cho:
-                    self.cancel("người dùng bấm PAUSE lúc xe đứng chờ ở mốc / điểm rẽ")
+                    dung = cho_nao if self.cancel("người dùng bấm PAUSE lúc xe đứng chờ ở mốc / điểm rẽ") else ""
             if name == "GOTO":
                 self._doan = None                       # đích thẳng, không phải đoạn đã lập
             res = self.watch.execute(name, owner, *args)
+            if name == "PAUSE" and is_nak(res) and self.active():
+                dung = self._pause_bi_nak(res)          # còn giữ _gate: không chặng nào kịp chen vào
+            if dung:
+                res = dict(res, lt_dung=dung)
             if name == "STOP" and res["ok"]:
                 self._doan = None                       # ESP bỏ đường cũ
         if name == "PAUSE":
-            self.note("Người dùng bấm PAUSE: " + ("ESP ACK" if res["ok"] else f"LỖI {res['ma_loi']}"), not res["ok"])
+            da_dung = res["ma_loi"] == "STATE"            # ESP chỉ trả mã này khi không ở RUN
+            self.note("Người dùng bấm PAUSE: " + ("ESP ACK" if res["ok"] else "ESP báo xe không ở trạng thái chạy (STATE)"
+                      if da_dung else f"LỖI {res['ma_loi']}"), not (res["ok"] or da_dung))
         elif name == "STOP":
             self.note("Người dùng gửi STOP: " + ("ESP ACK – web đã khoá lệnh" if res["ok"]
                       else f"LỖI {res['ma_loi']} – web CHƯA khoá"), not res["ok"])
         if name != "PAUSE" and is_nak(res):
             self.cancel(f"{name} bị NAK {res['ma_loi']}")
         return res
+
+    def cho_het_run(self):
+        """ESP vừa trả NAK STATE (không ở RUN) mà $STA trong tay còn ghi RUN: chờ khung mới."""
+        han = time.monotonic() + DUNG_CHO_S
+        while self.state.sta_now()["mode"] == "RUN" and time.monotonic() < han:
+            time.sleep(0.02)
+
+    def _pause_bi_nak(self, res):
+        """PAUSE bị NAK khi lộ trình còn chạy (vd khe ngay sau DONE ở mốc): dừng lộ trình như lúc đang chờ ở mốc.
+        Đang giữ `_gate`. Xe đã PAUSE sẵn thì lộ trình đang tạm dừng, không gửi chặng nào: giữ để GO đi tiếp được."""
+        if res["ma_loi"] == "STATE":
+            self.cho_het_run()
+        sta = self.state.sta_now()
+        if sta["mode"] == "PAUSE" and sta["age_s"] <= ctl_watch.STA_FRESH_S:
+            return ""
+        cho_nao = self._dang_o()
+        return cho_nao if self.cancel(f"người dùng bấm PAUSE, ESP trả NAK {res['ma_loi']} – dừng {cho_nao}") else ""
+
+    def _dang_o(self):
+        """Lộ trình đang ở đâu: "tại mốc b" / "tại điểm rẽ trước mốc b" / "trên đường tới mốc b"; "" = không chạy."""
+        s = self.state.route_now()
+        with self._lk:
+            r = self._r
+            if not r or not r["chay"]:
+                return ""
+            leg, k = r["leg"], r["da_toi"]
+            ten = (lambda n: "ô đích") if r.get("ngay") else (lambda n: f"mốc {nhan(n)}")
+            if leg is None:                              # giữa hai chặng: chặng trước xong, chặng kế chưa gửi
+                if k and r["vua_toi"] == (r["diem"][k - 1]["i"], r["diem"][k - 1]["j"]):
+                    return "tại " + ten(k - 1)
+                return ("tại điểm rẽ trước " if r["vua_toi"] else "trước khi tới ") + ten(k)
+            c, q = leg.get("cho"), leg.get("quet")
+            re_ = (c or q)["tiep"] == "re" if c or q else bool(leg.get("re"))
+            if leg["turn"] is not None or c or leg["nghi"] is not None or s["done_n"] > leg["done0"]:
+                return ("tại điểm rẽ trước " if re_ else "tại ") + ten(k)
+            return "trên đường tới " + ten(k)
 
     def _xet_go(self):
         """GO sau PAUSE đi tiếp ĐƯỜNG CŨ của ESP: xe đã rời đoạn đó thì có thể cắt chướng ngại."""
@@ -802,6 +964,10 @@ class LoTrinh:
         Giữ `_gate`: không chặng nào đang gửi dở mang chủ cũ. Không gửi gì tới xe."""
         with self._gate:
             with self._lk:
+                doi = bool(self._r and self._r.get("owner") != moi)
+            if doi:
+                self.ne_huy("đổi người điều khiển")
+            with self._lk:
                 r = self._r
                 chay = bool(r and r["chay"])
                 if chay:
@@ -822,26 +988,60 @@ class LoTrinh:
             return mine
 
     # ---------- gửi chặng ----------
-    def _send_leg(self, rid):
-        """Gửi GOTO kế tiếp tới mốc da_toi: mốc đó, hoặc điểm rẽ trên đường né chướng ngại."""
+    def _send_leg(self, rid, ne=None):
+        """Gửi GOTO kế tiếp tới mốc da_toi: mốc đó, hoặc điểm rẽ trên đường né chướng ngại.
+
+        `ne` = lần đếm ngược tự né vừa hết giờ (xe đang PAUSE): lượt này thấy mọi ô tự động có tới lúc này; không có
+        đường thì giữ PAUSE thay vì huỷ. Vật nằm đúng ô mốc đang tới: gửi tới mốc kế (chỉ đổi `da_toi` khi có đường)."""
         with self._gate:
             with self._lk:
                 r = self._r
                 if not r or r["id"] != rid or not r["chay"]:
                     return None
                 k = r["da_toi"]
-                cell, owner, last_hb = r["diem"][k], r["owner"], r["last_hb"]
+                owner, last_hb = r["owner"], r["last_hb"]
                 ban_do, vua_toi, khung, t0 = r["ban_do"], r["vua_toi"], r.get("khung"), r.get("t0")
+            bo = []                                     # các mốc bỏ qua vì bị ô ToF chặn (chỉ khi bật Tự né)
+            if ne is not None:
+                if not self._ne_nhan(r, ne):
+                    return None
+                vua_toi, t0 = None, time.time()
+                k, bo, why_ne = self._ne_vat_moc(r, ne, k)
+            else:
+                with self._lk:
+                    r["ne_cam"] = False
+                if not r["ngay"] and self._ne_cfg(ban_do)["bat"]:
+                    tac = self._tac(ban_do, khung, t0, r["diem"], r)
+                    n = self._qua(r["diem"], k, tac)
+                    bo = list(range(k, n))
+                    if n >= len(r["diem"]):
+                        self._het_moc(rid, r, bo, tac)
+                        return None
+                    k = n
+            cell = r["diem"][k]
             moc_o = (cell["i"], cell["j"])
             o, doan = moc_o, None
-            bd, why = self._chan(ban_do, khung, t0)
+            thay = tuple(ne["vat"]["o"]) if ne is not None and ne["vat"]["o"] else None
+            bd, why = self._chan(ban_do, khung, t0, self._loc_tam(r, moc_o, khung, thay))
+            if ne is not None and not why:
+                why = why_ne or ("không có ô vật cản nào trên bản đồ" if bd is None else "")
             if not why and bd is not None:
                 vt, why = self._vi_tri()
                 if not why:
-                    diem, _, why = lap_duong.ke_hoach(bd, vt[0], vt[1], moc_o, vua_toi)
+                    diem, _, why = lap_duong.ke_hoach(
+                        bd, vt[0], vt[1], moc_o, vua_toi,
+                        (self.state.route_now().get("th_mrad") or 0.0) / 1000.0 if ne is not None else None)
                     if not why:
                         o = diem[0]
                         doan = (vt, self.cell_center(*o))
+                        if ne is not None:
+                            why = self._ne_kiem(khung, vt, diem)
+            if ne is not None:
+                if why:
+                    self._ne_dung(r, ne, why if not bo else f"bỏ mốc {', '.join(map(nhan, bo))}, tới mốc {nhan(k)}: {why}")
+                    return None
+                with self._lk:
+                    r["so_re"], r["t0"] = 0, t0             # số lần né không giới hạn; ô mới có hiệu lực từ đây
             if not why and r["so_re"] >= RE_MAX:
                 why = f"quá {RE_MAX} GOTO con mà chưa tới mốc"
             if why:
@@ -851,11 +1051,12 @@ class LoTrinh:
             with self._lk:
                 now = self.state.route_now()
                 r["so_re"] += 1
-                r["leg"] = {"done0": now["done_n"], "nak0": now["nak_n"], "boot0": now["boot_n"],
-                            "t_ack": None, "t_nodone": None, "nghi": None, "turn": None, "han": None,
-                            "wall0": now["wall_n"], "o": o, "re": re}
+                r["da_toi"] = k
+                r["leg"] = self._leg_moi(now, o, re)
                 leg = r["leg"]
                 self._doan = doan
+            if bo and ne is None:
+                self._ne_bo_moc(r, None, bo, k)
             self._row(r, "GUI_GOTO_RE" if re else "GUI_GOTO", k, o=o if re else None)
             res = self.watch.execute("GOTO", owner, *self.cell_center(*o), last_hb=last_hb)
         with self._lk:
@@ -864,10 +1065,39 @@ class LoTrinh:
             ten = f"GOTO rẽ ({o[0]}, {o[1]}) → {nhan(k)}" if re else f"GOTO {nhan(k)} ({o[0]}, {o[1]})"
             self._log = (self._log + [{"n": self._n_log, "ten": ten,
                                        "ok": res["ok"], "ma_loi": res["ma_loi"], "info": res["info"]}])[-LOG_MAX:]
+        if ne is not None:
+            if res["ok"] and bo:
+                self._ne_bo_moc(r, ne, bo, k)
+                self._persist()
+            elif res["ok"]:
+                self._ne_ghi(r, ne, "ne")
+            else:
+                self._ne_loi(r, ne, "GOTO", res)
+            return res
         if not res["ok"]:
             self.cancel(f"GOTO điểm {nhan(k)} bị NAK {res['ma_loi']}" if is_nak(res)
                         else f"GOTO điểm {nhan(k)} không được ACK ({res['ma_loi']}) – xe CÓ THỂ đang chạy")
         return res
+
+    @staticmethod
+    def _leg_moi(now, o, re):
+        return {"done0": now["done_n"], "nak0": now["nak_n"], "boot0": now["boot_n"], "t_ack": None, "t_nodone": None,
+                "nghi": None, "turn": None, "han": None, "wall0": now["wall_n"], "o": o, "re": re}
+
+    def _het_moc(self, rid, r, bo, tac):
+        """Xe đang đứng, mọi mốc còn lại của vòng đều bị bỏ qua: hết vòng như thường (nghỉ + xét pin nếu còn vòng)."""
+        if all((m["i"], m["j"]) in tac for m in r["diem"]):
+            self.cancel(MOI_MOC_CHAN)
+            return
+        k = len(r["diem"]) - 1
+        leg = self._leg_moi(self.state.route_now(), (r["diem"][k]["i"], r["diem"][k]["j"]), False)
+        leg["t_ack"] = self._clock()
+        with self._lk:
+            if not r["chay"]:
+                return
+            r["da_toi"], r["leg"] = k, leg
+        self._ne_bo_moc(r, None, bo, None)
+        self._advance(rid, r, leg, k, self._clock())
 
     def _send_turn(self, rid):
         """Xe đã tới mốc da_toi và mốc đó có góc xoay: gửi TURN (một lần)."""
@@ -899,6 +1129,7 @@ class LoTrinh:
     # ---------- vòng canh ----------
     def tick(self):
         self.watch.xet_quyen()
+        self._xet_sat()
         s = self.state.route_now()
         now = self._clock()
         with self._lk:
@@ -907,6 +1138,7 @@ class LoTrinh:
                 return
             leg, rid = r["leg"], r["id"]
         self._ghi_vet()
+        self._xet_toc_do(r, s)
         with self._lk:
             lost = self.watch.mat_nhip(r["last_hb"])
         if lost:
@@ -943,6 +1175,16 @@ class LoTrinh:
                 else:
                     self._turn_done(rid, r, leg, s, now)
 
+    def _xet_toc_do(self, r, s):
+        """Ghi tốc độ của lượt ngay khi xe báo (CSV META của lần RUN đầu). Web chỉ đổi được khi không có lượt chạy; terminal lúc nào cũng được."""
+        v, cu = s["v_dat"], r.get("v")
+        if not v or v == cu or s["meta_n"] <= r["meta0"]:
+            return
+        r["v"] = v
+        t = f"tốc độ của lượt: {v:.0f} mm/s" if cu is None else f"tốc độ bị đổi giữa lượt (terminal): {cu:.0f} → {v:.0f} mm/s"
+        self.note(t[0].upper() + t[1:], cu is not None)
+        self._row(r, "TOC_DO", ly_do=t)
+
     def _pause_state(self, r, leg, s):
         dung = s["mode"] == "PAUSE"
         quay = leg["turn"] is not None
@@ -955,8 +1197,14 @@ class LoTrinh:
             doi = r["tam_dung"] != dung
             r["tam_dung"] = dung
             leg["t_nodone"] = None
-        if not doi:
-            return
+            if not dung:
+                r["ne"], r["ne_ly"] = None, ""
+        if doi:
+            self._bao_pause(r, s, dung, quay)
+        if dung:
+            self._ne_pause(r, leg, s, self._clock())
+
+    def _bao_pause(self, r, s, dung, quay):
         why = s["why"] or "không rõ"
         if dung:
             self.note(f"Lộ trình TẠM DỪNG khi {'đang xoay tại' if quay else 'tới'} {nhan(r['da_toi'])}: ESP PAUSE vì {why}")
@@ -992,6 +1240,7 @@ class LoTrinh:
             r["tam_dung"] = False
             if not leg["re"]:
                 r["so_re"] = 0
+                r["tam_qua"] |= r["tam"] & {(m["i"], m["j"])}    # vào được mốc: lượt này không tính ô ToF ở đó nữa
         if leg["re"]:                                    # điểm rẽ: không Xoay, đi tiếp tới mốc
             self._row(r, "TOI_RE", k, toi=xy, o=leg["o"])
         else:
@@ -1179,6 +1428,7 @@ class LoTrinh:
         elif het_vong:
             self._row(r, "HOAN_THANH", k)
             self.note(f"Lộ trình XONG ({r['so_vong']} vòng)", False)
+            self._ne_tong(r)
         self._persist()
         if not het_vong:
             self._send_leg(rid)

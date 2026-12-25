@@ -108,7 +108,7 @@ class TestBienGioiHan(Base):
         self.assertIn('data-f="chan"', html)
         self.assertIn('data-f="chan_alpha"', html)
         self.assertNotIn('data-f="mau_cam"', html)
-        for ten in ("vt", "moc", "dk", "xc"):
+        for ten in ("vt", "moc", "dk", "xc", "chon", "vat", "vien"):
             self.assertIn(f'<li draggable="true" class="gon" id="lt-lop-{ten}">', dom.HTML)
             self.assertIn(f'id="lt-gear-{ten}"', dom.HTML)
         self.assertNotIn('class="gon mo"', dom.HTML)              # menu mặc định đóng
@@ -130,20 +130,20 @@ class TestLopLoTrinh(Base):
         self.dat("vt-dau-mau", "#123456", "input")
         self.dat("vt-dich-co", "140", "input")
         self.dat("lt-dk-net", "cham")
-        self.c.eval("LT.thu_tu = ['vt','moc','dk','xc']; LT.dich.hinh = 'ghim'; LT.dau.mau = ''; LT.dich.co = 10;"
+        self.c.eval("LT.thu_tu = LT_LOP.slice(); LT.dich.hinh = 'ghim'; LT.dau.mau = ''; LT.dich.co = 10;"
                     " LT.dk.net = 'dut'; ltNap()")
         self.assertEqual(self.j("[LT.thu_tu, LT.dich.hinh, LT.dau.mau, LT.dich.co, LT.dk.net]"),
-                         [["moc", "dk", "vt", "xc"], "co", "#123456", 140, "cham"])
+                         [["moc", "dk", "vt", "xc", "chon", "vat", "vien"], "co", "#123456", 140, "cham"])
 
     def test_lop_moc_rieng_va_chuyen_ban_nho_cu(self):
         self.assertEqual(self.j("[LT.moc.hien, LT.moc.hinh, LT.moc.co, LT.moc.alpha, LT.moc.chu, LT.thu_tu]"),
-                         [True, "tron", 120, 1, True, ["vt", "moc", "dk", "xc"]])
+                         [True, "tron", 120, 1, True, ["vt", "moc", "dk", "xc", "chon", "vat", "vien"]])
         self.assertIn('id="lt-lop-moc"', dom.HTML)
         self.assertNotIn('id="vt-moc-co"', dom.HTML)
         # bản nhớ cũ (3 lớp, Vị trí đang tắt, mốc 200 mm): giữ nguyên cái người dùng thấy
         self.c.eval("__LS['agvmap.ui.lop-lo-trinh'] = JSON.stringify({ don_vi: 'mm', vt: { hien: false, sai: true },"
                     " moc: { co: 200 }, thu_tu: ['dk', 'vt', 'xc'] }); LT.moc.co = 120; ltNap();")
-        self.assertEqual(self.j("[LT.moc.hien, LT.moc.co, LT.thu_tu]"), [False, 200, ["dk", "vt", "moc", "xc"]])
+        self.assertEqual(self.j("[LT.moc.hien, LT.moc.co, LT.thu_tu]"), [False, 200, ["dk", "vt", "moc", "xc", "chon", "vat", "vien"]])
         self.dat("moc-hinh", "ghim")
         self.dat("moc-hien", True)
         self.dat("moc-chu", False)

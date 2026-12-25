@@ -132,21 +132,36 @@ class TestThemO(unittest.TestCase):
         self.them("BUMP", {"L"})
         self.assertEqual([q["so"] for q in self.hinh()], [1, 2])
 
-    def test_o_trung_o_moc_ngoai_khung_khong_them(self):
+    def o(self):
+        return [L.o_tof(h) for h in self.hinh()]
+
+    def test_tof_ghi_o_moi_vi_tri_khong_nhan_doi(self):
         self.them()
-        self.assertIsNone(self.them())
-        self.assertIn("đã có", self.su_kien())
+        self.assertIsNone(self.them())                              # đã có: không nhân đôi, vẫn ghi sự kiện
+        self.assertIn("không thêm ô (6, 3) – đã có", self.su_kien())
         self.moc = [(5, 4)]
-        self.assertIsNone(self.them(deg=90))
-        self.assertIn("có mốc", self.su_kien())
-        self.assertIsNone(self.them(o_xe=(10, 3)))                 # tâm ô trước mặt x = 1365 > 1355
-        self.assertIn("ngoài diện tích chạy", self.su_kien())
+        self.assertIsNotNone(self.them(deg=90))                     # ô có mốc
+        self.assertIn("Thêm ô vật cản (5, 4)", self.su_kien())
+        self.assertIsNotNone(self.them(o_xe=(10, 3)))               # ngoài lưới: kẹp về cột cuối, là ô xe đang đứng
+        self.assertIn("Thêm ô vật cản (10, 3)", self.su_kien())
         self.assertIsNone(self.them(loc=0))
         self.assertIn("chưa có vị trí", self.su_kien())
-        self.assertEqual(len(self.hinh()), 1)
+        self.assertEqual(self.o(), [(6, 3), (5, 4), (10, 3)])
 
-    def test_o_xe_dang_dung(self):
+    def test_can_van_khong_them_len_moc_va_duoi_xe(self):
+        self.moc = [(6, 3)]
+        self.assertIsNone(self.them("BUMP"))
+        self.assertIn("có mốc", self.su_kien())
         self.assertIn("đang đứng", V.ly_do_khong_them((5, 3), [], (5, 3), [], webapp.khung_dung()))
+        self.assertEqual(V.ly_do_khong_them((5, 3), [], (5, 3), [(5, 3)], webapp.khung_dung(), True), "")
+
+    def test_kep_trong_luoi(self):
+        k = [[240, -2250], [1240, -2250], [1240, 1250], [-10, 1250], [-10, 1750], [-1510, 1750], [-1510, -1000],
+             [-510, -1000], [-510, -1550], [240, -1550]]           # phòng thử thực tế
+        for o, cho in (((5, 7), (5, 7)), ((9, 10), (9, 10)), ((0, -4), (0, -4)), ((12, 11), (10, 10)), ((-2, -9), (0, -5))):
+            self.assertEqual(V.kep(o, k), cho)                      # ngoài đa giác nhưng trong lưới: giữ nguyên
+            self.assertEqual(L.hinh_ngoai([V.hinh_moi([], cho, "ToF", "", 1.0)], k), 0)      # không làm từ chối lượt chạy
+        self.assertEqual(V.kep((11, 9), webapp.khung_dung()), (10, 7))
 
     def test_luot_dang_chay_khong_thay_o_moi_lenh_sau_thi_thay(self):
         r = ctl_lotrinh.LoTrinh(None, webapp.STATE, esp_ctl.cell_center)
@@ -157,11 +172,15 @@ class TestThemO(unittest.TestCase):
         self.assertIn((6, 3), r._chan("default.json", truoc=m["luc"] + 1)[0].o)
         self.assertIn((6, 3), r._chan("default.json")[0].o)
 
-    def test_o_250_mm_chan_ca_vung_3x3(self):
-        """Ghi nhận hành vi của bộ lập đường (không đổi): tâm ô kề cách mép 125 mm < r = 200 mm."""
+    def test_o_tu_dong_chi_chan_dung_o(self):
         self.them()
         bd = L.BanDoChan(self.hinh(), 150, 50)
+        self.assertEqual((bd.o, bd.canh), ({(6, 3)}, set()))
+        self.assertEqual(bd.duong((5, 4), (7, 4)), [(5, 4), (6, 4), (7, 4)])       # đi qua ô kề ô tự động
+        tay = [{k: v for k, v in h.items() if k != "tu_dong"} for h in self.hinh()]
+        bd = L.BanDoChan(tay, 150, 50)                              # cùng hình nhưng vẽ tay: vẫn nở
         self.assertEqual(bd.o, {(i, j) for i in (5, 6, 7) for j in (2, 3, 4)})
+        self.assertFalse(set(bd.duong((4, 4), (8, 4))) & bd.o)
 
 
 class TestDiRaKhoiOBiChan(unittest.TestCase):
@@ -172,13 +191,14 @@ class TestDiRaKhoiOBiChan(unittest.TestCase):
         x, y = L.tam(o_xe)
         o, nhan = V.o_va_nhan("TOF", set(), x, y, math.radians(deg))
         bd = L.BanDoChan([V.hinh_moi([], o, nhan, "12:00", 1.0)], 150, 50)
-        self.assertIn(o_xe, bd.o)                                   # xe đang đứng trong vùng bị chặn
+        self.assertEqual(bd.o, {o})
+        self.assertIn(o_xe, bd.sat)                                 # xe đứng ở ô kề: không chặn, chỉ CAUTION
         return bd, o, L.ke_hoach(bd, x + 40, y, dich)
 
     def test_duong_vong_toi_dich_phia_sau_vat(self):
         bd, vat, (diem, duong, why) = self.ke_hoach(0, (8, 3))
         self.assertEqual(why, "")
-        self.assertEqual((duong[0], duong[1], duong[-1], diem[0]), ((5, 3), (4, 3), (8, 3), (4, 3)))
+        self.assertEqual((duong[0], duong[1], duong[-1], diem[0]), ((5, 3), (5, 4), (8, 3), (5, 4)))
         self.assertFalse(set(duong[1:]) & bd.o)                     # chỉ ô xuất phát được miễn
         self.assertNotIn(vat, duong)
 
@@ -190,6 +210,22 @@ class TestDiRaKhoiOBiChan(unittest.TestCase):
         diem, duong, why = L.ke_hoach(bd, *L.tam((5, 3)), (2, 3))
         self.assertEqual((diem, duong), (None, None))
         self.assertIn("không có đường ra khỏi ô", why)
+
+    def test_dung_dung_o_tof_van_di_ra(self):
+        o = (5, 3)
+        x, y = L.tam(o)
+        tof = V.hinh_moi([], o, "ToF", "", 1.0)
+        bd = L.BanDoChan([tof], 150, 50)
+        for th, dich, dau in ((0, (8, 3), {(5, 4), (5, 2)}), (0, (2, 3), {(4, 3)}), (math.pi, (8, 3), {(6, 3)})):
+            diem, duong, why = L.ke_hoach(bd, x, y, dich, th=th)
+            self.assertEqual(why, "")
+            self.assertIn(diem[0], dau)                             # ra bằng ô không ở phía mũi xe
+            self.assertFalse(set(duong[2:]) & bd.o)
+        self.assertEqual(bd.duong(o, (6, 3)), [o, (6, 3)])          # ô kề là đích: vào được
+        tay = {k: v for k, v in tof.items() if k != "tu_dong"}
+        self.assertIsNone(L.BanDoChan([tay], 150, 50).duong(o, (8, 3)))        # hình vẽ tay: luật cũ
+        kin = [tof] + [V.hinh_moi([], c, "cản", "", 1.0) for c in ((6, 3), (4, 3), (5, 4), (5, 2))]
+        self.assertIsNone(L.BanDoChan(kin, 150, 50).duong(o, (8, 5)))          # bốn ô kề đều có vật: không ra
 
     def test_ngoai_vung_lap_duong_van_tu_choi(self):
         bd = L.BanDoChan([], 150, 50)

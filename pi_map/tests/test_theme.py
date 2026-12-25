@@ -313,7 +313,7 @@ class TestCssBoCuc(unittest.TestCase):
         self.assertNotIn("<p", panel)
         nhan = re.findall(r'<label class="(?:row|lay-ten)"([^>]*)>', panel)
         # 2.0.0: thêm lớp Mốc; thêm Phạm vi quét tag. 2.6.0: thêm "Vùng định vị được".
-        self.assertEqual(len(nhan), 13, nhan)
+        self.assertEqual(len(nhan), 16, nhan)
         for thuoc_tinh in nhan:
             self.assertIn('title="', thuoc_tinh)
 

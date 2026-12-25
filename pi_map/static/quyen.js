@@ -27,7 +27,7 @@ function quyenKhoaUi() {
     if (typeof hoiHuy === "function") for (const loai of ["xn", "quet", "chon", "nhap"]) hoiHuy(loai);
     if (typeof currentTool === "string" && currentTool && !(typeof xeVe !== "undefined" && xeVe)) setTool("");
     if (typeof tagPicking !== "undefined" && tagPicking) tagPickSet(false);
-    if (typeof vttChoose !== "undefined" && vttChoose) vttChonDat(false);
+    if (typeof vttDong === "function") vttDong();
     selectedIdx = -1;
     shapeBarHide();
 }

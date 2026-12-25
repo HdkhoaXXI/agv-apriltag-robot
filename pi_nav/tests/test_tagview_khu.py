@@ -27,6 +27,8 @@ API_CU = {"/api/diag", "/api/opts", "/api/verify/write", "/api/v4l2/list", "/api
           "/api/v4l2/plan", "/api/v4l2/apply", "/api/v4l2/dismiss", "/api/center/state", "/api/center/sample",
           "/api/calib/plan", "/api/loc/status", "/api/loc/start",
           "/api/v4l2/controls", "/api/v4l2/set",           # thêm ở 1.8.3
+          "/api/v4l2/che_do", "/api/v4l2/tu_chinh/bat", "/api/v4l2/tu_chinh/dung",      # chế độ + tự chỉnh camera
+          "/api/v4l2/tu_chinh/ap_dung", "/api/v4l2/tu_chinh/quay_lai",
           "/api/place/marks", "/api/place/log", "/api/place/save", "/api/place/delete", "/api/place/csv",   # 2.0.0
           "/api/dotag/xem", "/api/dotag/save", "/api/dotag/log", "/api/dotag/delete",   # 2.3.0 Đo tag tại chỗ
           "/api/do_thuc/thong_ke",   # 2.3.0: bảng sai số đo thước
@@ -199,7 +201,7 @@ class TestBoCucKhongNhay(unittest.TestCase):
                " addEventListener: function () {}, createElement: El };"
                " var setInterval = function () {}, setTimeout = function () {}, addEventListener = function () {};"
                " var fetch = function () { return new Promise(function () {}); };"
-               " var V4L2Panel = function () { return { refresh: function () {} }; };"
+               " var V4L2Panel = function () { return { refresh: function () {} }; }; var V4L2Agent = function () {};"
                " var statLine = function () { return { may: [], anh: [] }; };")
         c.eval(_doc("static", "tagview.js"))
         tag = {"id": 4, "known": True, "accepted": False, "hamming": 0, "margin": 12, "reason_short": "xa",

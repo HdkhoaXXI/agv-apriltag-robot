@@ -109,6 +109,14 @@ function updateLiveUi() {
         tm.className = "mode" + ({ RUN: " m-run", PAUSE: " m-pause", FAULT: " m-fault",
                                    DONE: " m-done" }[md] || "");
     }
+    // CAUTION: xe sát ô vật cản tự động (máy chủ xét). Mất khung thì không biết xe ở đâu: ẩn.
+    const ca = document.getElementById("top-caution");
+    if (ca) {
+        const o = ls.mat ? null : live.caution;
+        ca.hidden = !o;
+        ca.title = o ? `Xe đang sát ô vật cản tự động (${o[0]}, ${o[1]})` : "";
+        document.getElementById("topbar").className = o ? "co-caution" : "";
+    }
 
     renderEvents();
 }
@@ -185,7 +193,7 @@ function drawLiveVehicle() {
     const [cx, cy] = mmToCanvas(p.x_mm, p.y_mm);
     const cu = (live.frame_age_s !== null && live.frame_age_s <= 1.0);
 
-    if (showCone) drawCamCone(p);             // toạ độ bản đồ: vẽ trước khi xoay theo xe
+    if (showCone && NON.that.hien) drawCamCone(p, "that");      // toạ độ bản đồ: vẽ trước khi xoay theo xe
 
     ctx.save();
     ctx.translate(cx, cy);
@@ -208,7 +216,15 @@ function wallBox() {
 
 // Nón tầm nhìn camera: từ tâm camera (extrinsic x_m, y_m trong hệ xe, yaw) mở đúng FOV ngang của file
 // hiệu chuẩn, hai tia biên kéo tới tường (geomCone). Chưa có /api/live/cam thì không vẽ.
-function drawCamCone(p) {
+// Kiểu (menu của ô "Nón cam", lotrinh_ve.js lưu): that = tại pose xe thật · pose = tại pose đang nhập (vitri.js).
+// mau "" / alpha null = theo giao diện.
+const NON = { that: { hien: true, mau: "", alpha: null, net: "lien" }, pose: { hien: true, mau: "", alpha: null, net: "dut" } };
+const nonNen = k => (k === "pose" ? TH.conePose : TH.cone);
+const nonVien = k => (NON[k].mau ? themeHex(NON[k].mau) : k === "pose" ? TH.conePoseEdge : TH.coneEdge);
+const nonAlpha = k => (NON[k].alpha === null ? (themeParseColor(nonNen(k)) || [0, 0, 0, 1])[3] : NON[k].alpha);
+
+function drawCamCone(p, k) {
+    k = k || "that";
     const cam = liveCam;
     if (!cam || !(cam.fov_x_deg > 0)) return;
     const th = p.th_mrad / 1000.0, c = Math.cos(th), s = Math.sin(th);
@@ -218,13 +234,36 @@ function drawCamCone(p) {
     if (!poly) return;                        // camera ngoài khung phòng
     ctx.save();
     ctx.beginPath();
-    poly.forEach((q, k) => {
+    poly.forEach((q, n) => {
         const [x, y] = mmToCanvas(q[0], q[1]);
-        if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        if (n) ctx.lineTo(x, y); else ctx.moveTo(x, y);
     });
     ctx.closePath();
-    ctx.fillStyle = TH.cone; ctx.fill();
-    ctx.strokeStyle = TH.coneEdge; ctx.lineWidth = 1; ctx.stroke();
+    ctx.globalAlpha = nonAlpha(k);
+    ctx.fillStyle = themeHex(NON[k].mau || nonNen(k)); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.setLineDash(layerDash(NON[k].net, 2));
+    ctx.strokeStyle = nonVien(k); ctx.lineWidth = k === "pose" ? 1.5 : 1; ctx.stroke();
+    ctx.restore();
+}
+
+// Pose ĐANG NHẬP (chưa đặt) {x_mm, y_mm, th_deg}: nón + khung xe mờ, có vạch chỉ mũi xe (hình tròn không thấy hướng)
+function drawNonPose(p) {
+    if (!showCone || !NON.pose.hien) return;
+    const th = p.th_deg * Math.PI / 180, [cx, cy] = mmToCanvas(p.x_mm, p.y_mm), dai = Math.max(16, 200 * scale);
+    drawCamCone({ x_mm: p.x_mm, y_mm: p.y_mm, th_mrad: th * 1000 }, "pose");
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-th);
+    ctx.strokeStyle = ctx.fillStyle = nonVien("pose");
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash(layerDash(NON.pose.net, 1.5));
+    xeDuong();
+    ctx.globalAlpha = .25; ctx.fill();
+    ctx.globalAlpha = 1; ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(dai, 0);
+    ctx.moveTo(dai - 6, -4); ctx.lineTo(dai, 0); ctx.lineTo(dai - 6, 4); ctx.stroke();
     ctx.restore();
 }
 
@@ -258,15 +297,20 @@ function quetTrong(x_mm, y_mm) {
 
 function drawPredictedTags() {
     const t = live.tags_du_doan;
-    if (!t || !t.ids || !t.ids.length || !mapData.tags) return;
-    const ids = new Set(t.ids);
+    if (t) veVongTag(t.ids, 2.2, t.du_tin_cay ? TH.predOk : TH.pred, 0);
+}
+
+// vòng nét đứt quanh các tag `ids`, đường kính = `lan` lần cỡ tag; `nen` > 0 = tô thêm nền
+function veVongTag(ids, lan, mau, nen) {
+    if (!ids || !ids.length || !mapData.tags) return;
     for (const tg of mapData.tags) {
-        if (!ids.has(tg.id)) continue;
+        if (ids.indexOf(tg.id) < 0) continue;
         const [cx, cy] = mmToCanvas(tg.x_mm, tg.y_mm);
-        const r = sanPx((tg.size_mm || 169) * 2.2) / 2, net = Math.max(1, Math.min(2.5, r / 6));
+        const r = sanPx((tg.size_mm || 169) * lan) / 2, net = Math.max(1, Math.min(2.5, r / 6));
         ctx.save();
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = t.du_tin_cay ? TH.predOk : TH.pred;
+        ctx.strokeStyle = ctx.fillStyle = mau;
+        if (nen) { ctx.globalAlpha = nen; ctx.fill(); ctx.globalAlpha = 1; }
         ctx.lineWidth = net; ctx.setLineDash([2 * net, 1.6 * net]); ctx.stroke();
         ctx.restore();
     }
@@ -385,7 +429,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (el) el.addEventListener("change", e => { fn(e.target.checked); draw(); });
     };
     bind("show-cone", v => { showCone = v; });
-    bind("show-predict", v => { showPredict = v; });
+    bind("show-predict", v => { showPredict = v; if (typeof vttTagHoi === "function") vttTagHoi(); });
     bind("show-path", v => { showPath = v; });
     bind("show-fix", v => { showFix = v; });
     bind("show-scan-r", v => { showScanR = v; });

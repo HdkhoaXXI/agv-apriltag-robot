@@ -31,6 +31,7 @@
 #endif
 #include "nofix.h"
 #include "odometry.h"
+#include "pause_evt_core.h"
 #include "path_plan.h"
 #include "pose_fix_core.h"
 #include "safety.h"
@@ -118,13 +119,15 @@ static void changePose(Fn fn) {
     if (s_turn.active) turnRebase(s_turn, odomPose().th_rad);
 }
 
-void navPause(const char* why) {
+void navPause(const char* why, int tofMm) {
     if (s_mode != NavMode::RUN) return;
     motorsOff();
     followerStop();
     s_pauseWhy = why;
     setMode(NavMode::PAUSE);
-    sendf("EVT,%lu,PAUSE,%s,%d", (unsigned long)millis(), why, pathIdx);
+    char body[PROTO_BODY_MAX + 1];
+    pauseEvtBody(body, sizeof(body), (unsigned long)millis(), why, pathIdx, tofMm);
+    linkSendBody(body);
     if (s_csvOn && !s_turn.active) sendf("CSV,END,NAV,ABORT");
 }
 

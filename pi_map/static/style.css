@@ -29,6 +29,7 @@
   --line: rgba(20,24,31,.18); --soft: rgba(20,24,31,.06); --soft2: rgba(20,24,31,.12);
   --acc: #1668c7; --ok: #107a3d; --bad: #c62828; --warn: #a65c00;
   --on-acc: #ffffff; --on-ok: #ffffff; --on-bad: #ffffff; --on-warn: #ffffff;
+  --caution: #ffb340; --on-caution: #2a1800;
   --sh-1: 0 1px 2px rgba(20,24,31,.12); --sh-2: 0 4px 14px rgba(20,24,31,.22);
 
   /* canvas (bản đồ + xe chạy LIVE) */
@@ -66,6 +67,8 @@
   --live-old-edge: #5b6575;
   --live-cone: rgba(215,160,0,.16);
   --live-cone-edge: rgba(190,140,0,.60);
+  --live-cone-pose: rgba(0,131,148,.16);
+  --live-cone-pose-edge: rgba(0,105,120,.95);
   --live-pred-ok: #107a3d;
   --live-pred: #a86b00;
   --live-scan: rgba(110,60,190,.70);
@@ -79,6 +82,7 @@
   --live-fix-jump: #c62828;
   --map-pick-dim: rgba(242,244,248,.72);
   --map-pick: #1668c7;
+  --map-o-sang: #b0008e;
 }
 
 /* ---------------- TOKEN MÀU: giao diện TỐI (theo hệ thống) ---------------- */
@@ -88,6 +92,7 @@
     --line: rgba(230,233,238,.22); --soft: rgba(230,233,238,.08); --soft2: rgba(230,233,238,.16);
     --acc: #3aa0ff; --ok: #3ddc84; --bad: #ff5d5d; --warn: #ffb340;
     --on-acc: #06203c; --on-ok: #06240f; --on-bad: #2a0505; --on-warn: #2a1800;
+    --caution: #ffb340; --on-caution: #2a1800;
     --sh-1: 0 1px 2px rgba(0,0,0,.45); --sh-2: 0 6px 18px rgba(0,0,0,.55);
     --map-area: rgba(58,160,255,.10);
     --map-real: rgba(154,163,178,.10);
@@ -120,6 +125,8 @@
     --live-old-edge: #9aa3b2;
     --live-cone: rgba(255,240,130,.12);
     --live-cone-edge: rgba(255,240,130,.50);
+    --live-cone-pose: rgba(80,225,240,.14);
+    --live-cone-pose-edge: rgba(80,225,240,.95);
     --live-pred-ok: #7cff9c;
     --live-pred: #ffd24a;
     --live-scan: rgba(200,170,255,.75);
@@ -133,6 +140,7 @@
     --live-fix-jump: #ef5350;
     --map-pick-dim: rgba(18,21,26,.72);
     --map-pick: #3aa0ff;
+    --map-o-sang: #ff7af2;
   }
 }
 /* ---------------- TOKEN MÀU: giao diện TỐI (người dùng chọn) ---------------- */
@@ -141,6 +149,7 @@
   --line: rgba(230,233,238,.22); --soft: rgba(230,233,238,.08); --soft2: rgba(230,233,238,.16);
   --acc: #3aa0ff; --ok: #3ddc84; --bad: #ff5d5d; --warn: #ffb340;
   --on-acc: #06203c; --on-ok: #06240f; --on-bad: #2a0505; --on-warn: #2a1800;
+  --caution: #ffb340; --on-caution: #2a1800;
   --sh-1: 0 1px 2px rgba(0,0,0,.45); --sh-2: 0 6px 18px rgba(0,0,0,.55);
   --map-area: rgba(58,160,255,.10);
   --map-real: rgba(154,163,178,.10);
@@ -173,6 +182,8 @@
   --live-old-edge: #9aa3b2;
   --live-cone: rgba(255,240,130,.12);
   --live-cone-edge: rgba(255,240,130,.50);
+  --live-cone-pose: rgba(80,225,240,.14);
+  --live-cone-pose-edge: rgba(80,225,240,.95);
   --live-pred-ok: #7cff9c;
   --live-pred: #ffd24a;
   --live-scan: rgba(200,170,255,.75);
@@ -186,6 +197,7 @@
   --live-fix-jump: #ef5350;
   --map-pick-dim: rgba(18,21,26,.72);
   --map-pick: #3aa0ff;
+  --map-o-sang: #ff7af2;
 }
 
 /* ================================ nền tảng ================================ */
@@ -284,6 +296,7 @@ input[type=color] { padding: 2px; cursor: pointer; }
 }
 .mode.m-run { color: var(--on-ok); background: var(--ok); }
 .mode.m-pause { color: var(--on-warn); background: var(--warn); }
+.mode.m-caution { color: var(--on-caution); background: var(--caution); flex: 0 0 auto; }
 .mode.m-fault { color: var(--on-bad); background: var(--bad); }
 .mode.m-done { color: var(--on-acc); background: var(--acc); }
 .pill {
@@ -322,6 +335,14 @@ body.dang-xem .panel[inert], body.dang-xem #layer-list, body.dang-xem #btn-trail
 #phong-bao { flex: 0 0 auto; padding: var(--sp-1) var(--sp-4); text-align: center; font-size: var(--fs-2);
   background: var(--soft2); color: var(--fg); }
 #phong-bao.canh { border-bottom: var(--bw) solid var(--warn); }
+/* dung_bao.js: kết quả PAUSE / STOP, tối đa 2 dòng ở 360 px */
+#dung-bao { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3); font-size: var(--fs-2); line-height: 1.3; }
+#dung-bao[hidden] { display: none; }
+#dung-bao.xanh { background: var(--ok); color: var(--on-ok); }
+#dung-bao.vang { background: var(--warn); color: var(--on-warn); }
+#dung-bao.do { background: var(--bad); color: var(--on-bad); font-weight: 600; }
+#dung-bao button { flex: none; background: transparent; color: inherit; border-color: currentColor; padding: 0 var(--sp-2); }
 #hoi-hop {
   position: absolute; left: 50%; top: 30%; transform: translateX(-50%); z-index: 8; width: max-content;
   max-width: 90%; max-height: 60%; overflow-y: auto; text-align: center;
@@ -439,12 +460,12 @@ body.dang-xem .panel[inert], body.dang-xem #layer-list, body.dang-xem #btn-trail
 /* ô "Xe" + menu hình xe */
 .xe-hang { display: flex; align-items: center; gap: var(--sp-2); }
 .xe-hang label.row { flex: 1 1 auto; }
-#xe-kieu, #xe-cn, #xe-dg { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+#xe-kieu, #non-kieu, #xe-cn, #xe-dg { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
 #xe-cn, #xe-dg { width: 100%; }
-#xe-kieu { margin-bottom: var(--sp-2); font-size: var(--fs-1); color: var(--mut); }
-#xe-kieu[hidden], #xe-cn[hidden], #xe-dg[hidden] { display: none; }
-#xe-kieu label { display: flex; align-items: center; gap: var(--sp-1); }
-#xe-kieu input[type=number] { width: var(--o-so-gon); }
+#xe-kieu, #non-kieu { margin-bottom: var(--sp-2); font-size: var(--fs-1); color: var(--mut); }
+#xe-kieu[hidden], #non-kieu[hidden], #xe-cn[hidden], #xe-dg[hidden] { display: none; }
+#xe-kieu label, #non-kieu label { display: flex; align-items: center; gap: var(--sp-1); }
+#xe-kieu input[type=number], #non-kieu input[type=number] { width: var(--o-so-gon); }
 #xe-dg label { flex-direction: column; align-items: stretch; width: 100%; }
 #xe-dg .btns { margin-bottom: var(--sp-1); }
 #xe-dg-msg { display: block; }
@@ -599,8 +620,13 @@ body.dang-scan [inert] { opacity: .45; }
 #ctl-list li.xong .ctl-ten { opacity: .5; }
 #ctl-list .ctl-xoay { display: flex; align-items: center; gap: var(--sp-1); }
 #ctl-list .ctl-xoay input { width: 4.6em; }
+#ctl-list .ctl-tof { display: inline-block; vertical-align: middle; color: var(--warn); margin-right: var(--sp-1); cursor: help; }
+#ctl-list .ctl-tof .ic { display: block; }
+#ctl-list li.chan { grid-template-rows: auto minmax(1.35em, auto); }
+#ctl-list li.chan > .ctl-go { grid-row: 2; grid-column: 3 / -1; color: var(--warn); border-color: var(--warn); }
 #ctl-list li > .ctl-tt { grid-row: 2; grid-column: 1; font-style: normal; font-size: var(--fs-1); }
 #ctl-list li > .ctl-canh { grid-row: 2; grid-column: 2 / -1; color: var(--bad); width: 0; min-width: 100%; }   /* chữ dài không đẩy cột */
+#ctl-list li.chan > .ctl-canh { grid-column: 2; }
 @media (max-width: 420px) {                       /* màn hẹp: bỏ chữ "Xoay" (còn ô số + title) để nhãn có chỗ */
   #ctl-list .ctl-xoay span { display: none; }
   #ctl-list li { grid-template-columns: minmax(0, 1fr) auto 5em 2.8em; }
@@ -617,11 +643,24 @@ body.dang-scan [inert] { opacity: .45; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ctl-cho-nhan, .ctl-cho-giai { font-size: var(--fs-1); color: var(--mut); }
 .ctl-cho-giai { margin: 2px 0 0; }
-.panel .ctl-cot #ctl-cho, .panel .ctl-cot #ctl-quet-r { width: 100%; margin: 2px 0 var(--sp-1); }
+#ctl-v-khoa .ic { display: inline-block; vertical-align: -.2em; }
+.panel .ctl-cot #ctl-cho, .panel .ctl-cot #ctl-quet-r, .panel .ctl-cot #ctl-ne-cho, .panel .ctl-cot #ctl-v-o { width: 100%; margin: 2px 0 var(--sp-1); }
 .ctl-doi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 /* một dòng cố định dưới nút: chữ đổi không làm nút bên dưới xê dịch */
 .ctl-cot .ctl-chu { font-size: var(--fs-1); color: var(--mut); margin: 2px 0 var(--sp-1); height: 1.45em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* POSE: xanh = xe có pose, trắng = cần đặt pose; ba cách đặt: trắng / đang chọn (aria-pressed) / cam = chờ xác nhận */
+#ctl-pose.xanh, #ctl-pose.xanh:hover:not(:disabled) { background: var(--ok); color: var(--on-ok); border-color: var(--ok); }
+#ctl-pose.trang, #ctl-pose-hai [aria-pressed="false"], #ctl-pose-do[aria-pressed="false"] { background: var(--card); color: var(--fg); }
+#ctl-pose-hai .cam, #ctl-pose-hai .cam:hover:not(:disabled), #ctl-pose-do.cam, #ctl-pose-do.cam:hover:not(:disabled) {
+  background: var(--warn); color: var(--on-warn); border-color: var(--warn); }
+#ctl-pose-hai { margin-top: var(--sp-2); }
+#ctl-pose-do { width: 100%; justify-content: center; }
+/* chú thích: giữ chỗ hai dòng lúc đóng, năm dòng lúc đang đặt; chữ đổi không làm nút bên dưới xê dịch */
+.ctl-pose-chu { font-size: var(--fs-1); line-height: 1.4; height: 2.8em; margin: 2px 0 var(--sp-1); color: var(--mut);
+  white-space: pre-line; overflow: hidden; }
+.ctl-pose-chu.dat { height: 7em; }
+.ctl-pose-chu.canh { color: var(--warn); }
 #ctl-loop.bat, #ctl-loop.bat:hover:not(:disabled) { background: var(--acc); color: var(--on-acc); border-color: var(--acc); }
 #ctl-vong { width: 5em; }
 #ctl-notes { list-style: none; font-size: var(--fs-1); }
@@ -720,8 +759,16 @@ input[type=number] { padding-left: var(--sp-1); padding-right: var(--sp-1); }
   #top-link { max-width: 24vw; }
   #top-ver, #top-map { display: none; }
   #topbar .mode { flex: 0 0 auto; max-width: 32vw; }
+  #topbar .mode.m-caution { max-width: none; }
 }
-.lop-list label, #xe-kieu label, #qd-che-do { white-space: nowrap; }
+/* CAUTION đang hiện trên điện thoại: nhường chỗ cho hai nhãn trạng thái (mất liên kết thì có băng đỏ riêng) */
+@media (max-width: 560px) {
+  #topbar.co-caution { gap: var(--sp-1); padding: 0 var(--sp-2); }
+  #topbar.co-caution #top-ten, #topbar.co-caution #top-link { display: none; }
+  #topbar.co-caution .mode { font-size: var(--fs-1); letter-spacing: 0; padding: 0 var(--sp-1); }
+}
+.lop-list label, #xe-kieu label, #non-kieu label, #qd-che-do { white-space: nowrap; }
+.lop-list .lay-ten { white-space: normal; min-width: 0; }     /* tên lớp dài xuống dòng, không đẩy nút bánh răng ra ngoài */
 #xe-dg label { white-space: normal; }
 
 /* ===== Bảng nhập số tường / diện tích chạy (bang_dinh.js) ===== */

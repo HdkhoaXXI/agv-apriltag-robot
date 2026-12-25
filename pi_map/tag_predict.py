@@ -139,19 +139,28 @@ class TagPredictor:
             if now - self._t_last < 1.0 / MAX_HZ and last is not None:
                 return last[3]
             self._t_last = now
-            try:
-                ids, sm, sd = self._predict(self._cfg, self._K,
-                                            (x_mm / 1000.0, y_mm / 1000.0, th_mrad / 1000.0))
-            except Exception as e:
-                self._err = f"{type(e).__name__}: {e}"
-                return None
-            f = self._cfg.filters
-            out = {"ids": [int(i) for i in ids],
-                   "sig_mm": None if sm == float("inf") else round(float(sm), 1),
-                   "sig_deg": None if sd == float("inf") else round(float(sd), 2),
-                   "du_tin_cay": bool(ids) and sm <= f["conf_ref_mm"] and sd <= f["conf_ref_deg"]}
-            self._last = (x_mm, y_mm, th_deg, out)
+            out = self._tinh(x_mm, y_mm, th_mrad / 1000.0)
+            if out is not None:
+                self._last = (x_mm, y_mm, th_deg, out)
             return out
+
+    def _tinh(self, x_mm, y_mm, th_rad):
+        """Gọi khi đang giữ khoá và đã nạp xong. Lỗi -> None."""
+        try:
+            ids, sm, sd = self._predict(self._cfg, self._K, (x_mm / 1000.0, y_mm / 1000.0, th_rad))
+        except Exception as e:
+            self._err = f"{type(e).__name__}: {e}"
+            return None
+        f = self._cfg.filters
+        return {"ids": [int(i) for i in ids],
+                "sig_mm": None if sm == float("inf") else round(float(sm), 1),
+                "sig_deg": None if sd == float("inf") else round(float(sd), 2),
+                "du_tin_cay": bool(ids) and sm <= f["conf_ref_mm"] and sd <= f["conf_ref_deg"]}
+
+    def predict_tai(self, x_mm, y_mm, th_deg):
+        """Như `predict` nhưng cho một pose BẤT KỲ (pose đang nhập ở thẻ Điều khiển): không đụng kết quả nhớ đệm của xe thật."""
+        with self._lk:
+            return self._tinh(x_mm, y_mm, math.radians(th_deg)) if self._san_sang() else None
 
     # ---------- quét tag khi xe dừng (2.1.0) ----------
     def _san_sang(self):

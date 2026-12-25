@@ -22,7 +22,7 @@ const char* navPauseWhy();
 const char* navPlanGoto(long x_mm, long y_mm);   // lap duong -> READY (chua chay; `go` de chay)
 const char* navGo();                             // READY / PAUSE -> RUN
 uint32_t navCmdSeq();                            // tang moi lan co GOTO / GO / TURN / STOP (ke ca bi tu choi)
-void navPause(const char* why);                  // RUN -> PAUSE (dung motor, giu pathIdx)
+void navPause(const char* why, int tofMm = -1);  // RUN -> PAUSE (dung motor, giu pathIdx); tofMm: so do luc dung vi TOF (1.8.2)
 void navStop();                                  // moi trang thai -> IDLE (dung motor, giu finalPath)
 bool navLastWasTurn();                           // lan RUN gan nhat la lenh TURN (ban 1.5.0)
 const char* navSetPoseManual(float x_mm, float y_mm, float th_rad);   // khong cho khi RUN; loc -> 1

@@ -16,7 +16,9 @@ import math
 import lap_duong
 from lap_duong import tuong_phong            # pi_nav, lap_duong đã đặt sys.path
 
-TRUOC_MM = 250                                    # điểm tính "ô trước mặt": cách tâm trục theo hướng θ
+TRUOC_MM = 250                                    # điểm tính "ô trước mặt" khi không có số đo ToF: cách tâm trục
+TOF_XA_MM = 2000                                  # >= mức này firmware coi là "ngoài tầm" (TOF_MAX_VALID_MM)
+DA_CO = "đã có chướng ngại"
 NET_MM = 1                                        # nét của hình ô tự động (check_shapes đòi > 0)
 _HUONG = ((1, 0), (0, 1), (-1, 0), (0, -1))       # +x, +y, −x, −y (ngược chiều kim đồng hồ)
 # (bên, hướng lúc chạm) -> góc xe. GIỐNG HỆT bumpSpotOf() của firmware; sửa một bên phải sửa cả hai.
@@ -44,10 +46,18 @@ def _ben_huong(ben):
     return (s, h) if s in ("L", "R") else (None, None)
 
 
-def o_va_nhan(why, ben, x_mm, y_mm, th_rad):
-    """-> (ô, nhãn). TOF: ô trước mặt. BUMP: ô ở góc xe bị chạm (suy từ bên + hướng lúc chạm);
+def tam_vat_mm(tof_mm, mat_tof_mm):
+    """Khoảng cách tâm trục → tâm vật theo hướng xe: mặt ToF cách tâm trục `mat_tof_mm` + số đo. Thiếu số nào → 250."""
+    if type(tof_mm) not in (int, float) or type(mat_tof_mm) not in (int, float) or not 0 <= tof_mm < TOF_XA_MM:
+        return TRUOC_MM
+    return mat_tof_mm + tof_mm
+
+
+def o_va_nhan(why, ben, x_mm, y_mm, th_rad, tof_mm=None, mat_tof_mm=None):
+    """-> (ô, nhãn). TOF: ô chứa tâm vật (`tam_vat_mm`). BUMP: ô ở góc xe bị chạm (suy từ bên + hướng lúc chạm);
     không rõ bên / chạm cả hai bên: ô trước mặt."""
-    o = lap_duong.o_cua(x_mm + TRUOC_MM * math.cos(th_rad), y_mm + TRUOC_MM * math.sin(th_rad))
+    d = tam_vat_mm(tof_mm, mat_tof_mm) if why == "TOF" else TRUOC_MM
+    o = lap_duong.o_cua(x_mm + d * math.cos(th_rad), y_mm + d * math.sin(th_rad))
     if why == "TOF":
         return o, "ToF"
     s, huong = _ben_huong(ben)
@@ -72,7 +82,18 @@ def da_co(hinh, o):
     return False
 
 
-def ly_do_khong_them(o, hinh, o_xe, o_moc, khung):
+def kep(o, khung):
+    """Đưa ô về ô gần nhất trong lưới bản đồ (khung bao của diện tích chạy)."""
+    b, c = tuong_phong.bao(khung), lap_duong.CELL_MM
+    i0, j0 = lap_duong.o_cua(b["x_min_mm"], b["y_min_mm"])
+    i1, j1 = (b["x_max_mm"] - lap_duong.X0_MM) // c - 1, (b["y_max_mm"] - lap_duong.Y0_MM) // c - 1
+    return (int(max(i0, min(i1, o[0]))), int(max(j0, min(j1, o[1]))))
+
+
+def ly_do_khong_them(o, hinh, o_xe, o_moc, khung, tof=False):
+    """"" = thêm ô. `tof`: ô do ToF luôn được ghi (trên mốc, dưới xe, ngoài diện tích chạy), chỉ không nhân đôi hình."""
+    if tof:
+        return DA_CO if da_co(hinh, o) else ""
     x, y = lap_duong.tam(o)
     if o == o_xe:
         return "là ô xe đang đứng"
@@ -81,8 +102,19 @@ def ly_do_khong_them(o, hinh, o_xe, o_moc, khung):
     if not tuong_phong.trong_khung(khung, x, y):
         return "ngoài diện tích chạy"
     if da_co(hinh, o):
-        return "đã có chướng ngại"
+        return DA_CO
     return ""
+
+
+def tof_chan(hinh, moc, khung=None):
+    """{ô mốc: [hình ô ToF tự động trùng mốc đó]}. Không tính 8 ô quanh, ô "cản" và hình vẽ tay."""
+    ra = {}
+    for h in hinh:
+        if h.get("tu_dong") == "ToF":
+            o = lap_duong.BanDoChan([h], *lap_duong.doc_cau_hinh(), khung=khung).o
+            for m in set(moc) & o:
+                ra.setdefault(m, []).append(h)
+    return ra
 
 
 def hinh_moi(hinh, o, nhan, gio, luc):

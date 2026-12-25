@@ -38,22 +38,29 @@ thống. Kéo để xoay, bấm một nút để xem nó làm gì và mở tệp
 | **Liên kết Pi ↔ ESP32** | Giao thức khung UART có checksum, dịch vụ liên kết tự phục hồi, nạp firmware ESP32 từ Pi qua GPIO (IO0/EN) |
 | **Ứng dụng web** (Flask, JavaScript) | Vẽ bản đồ + điều khiển lộ trình, khoá một người lái, xem camera trực tiếp có vẽ thẻ, bảng chỉnh camera V4L2 |
 | **Linux / triển khai** | Dịch vụ systemd, tự chạy khi bật Pi, đo và giảm CPU trên Pi (định vị 75 % → 32 % CPU) |
-| **Kiểm thử và phát hành** | 324 unit test Unity cho logic firmware (`pio test -e native`), khoảng 2 200 unit test Python, ghi chú phát hành theo phiên bản |
+| **Kiểm thử và phát hành** | 328 unit test Unity cho logic firmware (`pio test -e native`), khoảng 2 300 unit test Python, ghi chú phát hành theo phiên bản |
 | **Cơ khí** | Khung xe in 3D, thiết kế trên Autodesk Inventor (PLA / PETG) |
 
 ## Phiên bản hiện tại
 
-Firmware **1.8.1** · phần mềm Pi **2.7.0** (12/2026). Thay đổi chính so với bản công khai đầu tiên:
+Mã ở nhánh `main`: firmware **1.8.2** · phần mềm Pi **2.8.0**, là **bản thử nghiệm** (12/2026).
+Bản ổn định dùng trong đồ án là firmware **1.8.1** · Pi **2.7.0**: [xem mã tại commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
+
+Thay đổi chính so với bản công khai đầu tiên:
 
 | Bản | Nội dung |
 |---|---|
+| Pi 2.8.0 (thử nghiệm) | Tự né vật cản khi ToF dừng xe (mặc định tắt), ô đặt tốc độ, nhãn CAUTION khi sát vật, thông báo PAUSE / STOP theo đúng trạng thái xe |
+| AGV Live (thử nghiệm) | Tự dò bộ thông số camera V4L2 cho AprilTag rồi đề xuất, người dùng bấm mới áp dụng. Nút đặt POSE hai bước, chưa thử trên xe |
+| Firmware 1.8.2 | Sự kiện PAUSE vì ToF kèm khoảng cách đo được |
 | Pi 2.7.0 | Một thời điểm chỉ một trình duyệt giữ quyền điều khiển, máy khác xem và xin quyền; PAUSE / STOP thì máy nào mở trang cũng bấm được. Mới kiểm bằng phần mềm, chưa chạy trên xe |
 | Pi 2.6.x | Lớp bản đồ "Vùng định vị được"; thẻ nhìn thấy nhưng quá xa để sửa pose được ghi rõ |
 | Pi 2.5.x | Điểm tin cậy từng thẻ, loại thẻ nghi đã bị dời; khảo sát vị trí thẻ bằng bình phương tối thiểu có trọng số (Huber), cộng dồn qua nhiều lần quét |
 | Pi 2.3–2.4 | Chế độ khảo sát thẻ: lập lộ trình dò trên bản đồ, chấm theo độ phủ tường. Dùng firmware thử nghiệm riêng |
 | Firmware 1.8.1 | Bốn công tắc cản ở 4 góc trên hai chân đọc; suy trước / sau từ hướng chuyển động ngay trước lúc chạm, chỉ cho chạy ra hướng thoát |
 
-**Tự né vật cản (Pi 2.8.0) đang thử nghiệm**, chưa có trong bản này.
+> **⚠ Bản thử nghiệm.** Trong các lượt chạy ngày 24/12 xe vẫn chạm vật trên đường né. Ô vật cản tự động chỉ chặn đúng ô của nó
+> khi lập đường, kể cả khi đã tắt Tự né, nên xe có thể quẹt hông vào vật. Khi thử phải có người đứng cạnh để ngắt công tắc pin.
 
 ## Kiến trúc
 

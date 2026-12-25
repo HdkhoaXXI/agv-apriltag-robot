@@ -126,7 +126,7 @@ class TestNhanTrenTrang(unittest.TestCase):
                " addEventListener: function () {}, createElement: El };"
                " var setInterval = function () {}, setTimeout = function () {}, addEventListener = function () {};"
                " var fetch = function () { return new Promise(function () {}); };"
-               " var V4L2Panel = function () { return { refresh: function () {} }; };"
+               " var V4L2Panel = function () { return { refresh: function () {} }; }; var V4L2Agent = function () {};"
                " var statLine = function () { return { may: [], anh: [] }; };")
         c.eval(_doc("static", "tagview.js"))
         return c

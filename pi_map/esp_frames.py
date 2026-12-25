@@ -51,7 +51,8 @@ _EVT_FIELDS = {
     "PATH_DONE": (("x_mm", int), ("y_mm", int), ("th_mrad", int), ("err_mm", int)),
     "POSE_FIX": (("dx_mm", int), ("dy_mm", int), ("dth_mrad", int), ("fix_kind", str)),
     "POSE_JUMP": (("dx_mm", int), ("dy_mm", int), ("dth_mrad", int), ("n", int)),
-    "PAUSE": (("why", str), ("path_idx", int)),
+    # `tof_mm` (số đo ToF lúc dừng): firmware <= 1.8.1 CHƯA gửi -> None. Trường tuỳ chọn ở CUỐI, đọc sẵn từ Pi 2.8.0.
+    "PAUSE": (("why", str), ("path_idx", int), ("tof_mm", int)),
     # Lệnh TURN quay xong (firmware 1.5.0): góc yêu cầu, góc thực, sai số = thực - yêu cầu (mrad).
     "TURN_DONE": (("req_mrad", int), ("act_mrad", int), ("err_mrad", int)),
     # Trường "dir" THÊM Ở CUỐI 2026-12-20 (khung xe 4 cản, firmware suy hướng lúc chạm):

@@ -50,6 +50,8 @@ var THEME_KEYS = {
     oldEdge: ["--live-old-edge", "#6b7280"],
     cone: ["--live-cone", "rgba(230,180,0,0.14)"],
     coneEdge: ["--live-cone-edge", "rgba(230,180,0,0.55)"],
+    conePose: ["--live-cone-pose", "rgba(0,131,148,0.16)"],          // nón + khung xe + tag của pose ĐANG NHẬP
+    conePoseEdge: ["--live-cone-pose-edge", "rgba(0,105,120,0.95)"],
     predOk: ["--live-pred-ok", "#15803d"],
     pred: ["--live-pred", "#c98f00"],
     scan: ["--live-scan", "#7c4dcc"],
@@ -63,6 +65,7 @@ var THEME_KEYS = {
     fixJump: ["--live-fix-jump", "#d32f2f"],
     pickDim: ["--map-pick-dim", "rgba(242,244,248,.72)"],
     pick: ["--map-pick", "#1668c7"],
+    oSang: ["--map-o-sang", "#b0008e"],            // ô vừa chọn (o_sang.js)
 };
 
 // "#abc" / "#aabbcc" / "rgb(1,2,3)" / "rgba(1,2,3,.5)" -> [r, g, b, a]; không hiểu -> null

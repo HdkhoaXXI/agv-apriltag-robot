@@ -17,6 +17,7 @@ import map_store
 import map_layers
 import agv_state
 import v4l2_cfg
+import tu_ne
 import vat_tu_dong
 import lap_duong
 import esp_listen
@@ -27,6 +28,7 @@ import ctl_lotrinh
 import cho_pose
 import ctl_csv
 import tag_predict
+import tham_khao
 import huong_dan_nap
 import quet_tag
 import quyen_lai
@@ -52,7 +54,7 @@ faulthandler.enable()
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
 
-PHIEN_BAN_WEB = "2.7.0"             # bản phía Pi (trang web); firmware vẫn theo FW_VERSION trong config.h
+PHIEN_BAN_WEB = "2.8.0"             # bản phía Pi (trang web); firmware vẫn theo FW_VERSION trong config.h
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"      # CSV lộ trình: data/<ngày>/
 log = logging.getLogger("pi_map")
 TAG_CFG = str(APRILTAG_YAML)            # bảng tag (thẻ "Tag"); test trỏ sang bản tạm
@@ -72,7 +74,7 @@ CTL = None                              # ctl_watch.Deadman (Pha 2); None = đi�
 QUET = None                             # quet_tag.QuetTag (SCAN / TAGOK, 2.3.0); tạo trong start_ctl, test gắn bản giả
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 POSE_DIR = os.path.expanduser("~/agv_link")        # nơi localize ghi pose_last.json; start_ctl gắn theo esp.sock
-NGUON_POSE = ("tay", "camera", "ô", "đo thước")
+NGUON_POSE = ("tay", "camera", "camera tham khảo", "ô", "đo thước")
 
 
 ICONS_SVG = ""                          # sprite biểu tượng, nhúng thẳng vào trang (xem icons_svg())
@@ -343,26 +345,44 @@ def _o_moc():
 
 
 def vat_can_tu_dong(d):
-    """`d` = {"why": "TOF"|"BUMP", "ben": {"L","R"}, "pose": (x, y, θ rad) | None, "loc"} từ live_state."""
+    """Thêm ô vật cản, rồi báo cho bộ tự né ô nào vừa chặn xe (hoặc vì sao không có ô)."""
+    bao = {"o": None, "ly_do": "lỗi khi thêm ô vật cản"}
+    try:
+        return _vat_can(d, bao)
+    finally:
+        if CTL is not None:
+            _route().bao_vat(d["why"], bao["o"], bao["ly_do"])
+
+
+def _vat_can(d, bao):
+    """`d` = {"why": "TOF"|"BUMP", "ben": {"L","R"}, "pose": (x, y, θ rad) | None, "loc", "tof_mm"} từ live_state."""
     nguon = "ToF" if d["why"] == "TOF" else "cản"
     if d["pose"] is None or d["loc"] == 0:
+        bao["ly_do"] = "chưa có vị trí xe"
         STATE.note_event(f"Vật cản ({nguon}): KHÔNG thêm ô – chưa có vị trí xe", True)
         return None
     x, y, th = d["pose"]
-    o, nhan = vat_tu_dong.o_va_nhan(d["why"], d["ben"], x, y, th)
+    o, nhan = vat_tu_dong.o_va_nhan(d["why"], d["ben"], x, y, th, d.get("tof_mm"), lap_duong.doc_mat_tof())
+    tof = d["why"] == "TOF"
+    if tof:
+        o = vat_tu_dong.kep(o, khung_dung())                       # ngoài lưới bản đồ: ô gần nhất trong lưới
+    bao["o"] = o
     ten = map_store.dang_dung()["file"]
     with _OB_LOCK:
         try:
             hinh = hinh_chan(ten)
         except ValueError as e:
+            bao["ly_do"] = str(e)
             STATE.note_event(f"Vật cản ({nhan}): KHÔNG thêm ô – {e}", True)
             return None
-        why = vat_tu_dong.ly_do_khong_them(o, hinh, lap_duong.o_cua(x, y), _o_moc(), khung_dung())
+        why = vat_tu_dong.ly_do_khong_them(o, hinh, lap_duong.o_cua(x, y), _o_moc(), khung_dung(), tof)
         if why:
+            bao["ly_do"] = "" if why == vat_tu_dong.DA_CO else why    # đã có hình ở đó: né được theo hình đó
             STATE.note_event(f"Vật cản ({nhan}): không thêm ô ({o[0]}, {o[1]}) – {why}")
             return None
         m = vat_tu_dong.hinh_moi(hinh, o, nhan, time.strftime("%H:%M"), time.time())
         map_store.save_obstacles(ten, hinh + [m], map_store.load_obstacles(ten)["ver"] + 1)
+    bao["ly_do"] = ""
     VAT.update(n=VAT["n"] + 1, ban_do=ten, canh_key=None)
     STATE.note_event(f"Thêm ô vật cản ({o[0]}, {o[1]}) – {nhan} {m['gio']}", True)
     return m
@@ -428,6 +448,7 @@ def live_payload(trail_s=20.0, predict=True, ctl_allowed=False):
     snap["ctl"] = ctl_info(ctl_allowed)
     snap["vat"] = vat_info()
     snap["canh_vung"] = canh_vung(pose)
+    snap["caution"] = _route().sat() if CTL is not None else None
     return snap
 
 
@@ -453,9 +474,11 @@ def _odo_hien_tai():
 
 @app.route("/api/vitri")
 def api_vitri():
-    """Chỉ đọc: POSE camera mới nhất (≤ 5 s), tường của bản đồ đang dùng, dòng đo thước cuối hôm nay."""
+    """Chỉ đọc: POSE camera mới nhất (≤ 5 s; không có thì pose THAM KHẢO từ tag bị loại, hoặc lý do), tường của bản đồ đang dùng, dòng đo thước cuối hôm nay."""
     wx, wy = vi_tri_thuc.place_log.goc_tuong(map_store.dang_dung()["tuong"])
-    return jsonify({"camera": vi_tri_thuc.camera_moi(POSE_DIR), "tuong_x": wx, "tuong_y": wy,
+    cam = vi_tri_thuc.camera_moi(POSE_DIR)
+    tk, ly_do = (None, "") if cam else tham_khao.doc(POSE_DIR)
+    return jsonify({"camera": cam, "tham_khao": tk, "cam_ly_do": ly_do, "tuong_x": wx, "tuong_y": wy,
                     "do_cuoi": vi_tri_thuc.do_cuoi(DATA_DIR)})
 
 
@@ -471,6 +494,16 @@ def api_live():
 def api_live_cam():
     """Nón tầm nhìn camera: extrinsic (hệ xe) + FOV, từ apriltag.yaml + file hiệu chuẩn."""
     return jsonify(PREDICTOR.camera())
+
+
+@app.route("/api/live/thay")
+def api_live_thay():
+    """Tag camera thấy được nếu xe đứng ở pose ?x_mm=&y_mm=&th_deg= (pose đang nhập, chưa đặt). CHỈ TÍNH: không gửi gì tới xe."""
+    p = [request.args.get(k, type=float) for k in ("x_mm", "y_mm", "th_deg")]
+    if any(v is None or not math.isfinite(v) or abs(v) > 1e5 for v in p):
+        return jsonify({"ok": False, "ma_loi": "THAM_SO"}), 400
+    kq = PREDICTOR.predict_tai(*p)
+    return jsonify({"ok": kq is not None, **(kq or {})})
 
 
 @app.route("/api/live/stream")
@@ -550,12 +583,17 @@ def ctl_info(allowed):
     d["cho_moc"] = cho_moc_info()
     d["quet_tag"] = quet_tag_bat()
     d["quet_r"] = quet_r_info()
+    d["tu_ne"] = dict(map_store.load_ne(d["map_dung"]["file"]), min=tu_ne.CHO_MIN_S, max=tu_ne.CHO_MAX_S)
+    # `khoa` = đang có lượt chạy, kể cả lúc PAUSE: web không đổi được tốc độ (terminal thì được)
+    d["toc_do"] = dict(_route().toc_do() if CTL is not None else {"mm_s": None, "max": ctl_lotrinh.V_XE_MAX_MD, "khoa": True},
+                       min=esp_ctl.V_MIN_MM_S, buoc=esp_ctl.V_BUOC)
     d["lo_trinh"] = None
     if CTL is not None:
         d.update(CTL.snapshot())
         d["lo_trinh"] = _route().snapshot()
         d["tien_do"] = _route().tien_do_info()
-        d["can_pose"] = STATE.can_pose()
+        d["can_pose_vi"] = STATE.can_pose_vi()
+        d["can_pose"] = bool(d["can_pose_vi"])
         if allowed:
             d["ds"] = _route().points()
     return d
@@ -624,6 +662,24 @@ def hinh_chan(ban_do):
     return hinh
 
 
+_SAT = {"khoa": None, "hinh": []}                   # hình ô tự động của bản đồ đang dùng, đọc lại khi tệp đổi
+
+
+def o_sat(x, y):
+    """CAUTION: ô tự động sát tâm xe trên bản đồ đang dùng, hoặc None. Gọi mỗi nhịp canh (5 Hz)."""
+    ten = lap_duong.tuong_phong.ten_dang_dung(map_store.USER_DIR)
+    tep = map_store._obstacle_file(ten)
+    try:
+        st = tep.stat()
+        khoa = (str(tep), st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return None                                 # chưa có tệp vật cản = chưa có ô tự động nào
+    if khoa != _SAT["khoa"]:
+        _SAT.update(hinh=[h for h in hinh_chan(ten) if h.get("tu_dong")], khoa=khoa)
+    r, le = lap_duong.doc_cau_hinh() if _SAT["hinh"] else (0, 0)
+    return lap_duong.o_sat(_SAT["hinh"], x, y, r + le + vat_tu_dong.NET_MM / 2)
+
+
 def _ban_do(body):
     v = body.get("ban_do")
     return v if isinstance(v, str) and 0 < len(v) <= 80 else "default"
@@ -675,7 +731,7 @@ def ctl_route(fn):
     return wrap
 
 
-# ---------------------------------------------------------------- QUYỀN ĐIỀU KHIỂN (2.7.0, docs/KHOA_DIEU_KHIEN.md)
+# ---------------------------------------------------------------- QUYỀN ĐIỀU KHIỂN (2.7.0)
 # Một thời điểm chỉ MỘT tab được ra lệnh / sửa. Kiểm ở ĐÂY cho MỌI yêu cầu ghi dưới /api/ (mặc định là cần quyền);
 # chỉ các đường sau không cần. PAUSE / STOP: trình duyệt nào cũng bấm được. Terminal / Agvterm không đi qua web.
 KHONG_CAN_QUYEN = ("/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat")
@@ -703,6 +759,7 @@ def _noi_xong_quyen(cid):
 def _bo_quyen():
     if CTL is not None:
         CTL.het_han_cap()
+        _route().ne_huy("người điều khiển đã nhả quyền")
 
 
 QUYEN = quyen_lai.QuyenLai(ghi=_ghi_quyen, chuyen=_chuyen_quyen, noi_xong=_noi_xong_quyen, bo=_bo_quyen)
@@ -1053,6 +1110,24 @@ def api_ctl_pose(body, cid):
     return jsonify(res)
 
 
+@app.route("/api/ctl/toc_do", methods=["POST"])
+@ctl_route
+def api_ctl_toc_do(body, cid):
+    """Đổi tốc độ chạy: gửi dòng chữ `v <mm/s>` như Agvterm. Chỉ khi không có lượt chạy (RUN / PAUSE → 409)."""
+    v = body.get("mm_s")
+    if esp_ctl.v_line(v) is None:
+        return _ctl_err("RANGE", "tốc độ phải là bội 10, từ %d mm/s" % esp_ctl.V_MIN_MM_S, 400)
+    cu = STATE.route_now()["v_dat"]
+    res = _route().dat_v(v)
+    if not res["ok"]:
+        STATE.note_event(f"Tốc độ: KHÔNG đổi sang {v} mm/s – {res['info']}", True)
+        ma = {"LO_TRINH": 409, "STATE": 409, "RANGE": 400}.get(res["ma_loi"], 200)
+        return jsonify(res), ma
+    STATE.note_event("Tốc độ: %s → %d mm/s (web)%s" % ("?" if cu is None else "%.0f" % cu, res["mm_s"],
+                     "" if res["mm_s"] == v else f", xe kẹp từ {v}"))
+    return jsonify(res)
+
+
 @app.route("/api/ctl/cho_moc", methods=["POST"])
 @ctl_route
 def api_ctl_cho_moc(body, cid):
@@ -1109,6 +1184,59 @@ def api_ctl_quet_tag(body, cid):
     bat, r_m = quet_tag_bat(), quet_r()
     STATE.note_event("Quét tag khi dừng: " + ("BẬT" if bat else "TẮT") + f", phạm vi {r_m:.1f} m")
     return jsonify({"ok": True, "quet_tag": bat, "r_m": r_m})
+
+
+@app.route("/api/ctl/tu_ne", methods=["POST"])
+@ctl_route
+def api_ctl_tu_ne(body, cid):
+    """Ô tick "Tự né" (``bat``) và "Chờ (s)" (``cho_s``) của bản đồ ĐANG DÙNG; đổi được cả khi xe chạy. Chỉ ghi file trên
+    Pi. Bỏ tick → huỷ đếm ngược ngay; ``cho_s`` có hiệu lực từ lần dừng kế."""
+    ten = map_store.dang_dung()["file"]
+    cfg = map_store.load_ne(ten)
+    try:
+        if "bat" in body:
+            if type(body["bat"]) is not bool:
+                raise ValueError("bat phải là true / false")
+            cfg["bat"] = body["bat"]
+        if "cho_s" in body:
+            cfg["cho_s"] = tu_ne.kiem_cho(body["cho_s"])
+    except ValueError as e:
+        return _ctl_err("RANGE", str(e), 400)
+    if not cfg["bat"]:
+        _route().ne_huy("bỏ tick Tự né")                       # trước khi ghi đĩa: lỗi đĩa cũng không né
+    try:
+        map_store.save_ne(ten, cfg)
+    except OSError as e:
+        return _ctl_err("LOI_DIA", str(e), 500)
+    STATE.note_event(f"Tự né: {'BẬT' if cfg['bat'] else 'TẮT'}, chờ {cfg['cho_s']:.1f} s")
+    return jsonify({"ok": True, **cfg})
+
+
+@app.route("/api/ctl/go_chan", methods=["POST"])
+@ctl_route
+def api_ctl_go_chan(body, cid):
+    """Nút "Gỡ chặn" của mốc `k` (ô `o` người dùng thấy): xoá các ô ToF TỰ ĐỘNG đang chặn mốc đó trên bản đồ đang dùng.
+    Không đụng hình vẽ tay, ô "cản", ô đã khoá. Chỉ ghi file trên Pi, không gửi gì tới ESP."""
+    if _route().active():
+        return _ctl_err("LO_TRINH", "đang có lộ trình chạy", 409)
+    k, m, ds = body.get("k"), ctl_lotrinh.moc(body.get("o"), ctl_lotrinh.o_bat_ky), _route().points()["diem"]
+    if not (type(k) is int and 0 <= k < len(ds) and m and ctl_lotrinh.cung_o(ds[k], m)):
+        return _ctl_err("CU", "danh sách mốc vừa đổi", 409)
+    ten, o = map_store.dang_dung()["file"], (m["i"], m["j"])
+    try:
+        with _OB_LOCK:
+            hinh = hinh_chan(ten)
+            chan = vat_tu_dong.tof_chan(hinh, [o], khung_dung()).get(o, [])
+            xoa = [h for h in chan if not h.get("locked")]
+            if not xoa:
+                return _ctl_err("KHONG_CO", "ô ToF đang khoá, mở khoá ở thẻ Vật cản" if chan else "không còn ô ToF nào chặn mốc", 409)
+            map_store.save_obstacles(ten, [h for h in hinh if not any(h is x for x in xoa)],
+                                     map_store.load_obstacles(ten)["ver"] + 1)
+    except (OSError, ValueError) as e:
+        return _ctl_err("LOI_DIA", str(e), 500)
+    VAT.update(n=VAT["n"] + 1, ban_do=ten, canh_key=None)                 # mọi tab tải lại hình
+    STATE.note_event(f"Gỡ chặn mốc {ctl_lotrinh.nhan(k)} ô ({o[0]}, {o[1]}): xoá {len(xoa)} ô ToF")
+    return jsonify({"ok": True, "xoa": len(xoa), "con_khoa": len(chan) - len(xoa)})
 
 
 PHONG_FILE = None                                  # None = ESP32_AGV/include/config_room.h (test gắn file tạm)
@@ -1177,16 +1305,41 @@ def api_ctl_tiep(body, cid):
     return jsonify(res)
 
 
+def _xe_dung(res):
+    """Trạng thái xe kèm câu trả lời PAUSE / STOP không được ACK (trang dùng để báo đúng sự thật). CHỈ ĐỌC."""
+    st = CTL.state
+    if res.get("ma_loi") == "STATE":
+        _route().cho_het_run()
+    d = st.snapshot(trail_s=0)
+    sta, p, boot = d["sta"], d["pose"], d["boot"]
+    tt = agv_state.read_status().get("state")
+    return {"mode": sta.get("mode") or "", "age_s": sta.get("age_s"), "why": d["pause_why"],
+            "lan": bool(p and p["age_s"] <= ctl_watch.STA_FRESH_S and (abs(p["v_mm_s"]) > 10 or abs(p["w_mrad_s"]) > 30)),
+            "boot_s": boot["age_s"] if boot else None, "link": None if tt is None else tt == "UP",
+            "can_pose": st.can_pose(), "lt_chay": _route().active(),
+            "scan_nghi": (st.scan_now()["ev"] or {}).get("state") == "PAUSE"}
+
+
+def _lenh_dung(ten, cid):
+    truoc = _route().snapshot()
+    res = dict(_route().command(ten, cid))
+    if not res["ok"]:
+        xe = _xe_dung(res)
+        xe["huy_ne"] = bool(truoc.get("ne"))
+        res["xe"] = xe
+    return res
+
+
 @app.route("/api/ctl/pause", methods=["POST"])
 @ctl_route
 def api_ctl_pause(body, cid):
-    return jsonify(_route().command("PAUSE", cid))
+    return jsonify(_lenh_dung("PAUSE", cid))
 
 
 @app.route("/api/ctl/stop", methods=["POST"])
 @ctl_route
 def api_ctl_stop(body, cid):
-    return jsonify(_route().command("STOP", cid))
+    return jsonify(_lenh_dung("STOP", cid))
 
 
 @app.route("/api/ctl/unlock", methods=["POST"])
@@ -1271,6 +1424,8 @@ def api_ctl_route(body, cid):
 def api_ctl_route_cancel(body, cid):
     huy, pause = _route().user_cancel(cid)                      # PAUSE trước (nếu xe chạy), rồi huỷ
     tu_choi = bool(pause) and ctl_lotrinh.is_nak(pause)          # NAK: lộ trình KHÔNG bị huỷ
+    if pause and not pause["ok"]:
+        pause = dict(pause, xe=_xe_dung(pause))
     return jsonify({"ok": True, "huy": huy, "tu_choi": tu_choi, "pause": pause,
                     "lo_trinh": _route().snapshot()})
 
@@ -1282,6 +1437,11 @@ def api_ctl_route_cancel(body, cid):
 
 def _v4l2_err(msg, code=400, **kw):
     return jsonify({"ok": False, "error": msg, **kw}), code
+
+
+def _v4l2_chan():
+    """Lý do chặn thao tác ghi / lưu camera THỦ CÔNG: xe đang chạy, hoặc chế độ "Agent tự chỉnh" (đặt ở AGV Live)."""
+    return v4l2_lock() or v4l2_cfg.v4l2mon.che_do.chan_ghi()
 
 
 def v4l2_lock():
@@ -1311,7 +1471,7 @@ def api_v4l2_controls():
     """Giá trị control hiện tại (CHỈ ĐỌC) cho bảng điều khiển."""
     why = v4l2_lock()
     d = {"ok": False, "controls": [], "khoa": bool(why), "ly_do": why,
-         "nap": v4l2_cfg.v4l2mon.nap_line(V4L2_NAP)}
+         "nap": v4l2_cfg.v4l2mon.nap_line(V4L2_NAP), "che_do": v4l2_cfg.v4l2mon.che_do.dang_dung()}
     if V4L2 is None:
         return jsonify(dict(d, error="khong quan ly v4l2 (--no-v4l2)"))
     try:
@@ -1331,7 +1491,7 @@ def api_v4l2_set():
         return _v4l2_err("can than JSON", 415)
     if V4L2 is None:
         return _v4l2_err("khong quan ly v4l2 (--no-v4l2)")
-    why = v4l2_lock()
+    why = _v4l2_chan()
     if why:
         return _v4l2_err(why, 409, khoa=True, ly_do=why)
     mon = v4l2_cfg.v4l2mon
@@ -1368,6 +1528,9 @@ def api_v4l2_save():
     Trường `stats` = {"nguon": "pi_map, khong co thong ke anh"} – pi_map không có thống kê ảnh."""
     if V4L2 is None:
         return _v4l2_err("khong quan ly v4l2 (--no-v4l2)")
+    why = v4l2_cfg.v4l2mon.che_do.chan_ghi()
+    if why:
+        return _v4l2_err(why, 409, khoa=True, ly_do=why)
     note = (request.get_json(silent=True) or {}).get("note") or ""
     try:
         ctrls = V4L2.read()
@@ -1401,7 +1564,7 @@ def api_v4l2_apply():
     d = request.get_json(silent=True) or {}
     if not d.get("confirm"):
         return _v4l2_err("thieu xac nhan cua nguoi dung", 409, need_confirm=True)
-    why = v4l2_lock()
+    why = _v4l2_chan()
     if why:
         return _v4l2_err(why, 409, khoa=True, ly_do=why)
     try:
@@ -1647,6 +1810,8 @@ def start_ctl(sim=False, path=esp_listen.SOCK_PATH):
         _route().attach_wait(cho_pose.doc_cau_hinh,    # chờ ổn định + POSE (1.7.0); đọc lại mỗi lượt
                              lambda seq: cho_pose.thong_tin_pose(thu_muc, seq))
         _route().attach_scan(quet_tag_bat, PREDICTOR, quet_r)   # xoay tại chỗ tìm tag khi chưa có POSE (2.1.0)
+        _route().attach_ne(map_store.load_ne)          # tự né khi PAUSE vì ToF (2.8.0, mặc định tắt)
+        _route().attach_sat(o_sat)                     # nhãn CAUTION khi xe sát ô vật cản tự động (2.8.0)
         _route().attach_store(map_store.load_route, map_store.save_route)
         _route().attach_progress(TD_FILE)
         _route().start()

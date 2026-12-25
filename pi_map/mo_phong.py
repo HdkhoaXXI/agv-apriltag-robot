@@ -99,14 +99,14 @@ def _doan(xe, bd, co_hinh, mocs, chi_so):
     return ""
 
 
-def mo_phong(bd, co_hinh, mocs, x, y, th):
-    """`mocs` = [(ô, xoay độ)]. → {"vong1": [bước], "lap": [bước] (rỗng nếu lộ trình không khép), "loi"}."""
+def mo_phong(bd, co_hinh, mocs, x, y, th, bo=()):
+    """`bo` = chỉ số các mốc lượt chạy sẽ bỏ qua. `mocs` = [(ô, xoay độ)]. → {"vong1": [bước], "lap": [bước] (rỗng nếu lộ trình không khép), "loi"}."""
     xe = _Xe(x, y, th)
-    loi = _doan(xe, bd, co_hinh, mocs, range(len(mocs)))
+    loi = _doan(xe, bd, co_hinh, mocs, [k for k in range(len(mocs)) if k not in bo])
     vong1, lap = xe.buoc, []
     if not loi and len(mocs) >= 3 and mocs[0][0] == mocs[-1][0]:
         xe.buoc = []
         xe.them("dung", NGHI_S, xe.x, xe.y, xe.th, 0)
-        loi = _doan(xe, bd, co_hinh, mocs, range(1, len(mocs)))
+        loi = _doan(xe, bd, co_hinh, mocs, [k for k in range(1, len(mocs)) if k not in bo])
         lap = xe.buoc
     return {"vong1": vong1, "lap": lap, "loi": loi}

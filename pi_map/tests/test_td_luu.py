@@ -83,16 +83,16 @@ class TestTienDo(goc.CsvBase):
 
     def test_pause_vi_can_hoac_nofix_doi_pose_moi(self):
         self.chay()
-        for why in ("BUMP", "LIMIT", "NOFIX"):
+        for why in ("BUMP", "LIMIT", "NOFIX", "STALL_L", "STALL_R"):
             self.sta("RUN")
             self.state.apply({"kind": "EVT", "code": "PAUSE", "why": why})
             self.sta("PAUSE")
             self.state.apply({"kind": "EVT", "code": "PAUSE", "why": "USER"})      # không xoá yêu cầu
             self.assertEqual(self.route.chay_tiep("w1")["ma_loi"], "CAN_POSE", why)
             self.pose(x=0)                                                         # chỉ xem
-            self.assertTrue(self.state.can_pose(), why)
+            self.assertEqual((self.state.can_pose(), self.state.can_pose_vi()), (True, why))
             self.pose()
-            self.assertFalse(self.state.can_pose(), why)
+            self.assertEqual((self.state.can_pose(), self.state.can_pose_vi()), (False, ""), why)
         self.assertEqual(self.lenh(), ["GOTO"])
         self.assertTrue(self.route.chay_tiep("w1")["ok"])
         self.assertEqual(self.lenh(), ["GOTO", "GO"])

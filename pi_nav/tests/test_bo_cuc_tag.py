@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -34,6 +35,8 @@ def ung_dung():
     import app as tv
     import calib_session
     import tagdiag
+    import che_do
+    import tu_chinh
     import v4l2mon
     from localize import Localizer
     from navconfig import load_config
@@ -46,11 +49,14 @@ def ung_dung():
     jpg = cv2.imencode(".jpg", img)[1].tobytes()
     tmp = tempfile.mkdtemp(prefix="uitag_")
     giu = dict(vars(tv.S))
+    tep_cd, che_do.TEP = che_do.TEP, os.path.join(tmp, "che_do.json")
     stream, loc_status = tv.app.view_functions["overlay_stream"], tv.loc_service.status
     try:
         cam = v4l2mon.SimCamera()
         tv.S.mon = v4l2mon.V4l2Monitor("sim", folder=os.path.join(tmp, "v4l2"), stats_fn=lambda: {},
                                        read_fn=cam.read, set_fn=cam.set)
+        tv.S.tc = tu_chinh.TuChinh(tv.S.mon, None)           # trạng thái dựng sẵn ở GIA_TC, không dò thật
+        tv.S.odo_fn = None
         f = cfg.filters
         tv.S.info = {"mode": "GIA LAP (anh tong hop)", "calib": loc.calib_id, "fps_set": 10.0, "config": cfg.path,
                      "extrinsic": repr(cfg.extrinsic), "filters": dict(f), "sat_level": tagdiag.SAT_LEVEL,
@@ -69,6 +75,7 @@ def ung_dung():
     finally:
         tv.app.view_functions["overlay_stream"], tv.loc_service.status = stream, loc_status
         vars(tv.S).update(giu)
+        che_do.TEP = tep_cd
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -141,6 +148,45 @@ XEM_AN = """(function () {
 })()"""
 
 
+# thẻ Cấu hình ở chế độ Agent tự chỉnh: đang dò (chữ dài nhất) rồi xong (bảng trước / sau đủ 7 control đổi)
+GIA_TC = """(function (xong) {
+  if (!window.__fetch0) window.__fetch0 = window.fetch;
+  const so = { diem: 2095.4, so_tag: 2, margin: 88.5, chieu_lai_px: 0.31, rung_mm: 12.5, chay_pt: 12.3, toi_pt: 10.1, sang_tb: 128, fps: 30.6 };
+  const ten = ["Chế độ phơi", "Phơi sáng", "Gain", "Độ sáng", "Tương phản", "Gamma", "Độ nét"];
+  const kq = { truoc: so, sau: so, tot_hon: true, da_ap_dung: xong === 2, file: "v4l2_241226_213015_tu_chinh.json", so_thu: 42, giay: 118,
+    doi: ten.map((t, i) => ({ name: i ? "c" + i : "auto_exposure", ten: t, cu: i ? 4999 : 3, moi: i ? -128 : 1 })) };
+  const tc = xong ? { trang_thai: "xong", tien_do: 100, buoc: "", loi: "", kq: kq }
+    : { trang_thai: "dang_do", tien_do: 47, buoc: "vòng 1/2: Tương phản = 45", loi: "", kq: null };
+  window.fetch = (u, o) => String(u).indexOf('/api/v4l2/che_do') < 0 ? window.__fetch0(u, o)
+    : Promise.resolve(new Response(JSON.stringify({ ok: true, che_do: 'agent', su_kien: [], tu_chinh: tc })));
+  v4l2Agent.nap();
+})(%d); 'ok'"""
+DO_TC = """(function () {
+  const g = i => document.getElementById(i), v = i => !!(g(i) && g(i).getClientRects().length);
+  return JSON.stringify({ nhan: g('v4-cd-nhan').textContent, tay: v('v4-tay'), td: v('tc-td'),
+    dung: v('tc-dung') && !g('tc-dung').disabled, bat: !g('tc-bat').disabled, ap: v('tc-ap') && !g('tc-ap').disabled,
+    mo: document.querySelectorAll('#v4l2-ctrls input:not(:disabled), #v4l2-ctrls select:not(:disabled)').length,
+    n: document.querySelectorAll('#v4l2-ctrls input').length, chu: g('tc-chu').textContent, hang: g('tc-kq').querySelectorAll('tr').length });
+})()"""
+TRA_TC = "if (window.__fetch0) window.fetch = window.__fetch0; v4l2Agent.nap(); 'ok'"
+
+
+def buoc_tc():
+    """Chế độ + tự chỉnh camera: chạy ở một trang WebKit riêng, song song với `buoc()`."""
+    b = [{"ten": "nap", "js": bocuc.doc_js(), "cho_ms": 2500}]
+    for gd in bocuc.GIAO_DIEN:
+        dat = "removeAttribute('data-theme')" if gd == "dark" else "setAttribute('data-theme', 'light')"
+        b += [{"ten": "gd", "js": f"document.documentElement.{dat}; 'ok'"}, {"ten": "tra_tc", "js": TRA_TC, "cho_ms": 300},
+              {"ten": "mo", "js": MO_KHU % "ch", "cho_ms": 1200}]
+        b.append({"ten": f"tay {gd}", "js": DO_TC})                         # đang ở thẻ Cấu hình, chế độ Thủ công
+        for xong, t in ((0, "do"), (1, "xong"), (2, "ap")):
+            b.append({"ten": "gia_tc", "js": GIA_TC % xong, "cho_ms": 500})
+            b.append({"ten": f"{gd} ch agent {t}", "js": "document.getElementById('v4-cd-chon').scrollIntoView(); JSON.stringify(UiDo.kiem())",
+                      "anh": bocuc.anh(f"tag_{gd}_ch_agent_{t}")})
+            b.append({"ten": f"tc {gd} {t}", "js": DO_TC})
+    return b
+
+
 def buoc():
     b = [{"ten": "nap", "js": bocuc.doc_js(), "cho_ms": 2500},
          {"ten": "gia", "js": GIA_CAM, "cho_ms": 2600}]
@@ -176,7 +222,9 @@ class TestBoCucAgvtag(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with ung_dung() as app:
-            cls.kq = bocuc.chay(app, buoc())
+            with ThreadPoolExecutor(2) as ex:
+                a, b = ex.submit(bocuc.chay, app, buoc()), ex.submit(bocuc.chay, app, buoc_tc())
+                cls.kq = {**b.result(), **a.result()}
 
     def test_khong_vi_pham(self):
         loi = {}
@@ -186,6 +234,20 @@ class TestBoCucAgvtag(unittest.TestCase):
                 for v in kq:
                     loi.setdefault(v, []).append(f"{rong} {ten}")
         self.assertEqual([f"{v}  [{ds[0]}, +{len(ds) - 1}]" for v, ds in loi.items()], [])
+
+    def test_che_do_agent_tu_chinh(self):
+        for rong, _ in bocuc.KHUNG:
+            for gd in bocuc.GIAO_DIEN:
+                t, d, x, a = (self.kq[rong, k] for k in (f"tay {gd}", f"tc {gd} do", f"tc {gd} xong", f"tc {gd} ap"))
+                self.assertEqual((t["nhan"], t["tay"], t["bat"], t["dung"], t["ap"]), ("Thủ công", True, False, False, False), t)
+                self.assertGreater(t["mo"], 0)
+                for k in (d, x, a):                       # thanh trượt vẫn hiện nhưng chỉ để xem
+                    self.assertEqual((k["nhan"], k["tay"], k["mo"]), ("Agent tự chỉnh", False, 0), k)
+                    self.assertGreater(k["n"], 0)
+                self.assertEqual((d["td"], d["dung"], d["bat"], d["ap"]), (True, True, False, False), d)
+                self.assertIn("47 %", d["chu"])
+                self.assertEqual((x["td"], x["bat"], x["ap"], x["hang"]), (False, True, True, 17), x)
+                self.assertEqual((a["ap"], "tu_chinh.json" in a["chu"]), (False, True), a)
 
     def test_chu_cho_dong_nhat_va_nut_live_o_moi_the(self):
         for rong, _ in bocuc.KHUNG:

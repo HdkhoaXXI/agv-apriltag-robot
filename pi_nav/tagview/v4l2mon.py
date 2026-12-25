@@ -11,6 +11,8 @@ QUY TẮC (người dùng duyệt 2026-11-22, thay luật "CHỈ ĐỌC" cũ):
     chạy thật ghi file người dùng lưu MỚI NHẤT (theo `time` trong file) khi khởi động và khi camera được cắm lại;
     cùng danh sách cho phép, đọc lại so khớp. TUYỆT ĐỐI không ghi độ phân giải / định dạng / fps / focus / zoom
     (hàng rào thứ hai: `DENY_RE`). Code không bao giờ tự gọi `apply_controls` trên camera thật.
+  - **Chế độ (2026-12-24, người dùng yêu cầu):** "Thủ công" / "Agent tự chỉnh", xem `che_do.py`. Đang ở "Agent tự chỉnh"
+    thì `set_one` / `load_values` từ chối ở MỌI cổng (8082, 8083, 5000); chỉ `tu_chinh.py` trong Agvtag được ghi.
   - Không mở /dev/video bằng OpenCV; không dừng camlive.
 
 Lưu cấu hình: nút "Lưu cấu hình hiện tại" -> data/v4l2/v4l2_<ddmmyy>_<HHMMSS>.json (giờ Asia/Saigon), mỗi file
@@ -32,9 +34,11 @@ try:
 except Exception:                                   # noqa: BLE001 – thiếu tzdata: UTC+7 cố định (VN không có giờ mùa hè)
     TZ = dt.timezone(dt.timedelta(hours=7))
 
+import che_do                                       # noqa: E402 – cùng thư mục
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HIST_DIR = os.path.join(REPO, "data", "v4l2")
-NAME_RE = re.compile(r"^v4l2_(\d{6})_(\d{6})\.json$")
+NAME_RE = re.compile(r"^v4l2_(\d{6})_(\d{6})(?:_tu_chinh)?\.json$")
 POLL_S = 2.0
 SETTLE_S = 1.5             # đổi control -> chờ ảnh mới phản ánh giá trị mới rồi mới chụp thống kê
 MENU_RE = re.compile(r"^\s+(\d+):\s+(.*)$")
@@ -81,9 +85,9 @@ def diff_controls(a, b):
     return out
 
 
-def snapshot_name(when):
-    """datetime (có múi giờ) -> v4l2_<ddmmyy>_<HHMMSS>.json theo giờ Asia/Saigon."""
-    return "v4l2_" + when.astimezone(TZ).strftime("%d%m%y_%H%M%S") + ".json"
+def snapshot_name(when, duoi=""):
+    """datetime (có múi giờ) -> v4l2_<ddmmyy>_<HHMMSS>[duoi].json theo giờ Asia/Saigon."""
+    return "v4l2_" + when.astimezone(TZ).strftime("%d%m%y_%H%M%S") + duoi + ".json"
 
 
 def parse_snapshot_name(name):
@@ -271,6 +275,9 @@ def set_one(device, name, value, read_fn, set_fn=None):
         return fail("ngoai danh sach cho phep")
     if isinstance(value, bool) or not isinstance(value, int):
         return fail("gia tri khong phai so nguyen")
+    why = che_do.chan_ghi()
+    if why:
+        return fail(why)
     with WRITE_LOCK:
         try:
             before = read_fn()
@@ -309,6 +316,9 @@ def load_values(device, saved, read_fn, set_fn=None):
     saved_ctrls = {n: {"value": v} for n, v in (saved or {}).items()}
     if not plan_writes(saved_ctrls)[0]:
         return {"ok": False, "message": "file không có control nào được phép ghi"}
+    why = che_do.chan_ghi()
+    if why:
+        return {"ok": False, "message": why}
     with WRITE_LOCK:
         plan, skip = plan_writes(saved_ctrls, read_fn())
         _results, _after, bad, held = apply_verified(device, plan, read_fn, set_fn)
@@ -514,6 +524,7 @@ class V4l2Monitor:
         self.stop = threading.Event()
         self.auto = None           # AutoLoader – chỉ Agvtag chạy thật gắn vào (1.8.4)
         self.lech = {}             # {tên: giá trị muốn} đã ghi mà camera không nhận -> cảnh báo đỏ
+        self.dang_do = lambda: False   # đang tự chỉnh (tu_chinh.py): giá trị thử đổi liên tục, không báo banner
 
     def canh(self, ctrls=None):
         """Dòng cảnh báo đỏ; tự hết khi camera đã đúng giá trị muốn. "" = không có gì."""
@@ -554,7 +565,7 @@ class V4l2Monitor:
                 return fz
         return None
 
-    def save(self, ctrls, reason, note=""):
+    def save(self, ctrls, reason, note="", duoi=""):
         """Lưu MỘT file cấu hình (chỉ khi người dùng bấm nút); trả (tên file, danh sách đổi so với file trước).
         Tên trùng -> cộng 1 giây tới khi còn trống: KHÔNG BAO GIỜ ghi đè."""
         os.makedirs(self.folder, exist_ok=True)
@@ -566,10 +577,11 @@ class V4l2Monitor:
             except (OSError, ValueError):
                 prev = None
         now = self.now_fn()
-        name = snapshot_name(now)
-        while os.path.exists(os.path.join(self.folder, name)):     # 2 lần trong cùng 1 giây
+        name = snapshot_name(now, duoi)
+        # 2 lần trong cùng 1 giây (kể cả khác đuôi: `pick_newest_saved` so theo giây)
+        while any(os.path.exists(os.path.join(self.folder, snapshot_name(now, d))) for d in ("", "_tu_chinh")):
             now += dt.timedelta(seconds=1)
-            name = snapshot_name(now)
+            name = snapshot_name(now, duoi)
         changes = diff_controls(prev, ctrls) if prev is not None else []
         doc = {"time": now.isoformat(timespec="seconds"), "device": self.device, "reason": reason,
                "note": str(note or ""), "prev_file": prev_name, "changed": changes,
@@ -590,6 +602,9 @@ class V4l2Monitor:
             self.controls, self.error = ctrls, ""
         if self.baseline_fz is None:
             self.baseline_fz = self.baseline_focus_zoom()
+        if self.dang_do():
+            self.prev = None
+            return None
         prev, self.prev = self.prev, ctrls
         if prev is None or not diff_controls(prev, ctrls):
             return None
@@ -600,7 +615,7 @@ class V4l2Monitor:
                 self.controls = ctrls
             self.prev = ctrls
         changes = diff_controls(prev, ctrls)
-        if not changes:
+        if not changes or self.dang_do():
             return None
         self.n_event += 1
         ev = {"id": f"{self.n_event}-{self.now_fn().strftime('%H%M%S')}", "time": self.now_fn().strftime("%H:%M:%S"),

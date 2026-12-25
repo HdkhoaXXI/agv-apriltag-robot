@@ -14,7 +14,7 @@ function V4L2Panel(opt) {
     const say = (t, bad) => { el("v4l2-msg").innerHTML = bad ? `<span class="err">${esc(t)}</span>` : esc(t); };
     let sel = null, sig = "", queue = Promise.resolve(), pending = 0;
     const nut = el("v4l2-load"), CHU = nut.textContent, TIT = nut.title, CHO_MS = 4000;
-    let cho = null, ghiDang = false, khoaNow = false, nhac = "";     // cho = {file, timer}: đang chờ bấm lần 2
+    let cho = null, ghiDang = false, khoaNow = false, nhac = "", chiDoc = false;     // cho = {file, timer}: đang chờ bấm lần 2
 
     // trả nút về chữ / màu / title cũ; nhắc "Bấm lần nữa…" còn trên dòng trạng thái thì xoá (giữ nguyên thông báo khác)
     function huyCho() {
@@ -67,12 +67,12 @@ function V4L2Panel(opt) {
         const s = j.controls.map((c) => `${c.name}:${c.type}:${c.min}:${c.max}:${JSON.stringify(c.menu || [])}`).join("|");
         if (s !== sig) {
             sig = s;
-            box.innerHTML = j.controls.map((c) => rowHtml(c, j.khoa)).join("");
+            box.innerHTML = j.controls.map((c) => rowHtml(c, j.khoa || chiDoc)).join("");
             return;
         }
         for (const c of j.controls) {
             for (const i of box.querySelectorAll(`[data-v4="${c.name}"]`)) {
-                i.disabled = !!j.khoa || khoa(c);
+                i.disabled = !!j.khoa || chiDoc || khoa(c);
                 i.parentNode.title = tip(c);
                 if (!force && document.activeElement === i) continue;
                 if (laTick(c)) i.checked = Number(c.value) === 1;
@@ -200,5 +200,7 @@ function V4L2Panel(opt) {
     setInterval(() => { if (visible()) loadCtrls(false); }, 2000);
 
     const refresh = () => { loadCtrls(false); loadList(); };
-    return { refresh, loadCtrls, loadList, write, show };
+    // chế độ "Agent tự chỉnh" (v4l2agent.js): thanh trượt / ô số chỉ để xem; máy chủ cũng từ chối ghi (409)
+    const datChiDoc = (v) => { if (chiDoc !== !!v) { chiDoc = !!v; huyCho(); loadCtrls(true); } };
+    return { refresh, loadCtrls, loadList, write, show, datChiDoc };
 }

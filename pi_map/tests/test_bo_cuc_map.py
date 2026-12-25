@@ -167,6 +167,374 @@ class TestDanhSachMoc(unittest.TestCase):
             self.assertEqual("đang tới" in co, khoa[1] == "c1", (khoa, co))
 
 
+# mốc bị ô ToF chặn (2.8.0): tam giác cam + nút "Gỡ chặn"; đo ở dòng nhãn dài nhất, có cả cảnh báo và trạng thái
+CHAN_TOF = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); setPanel('ctl', false);
+  ctlPlanPoll = () => {};
+  const d = JSON.parse(JSON.stringify(live));
+  d.sta = Object.assign(d.sta || {}, { mode: 'IDLE' });
+  d.ctl.lo_trinh = null;
+  delete d.ctl.ds;
+  onLive(d);
+  ctlList = [{ i: 5, j: 4 }, { i: 9, j: 6, xoay: -180 }, { i: 1, j: 1 }];
+  const tof = [{ o: [10, 6], gio: '14:11' }, { o: [9, 5], gio: '14:12' }];
+  const plan = ds => ctlPlanSet({ o: [[5, 4], [9, 6]], canh: [], chang: [], loi: '', mp: null, moc_chan: ds });
+  const hang = () => [...document.querySelectorAll('#ctl-list li')];
+  plan([]); const thuong = hang().map(l => l.querySelectorAll('.ctl-tof, .ctl-go').length);
+  plan([{ o: [5, 4], tt: 'bo', tof: tof.slice(0, 1) }, { o: [9, 6], tt: 'khac', tof: tof }]);
+  draw();
+  document.getElementById('ctl-list').scrollIntoView();
+  const cam = document.createElement('i'); cam.style.color = 'var(--warn)'; document.body.appendChild(cam);
+  const mau = getComputedStyle(cam).color; cam.remove();
+  const ra = hang().map(l => {
+    const w = l.querySelector('.ctl-tof'), g = l.querySelector('.ctl-go');
+    if (!w) return null;
+    const a = w.getBoundingClientRect(), b = g.getBoundingClientRect(), t = l.children[0].getBoundingClientRect(),
+          r = l.getBoundingClientRect(), c = l.querySelector('.ctl-canh').getBoundingClientRect();
+    w.focus();
+    const hop = document.getElementById('tip-noi'), h = hop && hop.getBoundingClientRect();
+    const n = w.nextSibling.getBoundingClientRect();
+    return { truoc: a.right <= n.left + 1 && Math.abs(a.top + a.height / 2 - n.top - n.height / 2) < 5, cam: getComputedStyle(w).color === mau, icon: a.width >= 12 && a.left >= t.left - 1 && a.right <= t.right + 1,
+             nut: b.height >= 20 && b.right <= r.right + 1 && b.bottom <= r.bottom + 1 && g.scrollWidth <= g.clientWidth + 1,
+             de: c.right > b.left + 1, bat: !g.disabled, tip: hop && !hop.hidden ? hop.textContent : '',
+             tip_trong: !!h && h.left >= 0 && h.right <= innerWidth };
+  });
+  UiTip.hide();
+  return JSON.stringify({ thuong, ra, loi: UiDo.kiem('#drawer') });
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestMocBiChan(unittest.TestCase):
+    def test_tam_giac_va_go_chan_360_1440(self):
+        buoc = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                     {"ten": gd, "js": CHAN_TOF, "cho_ms": 300, "anh": bocuc.anh("map_moc_chan_" + gd)}]
+        buoc += [{"ten": "dong", "js": "setPanel('', false); fitView && fitView(); 'ok'", "cho_ms": 400,
+                  "anh": bocuc.anh("map_moc_chan_ban_do")}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc)
+        dung = {"truoc": True, "cam": True, "icon": True, "nut": True, "de": False, "bat": True, "tip_trong": True}
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, dict, (rong, gd, d))
+                self.assertEqual((d["thuong"], d["loi"], d["ra"][2]), ([0, 0, 0], [], None), (rong, gd))
+                for r, chu in zip(d["ra"], ("Bị ô ToF (10,6) chặn lúc 14:11 – lượt chạy sẽ bỏ qua",
+                                            "Bị ô ToF (10,6) chặn lúc 14:11, (9,5) chặn lúc 14:12 – còn vật cản khác")):
+                    self.assertTrue(r.pop("tip").startswith(chu), (rong, gd, r))
+                    self.assertEqual(r, dung, (rong, gd))
+
+
+# nhãn CAUTION cạnh nhãn trạng thái dài nhất: hiện đủ chữ, không đè, không đẩy nút khỏi thanh trên
+CAUTION = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); setPanel('', false);
+  const cao = document.getElementById('topbar').getBoundingClientRect().height;
+  const ra = {};
+  const cho = (ten, mode, why, o) => {
+    live = Object.assign({}, live, { sta: { mode: mode }, pause_why: why, caution: o, frame_age_s: 0.1, link: { n_lines: 123456 } });
+    updateLiveUi();
+    const hien = [...document.getElementById('topbar').children].filter(e => e.getClientRects().length);
+    const h = hien.map(e => e.getBoundingClientRect());
+    const c = document.getElementById('top-caution'), m = document.getElementById('top-mode');
+    const du = e => e.scrollWidth <= e.clientWidth + 1;
+    ra[ten] = { hien: c.getClientRects().length > 0, chu: c.textContent, du: du(c) && du(m),
+                mau: getComputedStyle(c).backgroundColor === 'rgb(255, 179, 64)',
+                trong: h.every(r => r.left >= 0 && r.right <= innerWidth + .5), de: h.some((r, k) => k && r.left < h[k - 1].right - .5),
+                cao: Math.abs(document.getElementById('topbar').getBoundingClientRect().height - cao) < 1,
+                nut: ['btn-drawer', 'btn-theme'].every(i => document.getElementById(i).getClientRects().length), loi: UiDo.kiem('#topbar') };
+  };
+  cho('tat', 'RUN', 'TOF', null); cho('run', 'RUN', 'TOF', [6, 4]); cho('pause', 'PAUSE', 'BUMP', [6, 4]);
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestNhanCaution(unittest.TestCase):
+    def test_nhan_dai_360_1440(self):
+        buoc = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                     {"ten": gd, "js": CAUTION, "cho_ms": 300, "anh": bocuc.anh("map_caution_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc)
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, dict, (rong, gd, d))
+                self.assertFalse(d["tat"]["hien"])
+                for ten in ("run", "pause"):
+                    self.assertEqual(d[ten], {"hien": True, "chu": "CAUTION (sát vật cản)", "du": True, "mau": True, "trong": True,
+                                              "de": False, "cao": True, "nut": True, "loi": []}, (rong, gd, ten))
+
+
+# Ô vừa chọn (o_sang.js): đọc ĐIỂM ẢNH của khung + nhãn trên canvas thật, ở góc bản đồ (nhãn dễ ra ngoài nhất) và ở giữa
+O_SANG = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); hoiHuy('thu'); ctlConfirmClose();
+  window.fetch = () => new Promise(() => {});
+  drawer.style.transition = 'none';
+  ctlPoseWhy = ctlBanWhy = () => ''; shapes = [];
+  setPanel(innerWidth > 900 ? 'ctl' : '', false); apTheme(document.documentElement.getAttribute('data-theme')); fitView();
+  const ra = {}, tl = canvas.width / view.w, o = ctlInfo.o;
+  const mau = (x, y) => [...ctx.getImageData(Math.round(x * tl), Math.round(y * tl), 1, 1).data].slice(0, 3);
+  const nhan = document.createElement('canvas').getContext('2d');
+  const muon = c => { nhan.fillStyle = c; nhan.fillRect(0, 0, 1, 1); return [...nhan.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const gan = (a, b) => a.every((v, k) => Math.abs(v - b[k]) <= 12);
+  for (const [i, j] of [[1, 1], [9, 6], [0, 7], [10, 0], [6, 4]]) {
+    vttDong(); vttPoseBam(); vttBam('map');
+    const p = mmToCanvas(o.x0_mm + (i + .5) * o.cell_mm, o.y0_mm + (j + .5) * o.cell_mm);
+    draw(); const g = o.cell_mm * view.scale * .3, truoc = mau(p[0] + g, p[1] - g);      // góc ô: ngoài hình mốc
+    const r = canvas.getBoundingClientRect(), bam = l => { const e = new Event(l, { bubbles: true, cancelable: true });
+      e.touches = l === 'touchend' ? [] : [{ clientX: r.left + p[0], clientY: r.top + p[1] }]; canvas.dispatchEvent(e); };
+    bam('touchstart'); bam('touchend');
+    const k = oSangHop(oSangO()), n = k && oSangNhan(k, 48);
+    ra[i + ',' + j] = !k ? null : { o: k.o, khung: [[k.x, k.y + k.h / 4], [k.x + k.w, k.y + k.h / 4], [k.x + k.w / 4, k.y + k.h]]   // 1/4 cạnh: nét lộ trình đi qua giữa
+        .every(q => gan(mau(q[0], q[1]), muon(TH.oSang))),
+      nen: JSON.stringify(mau(p[0] + g, p[1] - g)) !== JSON.stringify(truoc),
+      nhan: gan(mau(n.x + 2, n.y + 2), muon(TH.oSang)), trong: n.x >= 0 && n.y >= 0 && n.x + n.w <= view.w && n.y + n.h <= view.h,
+      de: n.y < k.y + k.h && n.y + n.h > k.y };
+  }
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestOVuaChon(unittest.TestCase):
+    def test_khung_va_nhan_360_1440(self):
+        buoc = []
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                     {"ten": gd, "js": O_SANG, "cho_ms": 300, "anh": bocuc.anh("map_o_sang_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc)
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, dict, (rong, gd, d))
+                self.assertEqual(len(d), 5, (rong, gd))
+                for o, r in d.items():
+                    self.assertEqual(r, {"o": [int(v) for v in o.split(",")], "khung": True, "nen": True, "nhan": True,
+                                         "trong": True, "de": False}, (rong, gd, o))
+
+
+# Ba lớp mới của "Lớp lộ trình" (2.8.0): mở menu, chỉnh từng lớp, đọc ĐIỂM ẢNH của mẫu xem trước; đóng ngăn thì mẫu mất
+MAU_LOP = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); hoiHuy('thu'); ctlConfirmClose();
+  drawer.style.transition = 'none';
+  apTheme(document.documentElement.getAttribute('data-theme'));
+  Object.assign(LT.chon, { nen: '', khung: '', day: 4, alpha: .35 }); Object.assign(LT.vat, { mau: '', alpha: .3 });
+  Object.assign(LT.vien, { mau: '', alpha: .15 }); shapes = []; LT.dk.hien = LT.moc.hien = false;
+  setPanel('show', false); fitView();
+  const ra = { menu: [], mau: {} }, tl = canvas.width / view.w, o = ctlInfo.o, el = i => document.getElementById(i);
+  const cham = (x, y) => { const p = mmToCanvas(x, y);
+    return [...ctx.getImageData(Math.round(p[0] * tl), Math.round(p[1] * tl), 1, 1).data].slice(0, 3); };
+  const khac = (a, b) => Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+  const x0 = o.x0_mm + 5 * o.cell_mm, y0 = o.y0_mm + 4 * o.cell_mm;          // ô mẫu (5, 4): giữa khung chạy
+  const diem = { chon: [x0 + 80, y0 + 190], vat: [x0 + 80, y0 + 190], vien: [x0 + 80, y0 - 35] };
+  for (const k of ['chon', 'vat', 'vien']) {
+    const li = el('lt-lop-' + k), nut = el('lt-gear-' + k), i = el('lt-' + k + '-alpha');
+    ltThuTat(); draw(); const nen = cham(...diem[k]);
+    if (li.classList.contains('mo')) nut.click();                            // còn mở từ lượt theme trước
+    nut.click();
+    const md = khac(cham(...diem[k]), nen);
+    i.value = '90'; i.dispatchEvent(new Event('input', { bubbles: true }));
+    const dam = khac(cham(...diem[k]), nen);
+    setPanel('', false); const tat = khac(cham(...diem[k]), nen); setPanel('show', false);
+    ra.mau[k] = { md: md >= 12, dam: dam > md, tat: tat === 0 };
+    const r = li.getBoundingClientRect(), t = li.querySelector('.lay-ten');
+    ra.menu.push({ mo: li.classList.contains('mo'), trong: [...li.querySelectorAll('input, button, label')].every(e => {
+        const q = e.getBoundingClientRect(); return q.width > 0 && q.left >= r.left - .5 && q.right <= r.right + .5; }),
+      chu: t.scrollWidth <= t.clientWidth + 1 });
+  }
+  el('lt-gear-chon').click(); el('lt-gear-chon').click();
+  el('lt-lop-chon').scrollIntoView();
+  ra.loi = UiDo.kiem('#drawer');
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestMauLop(unittest.TestCase):
+    def test_menu_va_mau_xem_truoc_360_1440(self):
+        buoc = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                     {"ten": gd, "js": MAU_LOP, "cho_ms": 300, "anh": bocuc.anh("map_mau_lop_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc)
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, dict, (rong, gd, d))
+                self.assertEqual(d["loi"], [], (rong, gd))
+                self.assertEqual(d["menu"], [{"mo": True, "trong": True, "chu": True}] * 3, (rong, gd))
+                self.assertEqual(d["mau"], {k: {"md": True, "dam": True, "tat": True} for k in ("chon", "vat", "vien")}, (rong, gd))
+
+
+# Nón của pose đang nhập + menu "Nón cam" (2.8.0): dòng "Pose này thấy N tag" không xô lệch, nón thật sự lên canvas
+NON_POSE = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); hoiHuy('thu'); ctlConfirmClose(); ctlPoseWhy = () => ''; shapes = [];
+  drawer.style.transition = 'none';
+  apTheme(document.documentElement.getAttribute('data-theme'));
+  liveCam = { x_m: .143, y_m: 0, yaw_deg: 0, fov_x_deg: 46.6 }; LT.dk.hien = LT.moc.hien = false;
+  const el = i => document.getElementById(i), tl = canvas.width / view.w, ra = {};
+  const go = (i, v) => { el(i).value = v; el(i).dispatchEvent(new Event('input', { bubbles: true })); };
+  const cham = (x, y) => { const p = mmToCanvas(x, y);
+    return [...ctx.getImageData(Math.round(p[0] * tl), Math.round(p[1] * tl), 1, 1).data].slice(0, 3); };
+  const khac = (a, b) => Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+  setPanel('ctl', false);
+  const thay = el('ctl-pose-thay'), vt = () => JSON.stringify([el('ctl-pose-chon').getBoundingClientRect().top, thay.getBoundingClientRect().height]);
+  const mo = () => { vttPoseBam(); vttBam('map'); setPanel('ctl', false); vttDien('', '', '', 'tay'); };
+  vttDong(); mo();
+  fitView(); const v0 = vt(), nen = cham(560, 60);
+  go('ctl-px', '0'); go('ctl-py', '0'); go('ctl-pth', '0');
+  vttTag = { ids: [4, 5] }; vttTagChu('Pose này thấy 4 tag: 4, 5, 10, 11'); draw();
+  ra.non = khac(cham(560, 60), nen) >= 10; ra.lech = vt() === v0;
+  ra.chu = thay.scrollWidth <= thay.clientWidth + 1 && thay.getClientRects().length > 0;
+  ra.loi_ctl = UiDo.kiem('#drawer');
+  setPanel('show', false); ra.tat = khac(cham(560, 60), nen) === 0;
+  el('non-kieu').hidden = true; el('non-gear').click();
+  const g = el('non-kieu').getBoundingClientRect();
+  ra.trong = [...el('non-kieu').querySelectorAll('input, select, label')].every(e => { const r = e.getBoundingClientRect();
+    return r.width > 0 && r.left >= g.left - .5 && r.right <= g.right + .5; });
+  ra.mau = khac(cham(560, 60), nen) >= 10;                                   // mẫu xem trước: đúng pose vừa nhập
+  el('non-kieu').scrollIntoView({ block: 'center' });
+  ra.loi_show = UiDo.kiem('#drawer');
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestNonPose(unittest.TestCase):
+    def test_non_va_menu_360_1440(self):
+        buoc = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                     {"ten": gd, "js": NON_POSE, "cho_ms": 300, "anh": bocuc.anh("map_non_pose_" + gd)},
+                     {"ten": "ctl", "js": "setPanel(innerWidth > 900 ? 'ctl' : '', false); ctlPoseWhy = () => ''; vttDong(); vttPoseBam(); vttBam('map'); vttDien(0, 0, 0, 'ô'); setPanel(innerWidth > 900 ? 'ctl' : '', false); vttTag = { ids: [4, 5, 10] };"
+                                          " vttTagChu('Pose này thấy 3 tag: 4, 5, 10'); draw(); 'ok'", "cho_ms": 200,
+                      "anh": bocuc.anh("map_non_ctl_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc)
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, dict, (rong, gd, d))
+                self.assertEqual((d.pop("loi_ctl"), d.pop("loi_show")), ([], []), (rong, gd))
+                self.assertEqual(d, {k: True for k in ("non", "lech", "chu", "tat", "trong", "mau")}, (rong, gd))
+
+
+# Nút POSE: bốn bước bằng cú bấm thật trên trang thật; màu, hai nút cạnh nhau, chú thích đủ chữ, không xê dịch
+NUT_POSE = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); hoiHuy('thu'); ctlConfirmClose(); shapes = [];
+  window.fetch = () => new Promise(() => {});
+  drawer.style.transition = 'none'; ctlPoseWhy = () => ''; ctlCanPose = () => window.__can || '';
+  const gui = []; ctlPost = (d, p) => { gui.push([d, p]); return new Promise(() => {}); };
+  const el = i => document.getElementById(i), ra = { mau: {}, chu: {}, loi: [] };
+  const nen = i => getComputedStyle(el(i)).backgroundColor;
+  const token = t => { const e = document.createElement('i'); e.style.background = `var(${t})`; document.body.appendChild(e);
+    const m = getComputedStyle(e).backgroundColor; e.remove(); return m; };
+  const T = { ok: token('--ok'), trang: token('--card'), chon: token('--acc'), cam: token('--warn') };
+  const ten = i => Object.keys(T).find(k => T[k] === nen(i)) || nen(i);
+  const cham = o => { const p = mmToCanvas(o[0], o[1]), r = canvas.getBoundingClientRect(); for (const l of ['touchstart', 'touchend']) {
+    const e = new Event(l, { bubbles: true, cancelable: true }); e.touches = l === 'touchend' ? [] : [{ clientX: r.left + p[0], clientY: r.top + p[1] }];
+    canvas.dispatchEvent(e); } };
+  const chup = b => { setPanel('ctl', false); const n = el('ctl-pose-note');
+    ra.mau[b] = [ten('ctl-pose'), ten('ctl-pose-chon'), ten('ctl-pose-cam')];
+    ra.chu[b] = n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1;
+    ra.loi.push(...UiDo.kiem('#drawer')); const r = n.getBoundingClientRect();
+    return { tren: Math.round(r.top - el('ctl-pose').getBoundingClientRect().top), cao: Math.round(r.height), top: r.top }; };
+  vttDong(); fitView(); window.__can = ''; vttRender(); chup('xanh'); window.__can = 'xe dừng vì chạm cản hoặc mất định vị'; vttRender(); chup('trang');
+  el('ctl-pose').click(); const n1 = chup('b1');
+  const a = el('ctl-pose-chon').getBoundingClientRect(), b = el('ctl-pose-cam').getBoundingClientRect();
+  ra.canh = Math.abs(a.top - b.top) < 1 && a.right <= b.left && Math.abs(a.width - b.width) < 1 && n1.top >= a.bottom;
+  el('ctl-pose-chon').click(); const n2 = chup('map2'); cham([-1385, 875]); const n3 = chup('map3');
+  vttT0 = Date.now(); el('ctl-pose-chon').click(); ra.dup = gui.length;                                 // bấm đúp
+  el('ctl-pose-cam').click(); vttCamLy = 'ID11, ID12 chưa có trong bảng; ID2 bị cắt ở mép ảnh'; vttRender(); chup('cam2');
+  vttCamDen({ tham_khao: { x_mm: -1005, y_mm: -692, yaw_deg: -157.4, chu: 'ID2 2,49 m, ID11 2,39 m, ID12 2,61 m' } });
+  const n4 = chup('cam3'); ra.vang = getComputedStyle(el('ctl-pose-note')).color === T.cam;
+  ra.yen = [n2, n3, n4].every(r => r.tren === n1.tren && r.cao === n1.cao);
+  el('ctl-pose').scrollIntoView({ block: 'start' }); draw();
+  vttT0 = 0; ra.truoc = gui.length; el('ctl-pose-cam').click(); ra.gui = gui.map(g => [g[0], g[1].nguon]);
+    vttDangGui = false; vttRender();
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestNutPose(unittest.TestCase):
+    def test_bon_buoc_360_1440_sang_toi(self):
+        buoc = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"apTheme('{'light' if gd == 'light' else 'dark'}'); 'ok'"},
+                     {"ten": gd, "js": NUT_POSE, "cho_ms": 400, "anh": bocuc.anh("map_nut_pose_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc)
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, dict, (rong, gd, d))
+                self.assertEqual(d["mau"], {"xanh": ["ok", "trang", "trang"], "trang": ["trang"] * 3, "b1": ["trang"] * 3,
+                                            "map2": ["trang", "chon", "trang"], "map3": ["trang", "cam", "trang"],
+                                            "cam2": ["trang", "trang", "chon"], "cam3": ["trang", "trang", "cam"]}, (rong, gd))
+                self.assertEqual({k: v for k, v in d["chu"].items() if not v}, {}, (rong, gd, "chu bi cat"))
+                self.assertEqual((d["loi"], d["canh"], d["yen"], d["vang"], d["dup"], d["truoc"], d["gui"]),
+                                 ([], True, True, True, 0, 0, [["pose", "camera tham khảo"]]), (rong, gd))
+
+
+# Băng kết quả PAUSE / STOP (2.8.0): mọi câu <= 2 dòng, ✕ và PAUSE / STOP vẫn bấm được
+BANG_DUNG = """(function (ds) {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); hoiHuy('thu'); setPanel('', false);
+  const el = i => document.getElementById(i), loi = [], mau = {};
+  const bam = id => { const r = el(id).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!e && !!e.closest('#' + id); };
+  drawer.style.transition = 'none';
+  const rong0 = document.documentElement.scrollWidth;
+  for (const [ten, j, xe] of ds) {
+    const b = dbHien(ten, Object.assign({}, j, { xe })), c = el('dung-bao-chu');
+    const dong = Math.round(c.getBoundingClientRect().height / parseFloat(getComputedStyle(c).lineHeight));
+    if (dong > 2) loi.push([dong, b.chu]);
+    if (!bam('dung-bao-dong') || !bam('noi-pause') || !bam('noi-stop')) loi.push(['bam', b.chu]);
+    mau[b.muc] = getComputedStyle(el('dung-bao')).backgroundColor;
+  }
+  if (document.documentElement.scrollWidth > Math.max(rong0, innerWidth)) loi.push('trang ' + rong0);
+  el('dung-bao-dong').click();
+  if (!el('dung-bao').hidden) loi.push('dong');
+  dbHien(...VE_);
+  return JSON.stringify({ loi: loi.concat(UiDo.kiem('#dung-bao')), mau: new Set(Object.values(mau)).size });
+})(DS_)"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestBangDung(unittest.TestCase):
+    def test_moi_cau_toi_da_2_dong(self):
+        import test_dung_bao as tdb
+        ds = [[ten, j, x] for ten in ("PAUSE", "STOP") for _, j, x, *_ in tdb.BANG]
+        ve = {"xanh": ["PAUSE", dict(tdb.nak("STATE"), xe=tdb.xe(mode="PAUSE", why="BUMP", can_pose=True))],
+              "vang": ["PAUSE", dict(tdb.nak("TIMEOUT"), xe=tdb.xe(age_s=30))],
+              "do": ["STOP", dict(tdb.nak("TIMEOUT"), xe=tdb.xe(mode="RUN"))]}
+        buoc = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"}]
+            buoc += [{"ten": gd + m, "js": BANG_DUNG.replace("DS_", json.dumps(ds)).replace("VE_", json.dumps(v)), "cho_ms": 200,
+                      "anh": bocuc.anh("map_dung_%s_%s" % (m, gd))} for m, v in ve.items()]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc)
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                for m in ve:
+                    self.assertEqual(kq[rong, gd + m]["loi"], [], (rong, gd, m))
+                    self.assertEqual(kq[rong, gd + m]["mau"], 3)
+
+
 # PAUSE / STOP cố định: ở MỌI độ rộng đều nhìn thấy và KHÔNG bị gì che, kể cả ngăn kéo / hộp hỏi / hộp xác nhận /
 # lớp phủ đang mở; và trên trang luôn có ĐÚNG MỘT nút PAUSE, MỘT cặp PAUSE / STOP
 NOI_RONG = [[r, 800] for r in (360, 480, 700, 900, 901, 1280, 1920)]
@@ -469,8 +837,8 @@ CHAM = """(function () {
   };
   const o = i => document.getElementById(i);
   thu('moc', () => { ctlList = []; ctlPickSet(true); }, () => ong([3, 2]), () => ctlList.map(c => [c.i, c.j]), () => ctlPickSet(false));
-  thu('chon o pose', () => { ['ctl-px', 'ctl-py'].forEach(i => { o(i).value = ''; }); vttChonDat(true); }, () => ong([3, 2]),
-      () => [o('ctl-px').value, o('ctl-py').value, vttChoose], () => vttChonDat(false));
+  thu('chon o pose', () => { vttDong(); vttPoseBam(); vttBam('map'); }, () => ong([3, 2]),
+      () => [o('ctl-px').value, o('ctl-py').value, vttChoose], () => vttDong());
   thu('dat tag', () => { o('tag-doc').value = ''; tagPickSet(true); },
       () => mmToCanvas(TAGS.room.x_max_mm === undefined ? 1355 : TAGS.room.x_max_mm, 500),
       () => [o('tag-tuong').value, o('tag-doc').value, tagPicking], () => tagPickSet(false));
@@ -488,8 +856,8 @@ CHAM = """(function () {
   shapes = [shapeNorm({ type: 'rect', points: [[-400, 0], [400, 600]] })];
   cham('touchstart', [mmToCanvas(0, 300)]); ra.hinh_chan = chan; cham('touchend', []);
   // có hình ngay dưới ngón: chế độ vẫn được ưu tiên
-  vttChonDat(true); const p = mmToCanvas(0, 300);
-  cham('touchstart', [p]); cham('touchend', []); ra.tren_hinh = [vttChoose, selectedIdx]; vttChonDat(false);
+  vttDong(); vttPoseBam(); vttBam('map'); const p = mmToCanvas(0, 300);
+  cham('touchstart', [p]); cham('touchend', []); ra.tren_hinh = [vttBuoc, selectedIdx]; vttDong();
   shapes = []; ra.x0 = ctlInfo.o.x0_mm; ra.y0 = ctlInfo.o.y0_mm;
   return JSON.stringify(ra);
 })()"""
@@ -506,9 +874,9 @@ class TestChamChonTrenBanDo(unittest.TestCase):
             ra = kq[rong, "cham"]
             self.assertNotIn("loi_js", ra, rong)
             x, y = ra.pop("x0") + 875, ra.pop("y0") + 625                       # tâm ô (3, 2)
-            self.assertEqual((ra.pop("ve_chan"), ra.pop("hinh_chan"), ra.pop("tren_hinh")), (0, 0, [False, -1]), rong)
+            self.assertEqual((ra.pop("ve_chan"), ra.pop("hinh_chan"), ra.pop("tren_hinh")), (0, 0, [3, -1]), rong)
             self.assertEqual({k: v["cham"]["kq"] for k, v in ra.items()},
-                             {"moc": [[3, 2]], "chon o pose": [str(x), str(y), False], "dat tag": ["+x", "500", False],
+                             {"moc": [[3, 2]], "chon o pose": [str(x), str(y), True], "dat tag": ["+x", "500", False],
                               "do tag: chon o": [3, 2, False], "do tag: chon diem": 2, "chinh sua map: chon dinh": 2}, rong)
             for ten, v in ra.items():
                 self.assertEqual(v.pop("chan"), 1, (rong, ten, "phai chan su kien chuot gia lap, khong thi chon hai lan"))

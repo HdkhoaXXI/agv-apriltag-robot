@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """QUYỀN ĐIỀU KHIỂN của web (bản 2.7.0, người dùng yêu cầu 2026-12-23): tại một thời điểm chỉ MỘT tab trình duyệt
-được ra lệnh / sửa. Thiết kế: ``docs/KHOA_DIEU_KHIEN.md``.
+được ra lệnh / sửa.
 
 Module này KHÔNG chạm socket, không gửi gì tới xe. Mọi trạng thái nằm trong bộ nhớ: khởi động lại pi_map là quyền rỗng.
 

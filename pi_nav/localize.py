@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "pi_link"))      # agvlin
 sys.path.append(os.path.expanduser("~/calibration_codes"))              # cam_calib_loader (chỉ đọc)
 
 import geometry as geo                                                    # noqa: E402
+import tham_khao                                                          # noqa: E402
 import tin_tag                                                            # noqa: E402
 from navconfig import TagWatch, ConfigError, ack_path, load_config                 # noqa: E402
 from agvlink import flashlock                                             # noqa: E402 - G4
@@ -135,6 +136,7 @@ class Localizer:
         imgp = np.asarray(det.corners, dtype=np.float64).reshape(4, 1, 2)
         o["edge_px"], o["edge_side"] = edge_margin(imgp.reshape(4, 2), self.size)
         o["side_px"] = min_side_px(imgp.reshape(4, 2))
+        o["goc_px"] = imgp.reshape(4, 2)            # chỉ pose tham khảo dùng (tham_khao.py)
         try:
             n, rvecs, tvecs, errs = cv2.solvePnPGeneric(objp, imgp, self.K, None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
         except cv2.error:
@@ -993,6 +995,10 @@ def main():
     # Nơi ghi `tag_tin.json` (xếp loại tin cậy tag + đề xuất vị trí): cạnh esp.sock, như pose_last.json.
     thu_muc_tin = os.path.dirname(os.path.expanduser(cfg.send["sock"]))
     t_tin = 0.0
+    # Pose tham khảo + lý do không có POSE cho nút "Lấy từ camera": chỉ ghi tệp, không đi qua `sender`.
+    tk = None
+    if sender and hasattr(loc, "theo") and os.path.isdir(thu_muc_tin):
+        tk = tham_khao.Ghi(thu_muc_tin)
     t0 = time.monotonic()
     n = seq_dry = 0
     code = 0
@@ -1010,6 +1016,8 @@ def main():
                     print(f"[{t_loop - t0:7.1f}s] {tb}", flush=True)
                 if do_lai:
                     gate.reset()
+            if viec != "do" and tk:
+                tk.ngung(sender.ly_do_khong_gui() or "tam ngung")
             if viec == "bo":
                 img, label = None, "khung trung"
             else:
@@ -1022,9 +1030,13 @@ def main():
             if img is None:
                 if label != "khung trung":
                     print(f"[{t_loop - t0:7.1f}s] {label}", flush=True)
+                    if tk:
+                        tk.ngung(label)
             else:
                 n += 1
                 res = loc.process_raw(img, prior=gate.last[1:] if gate.last else None)
+                if tk:
+                    tk.khung(loc, res, prior=gate.last[1:] if gate.last else None)
                 line = f"[{t_loop - t0:7.1f}s] {fmt_result(res)}"
                 if res["pose"] is not None:
                     # ảnh tĩnh không có trục thời gian thật -> không áp cổng ngoại lai

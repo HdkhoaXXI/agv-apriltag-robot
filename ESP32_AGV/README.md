@@ -21,8 +21,10 @@ Tag `v1.0.0`–`v1.3.0` đã có (`docs/LICH_SU_PHIEN_BAN.md`).
 `docs/releases/v1.5.0.md`.
 **17/12: xe chạy 1.7.0** (nạp 17:27; phòng tới 12 × 12 m, còi ToF 3 mức) – `docs/releases/fw-v1.7.0.md`.
 1.8.0 (`ROOM` hỏi – đáp): đã build + vào kho, chưa thấy bằng chứng đã nạp – `docs/releases/fw-v1.8.0.md`.
-**Hiện tại (23/12/2026): mã trong repo và trên xe là 1.8.1** (khung xe 4 cản, gồm cả 1.8.0; nạp tối 20/12, tag `fw-v1.8.1`,
+**Trên xe (23/12/2026): 1.8.1** (khung xe 4 cản, gồm cả 1.8.0; nạp tối 20/12, tag `fw-v1.8.1`,
 kho `fm1.8.1-phong_thu_thuc_te_e9f8`) – `docs/CHANGELOG.md`.
+**1.8.2 (24/12/2026, thử nghiệm):** `$EVT,PAUSE,TOF` thêm trường cuối `<tof_mm>`; đã build, vào kho
+`fm1.8.2-phong_thu_thuc_te_e9f8`, đã nạp 24/12.
 Các mục "bản 1.3.0" bên dưới mô tả bản 1.3.0 (bản trước).
 (sửa 03/12/2026, căn cứ: sổ bàn giao mục 29/11 và CHANGELOG hạng mục E ghi lượt nạp 22:00 ngày 28/11; `$BOOT,71,1.3.0` ngày 02/12 14:47:17 xác nhận xe chạy 1.3.0)
 Đồ án chốt ở **2.0.0** (phía Pi; firmware 1.5.2 là thành phần). Các mốc `5.x-n` trong `docs/` là sơ đồ **PCB / đường

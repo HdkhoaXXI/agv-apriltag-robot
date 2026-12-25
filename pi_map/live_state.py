@@ -23,9 +23,13 @@ TRAIL_MAX_S = 300.0        # vệt giữ tối đa (trang chọn N giây trong k
 TRAIL_JUMP_MM = 300.0      # hai $ODO liên tiếp cách quá mức này -> ngắt vệt
 EVENTS_MAX = 10            # danh sách sự kiện gần nhất (yêu cầu 2026-12-03: 10)
 _LOG_POSE = re.compile(r"pose x (-?\d+) y (-?\d+) mm th (-?[\d.]+) do(?!.*loc 0)")
+# mọi dòng firmware nói ra trần tốc độ đang dùng (t08_path.cpp cmdVmax / info / lệnh `v`, vmax.cpp); dấu phẩy đã thành ";"
+_LOG_VMAX = re.compile(r"(?:vmax|V_XE_MAX|vmax: nap tu NVS|vmax def: .*ve) (\d+) mm/s|\w+ \d+ > toi da (\d+) mm/s|dung: v .*tren (\d+) thi")
+_LOG_V = re.compile(r"v (\d+) mm/s")        # lệnh `v` gõ ở terminal: "v 140 mm/s (chi trong RAM)"
 FIXES_MAX = 20             # chấm POSE_FIX / POSE_JUMP vẽ trên bản đồ
 NODES_MAX = 64             # node đã qua trong lượt chạy hiện tại
 LIMIT_GAP_S = 2.0          # $EVT,LIMIT cách $EVT,PAUSE,BUMP trong ngần này giây: cùng một lần chạm
+CAN_POSE_VI = ("BUMP", "LIMIT", "NOFIX", "STALL_L", "STALL_R")   # PAUSE vì các lý do này: vị trí không còn chắc -> đòi POSE mới
 SCAN_CFG_TUOI_S = 20.0     # SCAN_CFG nhắc 5 s một lần: quá mức này không nghe -> xe không còn chạy firmware quét
 ODO_GAP_S = 0.3            # hai $ODO cách quá mức này ($ODO 20 Hz) -> đếm đứng yên lại
 
@@ -38,6 +42,8 @@ class LiveState:
         self._lk = threading.Lock()
         # bộ đếm chỉ tăng (ctl_lotrinh so sánh) – reset_all không xoá
         self._n_done = self._n_nak = self._n_boot = 0
+        self._vmax = None                    # trần tốc độ `vmax` nghe được từ $LOG; None = chưa nghe
+        self._v_dat, self._n_meta = None, 0  # tốc độ đặt của xe (CSV META mỗi lần RUN, hoặc $LOG của lệnh `v`)
         self._n_wall = 0                    # NAK TURN WALL (đếm riêng: quét tag được phép bỏ qua)
         self._done_ev = None                # (lúc nhận, (x, y) | None) của PATH_DONE gần nhất
         self._n_turn = 0
@@ -64,7 +70,8 @@ class LiveState:
             self._sta = {}
             self._n_run_end = 0             # số lần $STA rời RUN (ctl_watch dùng)
             self._pause_why = ""
-            self._n_pose_pause = None       # n_pose lúc PAUSE vì cản / NOFIX; None = không đòi POSE
+            self._n_pose_pause = None       # n_pose lúc PAUSE vì cản / NOFIX / kẹt bánh; None = không đòi POSE
+            self._pose_vi = ""              # lý do của lần PAUSE đòi POSE đó
             self._limit = {}                # bên cản -> (lúc nhận $EVT,LIMIT, hướng lúc chạm)
             self._dung = None               # lần dừng chờ báo cho on_stop (ngoài khoá)
             self._batt = {}
@@ -179,11 +186,11 @@ class LiveState:
             self._limit[fr.get("side")] = (now, fr.get("dir"))
         if code == "PAUSE":
             self._pause_why = fr.get("why") or ""
-            if self._pause_why in ("BUMP", "LIMIT", "NOFIX"):    # PAUSE khác đến sau không xoá yêu cầu
-                self._n_pose_pause = self.n_pose
+            if self._pause_why in CAN_POSE_VI:         # PAUSE khác đến sau không xoá yêu cầu
+                self._n_pose_pause, self._pose_vi = self.n_pose, self._pause_why
             if self._pause_why in ("TOF", "BUMP"):
                 p = self._pose
-                self._dung = {"why": self._pause_why, "loc": self._sta.get("loc"),
+                self._dung = {"why": self._pause_why, "loc": self._sta.get("loc"), "tof_mm": fr.get("tof_mm"),
                               "ben": {s: d for s, (t, d) in self._limit.items() if now - t <= LIMIT_GAP_S},
                               "pose": (p["x_mm"], p["y_mm"], p["th_mrad"] / 1000.0)
                               if p and now - p["t"] <= 1.0 else None}
@@ -257,6 +264,9 @@ class LiveState:
 
     def _on_csv_meta(self, fr, now):
         self._reset_run()
+        self._n_meta += 1
+        if fr.get("v_mm_s"):
+            self._v_dat = fr["v_mm_s"]
         if fr.get("goal_x_mm") is not None:
             self._goal = {"x_mm": fr["goal_x_mm"], "y_mm": fr["goal_y_mm"], "t": now}
         self._push_event(now, f"CHẠY: đích {_mm(fr.get('goal_x_mm'))};{_mm(fr.get('goal_y_mm'))} mm "
@@ -268,6 +278,8 @@ class LiveState:
 
     def _on_boot(self, fr, now):
         self._n_boot += 1
+        self._v_dat = None      # tốc độ `v` chỉ nằm trong RAM của ESP
+        self._vmax = None       # có số trong NVS thì ESP in lại ngay sau $BOOT; không in = số mặc định
         self._room = None       # ESP vừa khởi động (có thể vừa nạp lại): chờ khung $EVT,ROOM mới
         self._boot = {"fw": fr.get("fw"), "board": fr.get("board"), "run_mode": fr.get("run_mode"), "t": now}
         self._scan_cfg = self._scan_ev = None      # firmware vừa khởi động: chờ SCAN_CFG mới
@@ -299,6 +311,12 @@ class LiveState:
     def _on_log(self, fr, now):
         txt = (fr.get("text") or "").strip()
         m = _LOG_POSE.match(txt)
+        mv = _LOG_V.match(txt)
+        if mv:
+            self._v_dat = float(mv[1])
+        mx = _LOG_VMAX.match(txt)
+        if mx:
+            self._vmax = int(next(g for g in mx.groups() if g))
         if m and self._pose_doi(now, int(m[1]), int(m[2]), float(m[3])):
             self.n_pose += 1
         if txt:
@@ -318,9 +336,14 @@ class LiveState:
             self.n_pose += 1
 
     def can_pose(self):
-        """True = PAUSE vì cản / NOFIX mà chưa có POSE xác nhận mới."""
+        """True = PAUSE vì cản / NOFIX / kẹt bánh mà chưa có POSE xác nhận mới."""
+        return bool(self.can_pose_vi())
+
+    def can_pose_vi(self):
+        """Lý do PAUSE đang đòi POSE (một mã trong CAN_POSE_VI); "" = không đòi."""
         with self._lk:
-            return self._n_pose_pause is not None and self.n_pose <= self._n_pose_pause
+            doi = self._n_pose_pause is not None and self.n_pose <= self._n_pose_pause
+            return self._pose_vi if doi else ""
 
     def note_event(self, text, bad=False):
         """Sự kiện do chính trang tạo (vd sửa bảng tag) – vào cùng danh sách thẻ Sự kiện."""
@@ -402,7 +425,7 @@ class LiveState:
                     "why": self._pause_why, "err": _hex(self._sta.get("err_hex")), "loc": self._sta.get("loc"),
                     "pose": (self._pose["x_mm"], self._pose["y_mm"], self._pose["t"]) if self._pose else None,
                     "th_mrad": self._pose["th_mrad"] if self._pose else None,
-                    "still_since": self._still_since,
+                    "still_since": self._still_since, "v_dat": self._v_dat, "vmax": self._vmax, "meta_n": self._n_meta,
                     "fix_t": self._fix_last[0] if self._fix_last else None,
                     "fix_kind": self._fix_last[1] if self._fix_last else None,
                     "fix_seq": self._fix_last[2] if self._fix_last else None}

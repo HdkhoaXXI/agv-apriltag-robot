@@ -39,9 +39,12 @@ function shapeNorm(s) {        // bản đồ cũ -> thêm trường mới, KHÔ
 }
 
 function shapeStroke(s) {          // hình nằm ngoài diện tích chạy: viền đỏ (không tự xoá)
-    return typeof hinhNgoaiKhung === "function" && hinhNgoaiKhung(s) ? TH.bad : s.stroke || (s.tu_dong ? TH.warn : TH.shape);
+    return typeof hinhNgoaiKhung === "function" && !s.thu && hinhNgoaiKhung(s) ? TH.bad : s.stroke || (s.tu_dong ? shapeMauTuDong() : TH.shape);
 }
-function shapeFill(s) { return s.fill || (s.tu_dong ? TH.warn : TH.shapeFill); }   // ô tự động: màu riêng
+function shapeFill(s) { return s.fill || (s.tu_dong ? shapeMauTuDong() : TH.shapeFill); }
+// Ô tự động: màu + α theo lớp "Ô vật cản tự động" (LT.vat, lotrinh_ve.js). Màu / α đặt riêng cho hình thì hình thắng.
+function shapeMauTuDong() { return typeof LT !== "undefined" && LT.vat.mau || TH.warn; }
+function shapeAlpha(s) { return s.tu_dong && s.alpha === SHAPE_ALPHA && typeof LT !== "undefined" ? LT.vat.alpha : s.alpha; }
 function obNhanTuDong(s) { return s.tu_dong + " " + (s.gio || ""); }
 function shapeHasFill(s) { return s.type === "rect" || (s.type === "poly" && s.closed); }
 

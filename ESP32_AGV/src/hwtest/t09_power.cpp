@@ -266,7 +266,7 @@ static void csvRow(uint32_t now) {
 // Chay MOI vong loop(): can va cham / pin 1S kiet / vat can -> dung motor ngay (giong t08).
 static void safetyGuard() {
     if (!safetyTick(millis())) return;
-    if (navMode() == NavMode::RUN) navPause(safetyStopWhy());
+    if (navMode() == NavMode::RUN) navPause(safetyStopWhy(), tofFiltMm());
     else speedCtrlOff();
 }
 

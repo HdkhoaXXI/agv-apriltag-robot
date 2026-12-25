@@ -11,7 +11,7 @@ Chỉ xử lý khi có người đang mở trang (yêu cầu trong 15 s gần nh
 Không mở /dev/video, không bật / tắt camlive, không tự gửi gì cho ESP32, không ghi apriltag.yaml.
 Ngoại lệ duyệt 2026-12-02: nút "Bật định vị" (/api/loc/start) CHỈ `start` agv-loc.service (dịch vụ đó gửi POSE).
 Control v4l2 được GHI khi người dùng thao tác trên trang, và (1.8.4) tự nạp file đã lưu mới nhất khi khởi động /
-cắm lại camera; chỉ các control trong `v4l2mon.ALLOW_CTRLS` – xem v4l2mon.py.
+cắm lại camera; chỉ các control trong `v4l2mon.ALLOW_CTRLS` – xem v4l2mon.py. Chế độ "Agent tự chỉnh": che_do.py, tu_chinh.py.
 """
 import os
 import subprocess
@@ -50,6 +50,8 @@ import thuc_te                                                  # noqa: E402
 import do_tag                                                   # noqa: E402
 import prof                                                      # noqa: E402
 import tagdiag                                                   # noqa: E402
+import che_do                                                    # noqa: E402
+import tu_chinh                                                  # noqa: E402
 import v4l2mon                                                   # noqa: E402
 import verify                                                    # noqa: E402
 from mjpeg import MjpegReader                                    # noqa: E402
@@ -105,6 +107,8 @@ class State:
         self.info = {}
         self.mon = None           # v4l2mon.V4l2Monitor (chỉ đọc) hoặc None
         self.v4l2_lock_fn = None  # () -> lý do khoá bảng camera; main() gắn v4l2mon.lock_from_map
+        self.tc = None            # tu_chinh.TuChinh; main() gắn (test tự gắn)
+        self.odo_fn = None        # () -> lý do KHÔNG coi là xe đứng yên; main() gắn tu_chinh.odo_tu_map
         self.v4l2_nap = None      # file trạng thái tự nạp camera; main() gắn khi chạy thật
         self.t_diag = 0.0
         self.hidden_event = None  # id sự kiện v4l2 người dùng đã đóng banner
@@ -623,12 +627,114 @@ def _v4l2_lock():
     return fn() if fn else ""
 
 
+def _v4l2_chan():
+    """Lý do chặn thao tác ghi / lưu THỦ CÔNG: xe đang chạy, hoặc đang ở chế độ Agent tự chỉnh."""
+    return _v4l2_lock() or che_do.chan_ghi()
+
+
+def _tc_kiem():
+    """Lý do không được tự chỉnh: có lượt chạy, hoặc xe không đứng yên theo ODO."""
+    return _v4l2_lock() or (S.odo_fn() if S.odo_fn else "")
+
+
+def _tc_giu(on):
+    """Giữ / nhả nguồn ảnh khi tự chỉnh (chung cờ với chụp mẫu: hai việc không chạy cùng lúc). -> lý do từ chối."""
+    with S.lock:
+        if on and S.capturing:
+            return "đang chụp mẫu, chờ xong"
+        S.capturing = bool(on)
+    return ""
+
+
+class _DoGiai:
+    """Bọc bộ dò tag của Localizer chụp mẫu để tách thời gian giải tag khỏi thời gian tính pose."""
+
+    def __init__(self, det):
+        self.det, self.giay = det, 0.0
+
+    def detect(self, anh):
+        t = time.monotonic()
+        try:
+            return self.det.detect(anh)
+        finally:
+            self.giay += time.monotonic() - t
+
+
+def _tc_do(n, kiem, du=None):
+    """Đo tối đa `n` khung MỚI (nhận sau khi giá trị vừa ghi đã ổn định) bằng đúng pipeline localize; du(khung) -> thôi."""
+    loc = _calib_loc()
+    goc = loc.detector
+    loc.detector = _DoGiai(goc)
+    try:
+        return _tc_do_khung(loc, n, kiem, du)
+    finally:
+        loc.detector = goc
+
+
+def _tc_do_khung(loc, n, kiem, du):
+    t0 = time.monotonic()
+    moc, seq, t_dau = t0 + tu_chinh.ON_DINH_S, -1, None
+    t_lay = t_xl = 0.0
+    nhip = []                                        # (số khung đã nhận, giờ nhận): đo nhịp camera
+    khung, t_cu, han = [], 0.0, time.monotonic() + tu_chinh.CHO_KHUNG_S
+    while len(khung) < n:
+        kiem()
+        S.hold_cam()
+        if S.sim is not None:
+            time.sleep(0.02)
+            und = S.sim.frame()[0]
+        else:
+            jpg, seq, t_fr = S.reader.wait_new(seq, WAIT_FRAME_S)
+            if jpg is not None and t_fr >= moc - 0.25:
+                nhip = [nhip[0] if nhip else (seq, t_fr), (seq, t_fr)]
+            if jpg is None or t_fr < moc or t_fr <= t_cu:
+                if time.monotonic() > han:
+                    raise SourceError(S.reader.error or "không có khung mới từ camlive")
+                continue
+            t_cu, han = t_fr, time.monotonic() + tu_chinh.CHO_KHUNG_S
+            nay = time.monotonic()                   # khung đầu: từ lúc ghi xong; khung sau: từ lúc xử lý xong khung trước
+            if t_dau is None:
+                t_dau = nay
+            else:
+                t_lay += nay - t_xong
+            t_xong = nay
+            raw = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_GRAYSCALE)
+            if raw is None:
+                continue
+            und = tagdiag.undistort_like_localize(loc, raw)
+        t_a = time.monotonic()
+        res = loc.process_undistorted(und, lenient=True)
+        t_xl += time.monotonic() - t_a
+        dung = [o for o in res["tags"] if "reject" not in o]
+        ex, p = tagdiag.exposure_stats(und), res["pose"]
+        khung.append({"ids": [o["id"] for o in dung], "margin": [o["margin"] for o in dung],
+                      "reproj": [o["reproj"] for o in dung], "sat": ex["sat"], "dark": ex["dark"], "mean": ex["mean"],
+                      "pose": None if p is None else (p[0], p[1], math.degrees(p[2]))})
+        if len(khung) == 3 and not any(k["ids"] for k in khung):
+            break                                    # ba khung đầu không thấy gì: bỏ sớm, dành giờ cho giá trị khác
+        if du is not None and du(khung):
+            break
+        t_xong = time.monotonic()
+    cho = (t_dau or t0) - t0
+    giai = loc.detector.giay
+    dt = nhip[1][1] - nhip[0][1] if nhip else 0.0
+    return dict(tu_chinh.tong_hop(khung), fps=(nhip[1][0] - nhip[0][0]) / dt if dt > 0 else None, gio_ms={
+        "cho": 1000 * cho, "lay": 1000 * t_lay, "giai": 1000 * giai, "pose": 1000 * (t_xl - giai),
+        "khac": 1000 * max(0.0, time.monotonic() - t0 - cho - t_lay - t_xl)})
+
+
+def _che_do_kq():
+    return {"che_do": che_do.dang_dung(), "su_kien": che_do.su_kien()[:5],
+            "tu_chinh": S.tc.xem() if S.tc is not None else None}
+
+
 @app.route("/api/v4l2/controls")
 def api_v4l2_controls():
     """Giá trị control hiện tại (CHỈ ĐỌC) cho bảng điều khiển."""
     S.touch()
     why = _v4l2_lock()
     d = {"ok": False, "controls": [], "khoa": bool(why), "ly_do": why, "nap": v4l2mon.nap_line(S.v4l2_nap)}
+    d.update(_che_do_kq())
     if S.mon is None:
         return jsonify(dict(d, error="khong theo doi v4l2 (--no-v4l2)"))
     try:
@@ -649,7 +755,7 @@ def api_v4l2_set():
         return _json_err("can than JSON", 415)
     if S.mon is None:
         return _json_err("khong theo doi v4l2 (--no-v4l2)")
-    why = _v4l2_lock()
+    why = _v4l2_chan()
     if why:
         return _json_err(why, 409, khoa=True, ly_do=why)
     res = v4l2mon.set_one(S.mon.device, d.get("name"), d.get("value"), S.mon.read, S.mon.set_fn)
@@ -699,6 +805,9 @@ def api_v4l2_save():
     S.touch()
     if S.mon is None:
         return _json_err("khong theo doi v4l2 (--no-v4l2)")
+    why = che_do.chan_ghi()                     # đang dò thì control là giá trị thử, không được lưu thành cấu hình
+    if why:
+        return _json_err(why, 409, khoa=True, ly_do=why)
     note = (request.get_json(silent=True) or {}).get("note") or ""
     try:
         ctrls = S.mon.read()
@@ -733,7 +842,7 @@ def api_v4l2_apply():
     d = request.get_json(silent=True) or {}
     if not d.get("confirm"):
         return _json_err("thieu xac nhan cua nguoi dung", 409, need_confirm=True)
-    why = _v4l2_lock()
+    why = _v4l2_chan()
     if why:
         return _json_err(why, 409, khoa=True, ly_do=why)
     try:
@@ -756,6 +865,59 @@ def api_v4l2_apply():
     S.mon.prev = after or S.mon.prev            # tránh banner "da doi" do chính lần ghi này
     return jsonify({"ok": True, "file": d.get("file"), "plan": plan, "skip": skip, "results": results,
                     "compare": v4l2mon.compare_controls(plan, after), "read_error": err})
+
+
+@app.route("/api/v4l2/che_do", methods=["GET", "POST"])
+def api_v4l2_che_do():
+    """GET: chế độ + trạng thái tự chỉnh (chỉ đọc). POST {che_do, confirm: true}: nút "Xác nhận"."""
+    if request.method == "GET":
+        return jsonify(dict(_che_do_kq(), ok=True))
+    if not loc_service.allowed_ip(request.remote_addr):
+        return _json_err("chi cho phep tu 127.0.0.1 hoac Tailscale", 403)
+    d = request.get_json(silent=True) if request.is_json else None
+    if not isinstance(d, dict):
+        return _json_err("can than JSON", 415)
+    if S.tc is None:
+        return _json_err("khong theo doi v4l2 (--no-v4l2)")
+    if d.get("che_do") not in che_do.TEN:
+        return _json_err("chế độ không hợp lệ")
+    if d.get("confirm") is not True:
+        return _json_err("thieu xac nhan cua nguoi dung", 409, need_confirm=True)
+    with S.tc.khoa:                             # không để một lần dò bắt đầu xen giữa kiểm và đổi
+        why = "đang tự chỉnh, bấm Dừng trước" if S.tc.dang_do() else _v4l2_lock()
+        if why:
+            return _json_err(why, 409, ly_do=why)
+        try:
+            doi = che_do.dang_dung() != d["che_do"]
+            che_do.dat(d["che_do"], request.remote_addr)
+        except OSError as e:
+            return _json_err(f"không ghi được chế độ: {e}", 500)
+        if doi:
+            S.tc.xoa()                          # đề xuất cũ thuộc cấu hình trước lúc đổi
+    return jsonify(dict(_che_do_kq(), ok=True))
+
+
+@app.route("/api/v4l2/tu_chinh/<any(bat, dung, ap_dung, quay_lai):viec>", methods=["POST"])
+def api_v4l2_tu_chinh(viec):
+    """Nút Tự chỉnh / Dừng / Áp dụng / Quay lại bộ cũ. Không việc nào tự ghi bộ đề xuất: chỉ `ap_dung`."""
+    if not loc_service.allowed_ip(request.remote_addr):
+        return _json_err("chi cho phep tu 127.0.0.1 hoac Tailscale", 403)
+    d = request.get_json(silent=True) if request.is_json else None
+    if not isinstance(d, dict):
+        return _json_err("can than JSON", 415)
+    if S.tc is None:
+        return _json_err("khong theo doi v4l2 (--no-v4l2)")
+    ten, lech = None, []
+    if viec == "bat":
+        loi = S.tc.bat("khoi_dong" if d.get("nguon") == "khoi_dong" else "web")
+    elif viec == "dung":
+        loi = S.tc.dung()
+    elif viec == "ap_dung":
+        loi, ten, lech = S.tc.ap_dung()
+    else:
+        loi, lech = S.tc.quay_lai()
+    kq = dict(_che_do_kq(), ok=not loi, error=loi, ly_do=loi, file=ten, lech=lech)
+    return jsonify(kq), 409 if loi else 200
 
 
 @app.route("/api/loc/status")
@@ -1183,7 +1345,7 @@ def api_center_sample():
     """Ghi 1 mẫu: trung vị >= 30 khung -> data/<ngày>/cam_center_<HHMMSS>.csv. KHÔNG ghi yaml, không ghi v4l2."""
     S.touch()
     if S.capturing:
-        return _json_err("dang chup diem khac, cho xong")
+        return _json_err("dang chup diem khac hoac dang tu chinh camera, cho xong")
     if S.cfg is None or (S.reader is None and S.sim is None):
         return _json_err("chua co nguon anh")
     frames = cam_center.clamp_frames((request.get_json(silent=True) or {}).get("frames"))
@@ -1266,16 +1428,25 @@ def main():
         print(f"CANH BAO: khong lap duoc ke hoach diem do: {e}", flush=True)
     if not a.no_v4l2:
         if sim is not None:          # giả lập: không chạm camera, lịch sử ở thư mục tạm
+            che_do.TEP = os.path.join("/tmp", "agvtag_v4l2_sim", "che_do.json")
             cam = v4l2mon.SimCamera()
             S.mon = v4l2mon.V4l2Monitor("sim", folder=os.path.join("/tmp", "agvtag_v4l2_sim"),
                                         stats_fn=snapshot_stats, read_fn=cam.read, set_fn=cam.set)
         else:
             S.mon = v4l2mon.V4l2Monitor(a.v4l2_dev or v4l2mon.default_device(), stats_fn=snapshot_stats)
             S.v4l2_lock_fn = v4l2mon.lock_from_map    # đang chạy lộ trình -> khoá bảng camera
+            S.odo_fn = tu_chinh.odo_tu_map
             # 1.8.4: camera mất cấu hình khi mất điện -> nạp file người dùng lưu mới nhất (khởi động / cắm lại)
             S.v4l2_nap = v4l2mon.NAP_STATE
             S.mon.auto = v4l2mon.AutoLoader(S.mon.device, S.mon.read, folder=S.mon.folder,
-                                            lock_fn=S.v4l2_lock_fn)
+                                            lock_fn=lambda: "đang tự chỉnh" if S.mon.dang_do() else S.v4l2_lock_fn())
+        try:
+            che_do.khoi_dong()
+        except OSError as e:
+            print(f"CANH BAO: khong ghi duoc che do camera ({e}), dung Thu cong", flush=True)
+        if S.v4l2_lock_fn is None or not S.v4l2_lock_fn():
+            tu_chinh.tra_bo_do_dang(S.mon)
+        S.tc = tu_chinh.TuChinh(S.mon, _tc_do, _tc_kiem, _tc_giu, csv_dir=S.data_root)
         S.mon.start()
         S.info["v4l2"] = {"device": S.mon.device, "folder": S.mon.folder}
     # Ống 4 chặng, mỗi chặng 1 luồng, hàng đợi dài 1 (bỏ khung cũ, luôn giữ khung mới nhất):

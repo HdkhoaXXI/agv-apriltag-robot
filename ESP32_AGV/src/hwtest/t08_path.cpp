@@ -207,7 +207,8 @@ static void safetyGuard() {
     if (!safetyTick(millis())) return;
     if (navMode() == NavMode::RUN) {
         const bool viTof = strcmp(safetyStopWhy(), "TOF") == 0;
-        navPause(safetyStopWhy());                              // "BUMP" / "BATT" -> $EVT,PAUSE,<why>
+        const int tofMm = viTof ? tofFiltMm() : -1;             // ban 1.8.2: doc TRUOC khi dung, gui kem $EVT
+        navPause(safetyStopWhy(), tofMm);                       // $EVT,PAUSE,<why>,<pathIdx>[,<tof_mm>]
         if (viTof) buzzTofStopped(millis());                    // ban 1.5.0: 3 tieng ngan MOT lan
     } else speedCtrlOff();
     // Bai thu van toc tu lai motor (khong qua nav) nen phai duoc bao rieng. Rieng buoc DUNG KHAN thi

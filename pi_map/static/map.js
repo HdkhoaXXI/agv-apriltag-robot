@@ -10,6 +10,7 @@ const wrap = document.getElementById("canvas-wrap");
 // --- State ---
 let mapData = null;         // JSON bản đồ hiện tại
 let mapFile = null;         // tên file đang mở
+let mapDaNap = null;        // tên file loadMap() đã nạp xong gần nhất
 let shapes = [];            // hình vẽ người dùng [{type, points, width_mm, ...}]
 let undoStack = [];
 let currentTool = "";       // "" = chuột MẶC ĐỊNH (chọn / kéo hình / kéo bản đồ)
@@ -1283,13 +1284,15 @@ function draw() {
     if (typeof drawTagPick === "function") drawTagPick();             // ô vuông đang đặt, bám chuột (tags.js)
     if (showGrid) drawOrigin();                        // gốc (0,0) đi cùng ô "Lưới"
     if (typeof drawLive === "function") drawLive();   // xe LIVE + nón camera + đường đi (live.js)
+    if (typeof drawVttNon === "function") drawVttNon();               // nón + khung xe tại pose đang nhập (vitri.js)
     // ô / cạnh bị chướng ngại chặn: đi cùng lớp "Hình vẽ"
     if (typeof drawCtlChan === "function" && layerHien(mapData, LAYER_HINH)) drawCtlChan();
     if (typeof drawCtlPick === "function") drawCtlPick();   // lớp chọn đích (ctl.js)
-    if (typeof drawLoTrinhVe === "function") drawLoTrinhVe();   // lớp lộ trình + xe ảo (lotrinh_ve.js)
+    if (typeof drawLoTrinhVe === "function") drawLoTrinhVe();   // lớp lộ trình, ô vừa chọn, xe ảo (lotrinh_ve.js)
     if (typeof drawQuetLo === "function") drawQuetLo();         // lớp "Lộ trình dò tag" (quet_sua.js)
     if (typeof drawXeVe === "function") drawXeVe();             // neo + tay nắm hình xe đang sửa
     if (drawing) drawDrawing();
+    if (typeof drawOSangNhan === "function") drawOSangNhan();
 }
 
 // Màu của một lớp: `nen` / `khung` để trống = THEO TOKEN THEME (sáng / tối).
@@ -1659,7 +1662,7 @@ function drawHalo(s) {
         ctx.lineWidth = Math.max(1, s.width_mm * scale);
         veDuong(geomHaloPoints(dinh, true, scale), true);
         ctx.save();
-        ctx.globalAlpha = 0.5 * s.alpha;
+        ctx.globalAlpha = 0.5 * shapeAlpha(s);
         ctx.fillStyle = shapeFill(s);
         ctx.fill();
         ctx.restore();
@@ -1673,56 +1676,92 @@ function drawHalo(s) {
     ctx.restore();
 }
 
-function drawShapes() {
-    for (let idx = 0; idx < shapes.length; idx++) {
-        const s = shapeNorm(shapes[idx]);
-        if (s.an) { drawShapeAn(s); continue; }   // "Ẩn" vẫn chặn đường: còn viền mờ
-        // hình đang chọn: quầng vẽ TRƯỚC nên nằm DƯỚI hình gốc; hình gốc giữ nguyên màu / nét
-        if (idx === selectedIdx) drawHalo(s);
-        ctx.save();
-        ctx.strokeStyle = shapeStroke(s);
-        ctx.lineWidth = Math.max(1, s.width_mm * scale);
-        ctx.lineCap = "round"; ctx.lineJoin = "round";
-
-        const toNen = () => {
-            ctx.save();
-            ctx.globalAlpha = s.alpha;
-            ctx.fillStyle = shapeFill(s);
-            ctx.fill();
-            ctx.restore();
-        };
-
-        if (s.type === "line" && s.points.length >= 2) {
-            veDuong(s.points.slice(0, 2), false);
-            ctx.stroke();
-        } else if (s.type === "rect" && s.points.length >= 2) {
-            veDuong(shapeDinh(s), true);
-            toNen(); ctx.stroke();
-        } else if (s.type === "poly" && s.points.length >= 2) {
-            veDuong(s.points, !!s.closed);
-            if (s.closed) toNen();
-            ctx.stroke();
-        }
-        // dấu khoá: biểu tượng "i-lock" nhỏ ở GÓC hình (dùng chung path với sprite)
-        if (s.locked) {
-            const q = mmToCanvas(s.points[0][0], s.points[0][1]);
-            drawIcon(ctx, "i-lock", q[0], q[1], sanPx(80), shapeStroke(s));
-        }
-        // Nhãn ô tự động ("Cản T 17:01"): MỘT dòng, cỡ theo mm bản đồ (phóng cùng zoom), đặt NGAY TRÊN
-        // mép trên của hình. Trước đây vẽ 2 dòng `11px` cứng ở TÂM ô, đúng chỗ chỉ số ô (i,j) -> đè nhau.
-        if (s.tu_dong && s.points.length >= 2) {
-            const xs = s.points.map(p => p[0]), ys = s.points.map(p => p[1]);
-            const q = mmToCanvas((Math.min(...xs) + Math.max(...xs)) / 2, Math.max(...ys));
-            const px = Math.max(OB_CHU_PX_MIN, shapeChuMm(s) * scale);
-            ctx.fillStyle = TH.fg;
-            ctx.font = px + "px sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "bottom";
-            ctx.fillText(obNhanTuDong(s), q[0], q[1] - OB_CHU_LE_PX);
-            ctx.textBaseline = "alphabetic";
-        }
-        ctx.restore();
+// Viền quanh ô vật cản tự động: hình vuông to 1,5 lần ô (375 × 375 mm), cùng tâm, nền mờ, nằm DƯỚI ô.
+// Đánh dấu vùng CAUTION. CHỈ là hình vẽ: không lưu, không chặn đường (ô tự động chỉ chặn đúng ô của nó).
+// Màu, α, bật / tắt: lớp "Viền CAUTION 375 mm" (LT.vien, lotrinh_ve.js).
+const VIEN_TU_DONG = 1.5;
+function vienTuDong(s) {            // -> [x0, y0, x1, y1] mm, hoặc null
+    if (!s.tu_dong || s.an || s.type !== "rect" || s.points.length < 2) return null;
+    const [[ax, ay], [bx, by]] = s.points;
+    const cx = (ax + bx) / 2, cy = (ay + by) / 2;
+    const dx = Math.abs(bx - ax) / 2 * VIEN_TU_DONG, dy = Math.abs(by - ay) / 2 * VIEN_TU_DONG;
+    return [cx - dx, cy - dy, cx + dx, cy + dy];
+}
+function drawVienTuDong(ds) {
+    if (typeof LT === "undefined" || !LT.vien.hien) return;
+    ctx.save();
+    ctx.globalAlpha = LT.vien.alpha;
+    for (const s of ds || shapes) {
+        const v = vienTuDong(s);
+        if (!v) continue;
+        const [x0, y0] = mmToCanvas(v[0], v[3]), [x1, y1] = mmToCanvas(v[2], v[1]);
+        ctx.fillStyle = LT.vien.mau || s.fill || TH.warn;
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     }
+    ctx.restore();
+}
+
+function drawShapes() {
+    const duoi = typeof ltVatDuoi === "function" ? ltVatDuoi() : ["vien", "vat"];      // dưới cùng trước
+    const vat = duoi.indexOf("vat"), vien = duoi.indexOf("vien"), vienTren = vat >= 0 && vien > vat;
+    if (vien >= 0 && !vienTren) drawVienTuDong();
+    shapes.forEach((s, idx) => { if (vat >= 0 || !s.tu_dong) drawHinh(shapeNorm(s), idx === selectedIdx); });
+    if (vienTren) drawVienTuDong();
+}
+
+// lớp "Ô vật cản tự động" khi được kéo lên trên lớp lộ trình khác
+function drawVatTuDong() {
+    shapes.forEach((s, idx) => { if (s.tu_dong) drawHinh(shapeNorm(s), idx === selectedIdx); });
+}
+
+function drawHinh(s, dangChon) {
+    // "Ẩn" (và lớp ô tự động đang tắt) vẫn chặn đường: còn viền mờ. Hình đang chọn thì vẫn vẽ đủ
+    if (s.an || (s.tu_dong && !dangChon && typeof LT !== "undefined" && !LT.vat.hien)) { drawShapeAn(s); return; }
+    // hình đang chọn: quầng vẽ TRƯỚC nên nằm DƯỚI hình gốc; hình gốc giữ nguyên màu / nét
+    if (dangChon) drawHalo(s);
+    ctx.save();
+    ctx.strokeStyle = shapeStroke(s);
+    ctx.lineWidth = Math.max(1, s.width_mm * scale);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+
+    const toNen = () => {
+        ctx.save();
+        ctx.globalAlpha = shapeAlpha(s);
+        ctx.fillStyle = shapeFill(s);
+        ctx.fill();
+        ctx.restore();
+    };
+
+    if (s.type === "line" && s.points.length >= 2) {
+        veDuong(s.points.slice(0, 2), false);
+        ctx.stroke();
+    } else if (s.type === "rect" && s.points.length >= 2) {
+        veDuong(shapeDinh(s), true);
+        toNen(); ctx.stroke();
+    } else if (s.type === "poly" && s.points.length >= 2) {
+        veDuong(s.points, !!s.closed);
+        if (s.closed) toNen();
+        ctx.stroke();
+    }
+    // dấu khoá: biểu tượng "i-lock" nhỏ ở GÓC hình (dùng chung path với sprite)
+    if (s.locked) {
+        const q = mmToCanvas(s.points[0][0], s.points[0][1]);
+        drawIcon(ctx, "i-lock", q[0], q[1], sanPx(80), shapeStroke(s));
+    }
+    // Nhãn ô tự động ("Cản T 17:01"): MỘT dòng, cỡ theo mm bản đồ (phóng cùng zoom), đặt NGAY TRÊN
+    // mép trên của hình. Trước đây vẽ 2 dòng `11px` cứng ở TÂM ô, đúng chỗ chỉ số ô (i,j) -> đè nhau.
+    if (s.tu_dong && s.points.length >= 2) {
+        const xs = s.points.map(p => p[0]), ys = s.points.map(p => p[1]);
+        const q = mmToCanvas((Math.min(...xs) + Math.max(...xs)) / 2, Math.max(...ys));
+        const px = Math.max(OB_CHU_PX_MIN, shapeChuMm(s) * scale);
+        ctx.fillStyle = TH.fg;
+        ctx.font = px + "px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(obNhanTuDong(s), q[0], q[1] - OB_CHU_LE_PX);
+        ctx.textBaseline = "alphabetic";
+    }
+    ctx.restore();
 }
 
 // hình đang ẩn: chỉ viền mảnh, mờ, không nền, không chọn được
@@ -1806,7 +1845,11 @@ async function loadMapList() {
 
 async function loadMap(name) {
     mapData = await fetchJson("/api/map/" + encodeURIComponent(name));
-    mapFile = name;
+    // đổi bản đồ: ô vừa chọn, pose đang đặt không còn đúng. Nhân bản / tự mở map gán mapFile trước khi gọi hàm này
+    const doi = name !== mapFile || (mapDaNap !== null && name !== mapDaNap);
+    if (doi && typeof oSangTat === "function") { oSangTat(); oSangCuoi = null; }
+    if (doi && typeof vttDong === "function") vttDong(true);
+    mapFile = mapDaNap = name;
     shapes = (mapData.shapes || []).map(shapeNorm);
     undoStack = [];
     selectedIdx = -1;
@@ -1932,7 +1975,7 @@ function banDoBan() {
     return !!(currentTool || drawing || tkNhap                              // vẽ vật cản, chỉnh sửa map / thiết kế phòng
         || (typeof xeVe !== "undefined" && xeVe)                            // hình xe: vẽ / sửa đỉnh
         || (typeof ctlPicking !== "undefined" && ctlPicking)                // MỐC
-        || (typeof vttChoose !== "undefined" && vttChoose)                  // Chọn ô (pose)
+        || (typeof vttChoose !== "undefined" && vttChoose)                  // POSE, "Từ map"
         || (typeof tagPicking !== "undefined" && tagPicking)                // đặt tag lên tường
         || (typeof qLoVeDuoc === "function" && qLoVeDuoc()));               // lộ trình dò tag
 }
@@ -2130,7 +2173,7 @@ canvas.addEventListener("dblclick", e => {
 canvas.addEventListener("contextmenu", e => { e.preventDefault(); });
 
 // ===== Màn hình cảm ứng: 1 ngón kéo chỗ trống = di chuyển bản đồ, 2 ngón = zoom =====
-// Chế độ dùng cú bấm (`banDoBan`: MỐC, Chọn ô, đặt tag, lộ trình dò tag, chỉnh sửa map): CHẠM = cú bấm chuột trái tại
+// Chế độ dùng cú bấm (`banDoBan`: MỐC, POSE "Từ map", đặt tag, lộ trình dò tag, chỉnh sửa map): CHẠM = cú bấm chuột trái tại
 // chỗ đặt ngón, đi quá NGAN_KEO_PX = kéo bản đồ. Đang bật công cụ vẽ, hoặc chạm vào hình lúc không có chế độ nào: để
 // trình duyệt tự sinh sự kiện chuột (vẽ / chọn hình) như cũ.
 let touchPan = null;        // {x, y, view0, cham}; cham = chưa đi quá NGAN_KEO_PX: nhấc tay là "bam" (cú bấm) / "dong" (đóng ngăn)

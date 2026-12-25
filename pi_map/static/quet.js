@@ -66,8 +66,9 @@ function qKhoaUi(on) {
     ctl.querySelectorAll(".group").forEach((g) => {
         g.inert = on ? QUET_NHOM_MO.indexOf(g.id) < 0 : g.id === "quet-lo-nhom";
     });
-    const cot = ctl.querySelector(".ctl-cot");                 // POSE / Chọn ô / Chờ ở mốc / MỐC / lộ trình…
+    const cot = ctl.querySelector(".ctl-cot");                 // POSE / Chờ ở mốc / MỐC / lộ trình…
     if (cot) cot.inert = on;
+    if (on && typeof vttMo !== "undefined" && vttMo) vttDong();
     const hep = qEl("noi-pause");                              // PAUSE duy nhất của trang: khoá như máy chủ
     if (hep) hep.inert = on && !qDangQuet();                   // (chế độ quét: 409; đang SCAN: cho PAUSE)
     const m = qEl("ctl-stop"), ms = qEl("noi-stop");           // NGOẠI LỆ an toàn: STOP luôn bấm được
@@ -277,6 +278,7 @@ async function qC2() {
 }
 
 async function qBatDau() {
+    if (typeof oSangTat === "function") oSangTat("quet");
     qBusy = true; qBao("đang gửi SCAN START…"); qNut();
     let j;
     try { j = await qApi("/bat_dau", {}); } finally { qBusy = false; qNut(); }

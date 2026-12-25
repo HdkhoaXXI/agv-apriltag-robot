@@ -15,6 +15,8 @@
 - Ngoại lệ NGOÀI khung giao thức (người dùng yêu cầu 2026-12-04, khối "Vị trí thực tế"): ``set_pose`` gửi đúng
   một dòng chữ ``pose <x_mm> <y_mm> <do>`` – y như gõ trong Agvterm – với ba số đã kiểm. KHÔNG phải ``$POSE``,
   không có đường gửi chữ tự do. Không có ACK: xác nhận bằng dòng ``$LOG pose x …`` cùng số.
+- Ngoại lệ thứ hai (người dùng duyệt 2026-12-24, ô "Tốc độ"): ``set_v`` gửi đúng một dòng chữ ``v <mm/s>``, xác nhận bằng
+  ``$LOG v <số> mm/s``. ESP tự kẹp về ``vmax`` của nó; ``info`` mang số xe đang dùng thật.
 
 Danh sách trắng này chỉ chặn đường đi qua web: agv-link không lọc lệnh.
 """
@@ -39,6 +41,10 @@ SEQ_MOD = 60000
 ACK_TIMEOUT_S = 1.0
 POSE_XY_MAX_MM = 2000          # sàn của giới hạn pose (gõ nhầm); phòng lớn hơn thì theo khung phòng
 POSE_X_MAX, POSE_Y_MAX = POSE_XY_MAX_MM, POSE_XY_MAX_MM      # đổi bằng set_room(), không bao giờ hẹp đi
+V_MIN_MM_S = 40                # = MOVE_V_MIN_MM_S của config.h (tests/test_toc_do.py kiểm)
+V_MAX_MM_S = 400               # = VMAX_MAX_MM_S: hàng rào cứng; trần đang dùng (vmax) do `ctl_lotrinh.dat_v` kiểm
+V_BUOC = 10
+_LOG_V = re.compile(r"v (\d+) mm/s")
 _LOG_POSE = re.compile(r"pose x (-?\d+) y (-?\d+) mm th (-?[\d.]+) do;")
 
 # Bản đồ chính thức (khớp config.h / maps/default.json – tests/test_esp_ctl.py kiểm)
@@ -110,6 +116,13 @@ def pose_line(x_mm, y_mm, th_deg):
     return b"pose %d %d %.1f\n" % (x_mm, y_mm, th_deg)
 
 
+def v_line(mm_s):
+    """b"v 140\n" (như Agvterm gửi), hoặc None nếu không phải số nguyên bội 10 trong 40…400."""
+    if type(mm_s) is not int or not V_MIN_MM_S <= mm_s <= V_MAX_MM_S or mm_s % V_BUOC:
+        return None
+    return b"v %d\n" % mm_s
+
+
 def _result(ok, ma_loi, info="", seq=None, da_gui=False):
     """`da_gui` = byte có thể đã tới ESP (hết giờ chờ KHÔNG có nghĩa là lệnh không chạy)."""
     return {"ok": ok, "ma_loi": ma_loi, "info": info, "seq": seq, "da_gui": da_gui}
@@ -144,6 +157,13 @@ class EspCtl:
             return _result(False, "CAM", "so pose khong hop le")
         return self._gui(line, None, lambda s: self._cho_pose(s, x_mm, y_mm, th_deg))
 
+    def set_v(self, mm_s):
+        """Đặt tốc độ chạy (lệnh chữ `v`, chỉ trong RAM của ESP). `mm_s` của kết quả = số xe báo đang dùng (có thể đã bị kẹp)."""
+        line = v_line(mm_s)
+        if line is None:
+            return _result(False, "CAM", "toc do khong hop le")
+        return self._gui(line, None, self._cho_v)
+
     def _gui(self, data, seq, cho):
         """Một kết nối, đúng MỘT lần ghi, rồi chờ trả lời bằng `cho(socket)`."""
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -163,7 +183,8 @@ class EspCtl:
         finally:
             s.close()
 
-    def _cho_pose(self, s, x_mm, y_mm, th_deg):
+    def _cho_log(self, s, xet, ten):
+        """Chờ dòng $LOG mà `xet(chữ)` trả về một kết quả."""
         end = time.monotonic() + self.timeout_s
         sp = LineSplitter()
         while True:
@@ -181,14 +202,27 @@ class EspCtl:
                 res, f = protocol.parse(line)
                 if res != protocol.OK or len(f) < 3 or f[0] != "LOG":
                     continue
-                text = ",".join(f[2:])
-                if text.startswith("dang RUN"):
-                    return _result(False, "STATE", text, None, True)
-                m = _LOG_POSE.match(text)
-                if m and abs(int(m[1]) - x_mm) <= 1 and abs(int(m[2]) - y_mm) <= 1 \
-                        and abs((float(m[3]) - th_deg + 180) % 360 - 180) <= 0.2:
-                    return _result(True, "", text, None, True)
-        return _result(False, "TIMEOUT", "khong thay $LOG pose xac nhan", None, True)
+                kq = xet(",".join(f[2:]))
+                if kq is not None:
+                    return kq
+        return _result(False, "TIMEOUT", f"khong thay $LOG {ten} xac nhan", None, True)
+
+    def _cho_pose(self, s, x_mm, y_mm, th_deg):
+        def xet(text):
+            if text.startswith("dang RUN"):
+                return _result(False, "STATE", text, None, True)
+            m = _LOG_POSE.match(text)
+            if m and abs(int(m[1]) - x_mm) <= 1 and abs(int(m[2]) - y_mm) <= 1 \
+                    and abs((float(m[3]) - th_deg + 180) % 360 - 180) <= 0.2:
+                return _result(True, "", text, None, True)
+            return None
+        return self._cho_log(s, xet, "pose")
+
+    def _cho_v(self, s):
+        def xet(text):
+            m = _LOG_V.match(text)                       # dòng "v 250 > toi da …" (bị kẹp) không khớp; dòng sau mới là số dùng
+            return dict(_result(True, "", text, None, True), mm_s=int(m[1])) if m else None
+        return self._cho_log(s, xet, "v")
 
     def _wait(self, s, name, seq):
         end = time.monotonic() + self.timeout_s

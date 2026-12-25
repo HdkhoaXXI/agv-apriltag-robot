@@ -159,6 +159,24 @@ trước, đừng tăng gain; p99 ≥ 250 → còn bão hoà, giảm exposure; k
 | Thứ tự ghi | `auto_exposure` (= manual) **trước** `exposure_time_absolute`; `white_balance_automatic` (= 0) **trước** `white_balance_temperature` (`ORDER_RANK`, mỗi control một lệnh để giữ thứ tự) |
 | Sau khi ghi | **đọc lại** và hiện bảng control nào **khớp** / **LỆCH** (kèm rc + thông báo của v4l2-ctl) |
 | Tự nạp (1.8.4) | khi `agv-tag` khởi động và khi camera được cắm lại (nút `/dev/video*` mới): ghi file người dùng lưu **mới nhất theo `time` trong file** (chỉ tên `v4l2_<ddmmyy>_<HHMMSS>.json`, `reason` = người dùng lưu), cùng danh sách cho phép, đọc lại; log `v4l2 tu nap` trong `journalctl -u agv-tag`; trạng thái `~/agv_link/v4l2_nap.json` → một dòng trên Agvtag và pi_map. Xe / lộ trình đang chạy thì chờ. **Muốn giữ chỉnh sửa sau lần khởi động lại: bấm "Lưu cấu hình hiện tại".** Tắt: `--no-v4l2` |
+| Chế độ (24/12/2026) | dòng đầu của mục: **Thủ công** / **Agent tự chỉnh**, chỉ đổi khi bấm **Xác nhận**; từ chối khi có lượt chạy hoặc đang tự chỉnh. Agent tự chỉnh: bảng chỉ để xem, mọi lần ghi / lưu thủ công ở cổng 8082, 8083, 5000 trả **409** kèm lý do (`che_do.py`, `v4l2mon.set_one` / `load_values`). Trạng thái ở `~/agv_link/v4l2_che_do.json`, do Agvtag ghi. Dịch vụ khởi động lại → Thủ công; riêng lần chạy đầu sau khi **bật Pi** thì giữ chế độ đã chọn (để lần đề xuất lúc bật Pi chạy được). Agvtag không còn sống → coi như Thủ công |
+| Tự chỉnh cho AprilTag | xem mục dưới |
+
+### Tự chỉnh cho AprilTag (`tu_chinh.py`, 24/12/2026)
+
+- Điều kiện: chế độ Agent tự chỉnh, không có lượt chạy, xe đứng yên theo ODO (`/api/live` của pi_map; không đọc được = từ chối),
+  thấy ≥ 1 tag. Kiểm lại mỗi giây khi đang dò; hỏng thì dừng và trả bộ cũ. Không chụp mẫu cùng lúc; ảnh Live đứng yên khi dò.
+- Dò từng control: phơi sáng (theo tỉ lệ), gain, độ sáng, tương phản, gamma, độ nét; vòng 1 bước rộng, vòng 2 bước nhỏ quanh giá trị
+  tốt nhất, vòng nào không cải thiện thì thôi. Mỗi giá trị chờ 0,5 s rồi đo bằng pipeline localize: mất tag thì bỏ sau 2 khung, chưa hơn
+  thì bỏ sau 4, hứa hẹn mới đo đủ 10; kém > 30 điểm thì không thử xa hơn cùng phía. Hết 105 s thì dừng dò, đo lại bộ tốt nhất.
+- **Trần phơi sáng** 333 (một chu kỳ khung 30 khung/s, đơn vị 100 µs); bộ cũ dài hơn mà camera vẫn ≥ 85 % nhịp thì trần = bộ cũ.
+  Không chọn / không đề xuất khi nhịp khung < 85 % bộ cũ, hoặc cùng số tag mà độ rung pose tăng quá max(1 mm, 30 %).
+- Khối **Nhật ký** ghi bộ đầu, từng lần đổi giá trị tốt nhất, tổng kết, Áp dụng / Quay lại / Dừng / lỗi. Phép thử không hơn chỉ vào CSV.
+- Điểm = 1000 × số tag thấy + margin (≤ 300) − 20 × sai số chiếu lại (px) − (rung mm + 20 × rung độ) − 5 × phần cháy / tối vượt 5 %
+  − 0,3 × phần sáng TB ngoài 120–180. Mỗi mục trừ có trần nên thấy thêm một tag luôn thắng.
+- Dò xong **luôn trả bộ cũ**, hiện bảng trước / sau. **Áp dụng** = ghi, đọc lại, khớp hết mới lưu `v4l2_<ddmmyy_HHMMSS>_tu_chinh.json`
+  (được tự nạp ở lần khởi động sau). **Quay lại bộ cũ** sau khi đã lưu thì lưu thêm bộ cũ thành file mới nhất.
+- CSV từng phép thử: `data/<ngày>/v4l2_tu_chinh_<HHMMSS>.csv` (cuối dòng: nhịp khung, ms từng khâu). Dịch vụ chết giữa lúc dò: lần chạy sau tự trả bộ cũ.
 
 `Agvtag sim` giả lập exposure đổi 150 ↔ 300 mỗi 20 s (file ở `/tmp/agvtag_v4l2_sim/`); ghi control trong chế độ
 giả lập chỉ đổi trạng thái của `SimCamera`, không chạm camera thật.
@@ -289,6 +307,8 @@ python3 tools/cam_center_summary.py --obs ../data/2026-11-19/pose_091951_obs.csv
 | `static/mapview.js` | Toán sơ đồ: zoom / kéo (0.5–40×), bước lưới, số viền, trục gốc, đặt nhãn tránh chồng – không đụng DOM |
 | `imgstd.py` | Bảng tiêu chuẩn ảnh + luật gợi ý |
 | `v4l2mon.py` | Đọc control v4l2 (vòng theo dõi chỉ đọc), lưu / tải file cấu hình, danh sách cho phép + thứ tự ghi + so khớp sau khi ghi |
+| `che_do.py` | Chế độ Thủ công / Agent tự chỉnh dùng chung ba cổng |
+| `tu_chinh.py` | Tự chỉnh camera cho AprilTag: chấm điểm, dò, áp dụng, quay lại bộ cũ (test `test_tu_chinh.py`) |
 | `mjpeg.py` | Tách khung MJPEG (Content-Length, dự phòng SOI/EOI) + luồng đọc nền |
 | `templates/`, `static/` | Trang web (JS / CSS tự viết) |
 | `shell/66-agvtag.sh` | Lệnh tắt `Agvtag` (bản gốc; bản dùng ở `~/.bashrc.d/`) |

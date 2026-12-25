@@ -57,7 +57,7 @@ flowchart LR
 | `analysis/` | Công cụ đo: `plot_speed.py`, `plot_move.py`, `seg_check.py` | – |
 | `data/` | CSV + PNG + .md đo được (có commit) | – |
 | `docs/` | file này, ghi chú phát hành `releases/` | – |
-| `pi_nav/tagview/` | Chẩn đoán AprilTag (Flask, cổng 8083): MJPEG camlive `/stream.mjpg` → `Localizer` (cùng bộ lọc) → overlay nhận / loại + lý do, phơi sáng, bảng tiêu chuẩn ảnh + gợi ý, lịch sử v4l2 CHỈ ĐỌC (`data/v4l2/`), vị trí camera, dấu thập ĐIỂM CHÍNH (cx, cy) + lệch dx/dy của tâm tag và nút **Ghi mẫu** (`data/<ngày>/cam_center_*.csv`, `cam_center.py`), phiên hiệu chuẩn 6 điểm + fit (gọi lại `check_pose.py`, ghi `data/<ngày>/pose_*.csv`, huỷ phiên = đổi tên `bo_pose_*` không xoá, fit bỏ qua `bo_`, không ghi yaml), sơ đồ phòng zoom 0.5–40× / kéo / bước lưới 250–25–2,5 mm; chỉ xử lý khi có người xem, không gửi gì cho ESP | `app.py`, `Agvtag start` |
+| `pi_nav/tagview/` | Chẩn đoán AprilTag (Flask, cổng 8083): MJPEG camlive `/stream.mjpg` → `Localizer` (cùng bộ lọc) → overlay nhận / loại + lý do, phơi sáng, bảng tiêu chuẩn ảnh + gợi ý, lịch sử v4l2 CHỈ ĐỌC (`data/v4l2/`), chế độ Thủ công / Agent tự chỉnh + tự chỉnh V4L2 cho AprilTag (`che_do.py`, `tu_chinh.py`), vị trí camera, dấu thập ĐIỂM CHÍNH (cx, cy) + lệch dx/dy của tâm tag và nút **Ghi mẫu** (`data/<ngày>/cam_center_*.csv`, `cam_center.py`), phiên hiệu chuẩn 6 điểm + fit (gọi lại `check_pose.py`, ghi `data/<ngày>/pose_*.csv`, huỷ phiên = đổi tên `bo_pose_*` không xoá, fit bỏ qua `bo_`, không ghi yaml), sơ đồ phòng zoom 0.5–40× / kéo / bước lưới 250–25–2,5 mm; chỉ xử lý khi có người xem, không gửi gì cho ESP | `app.py`, `Agvtag start` |
 | `pi_map/` | Bản đồ web AGV (Flask, cổng 8082): hiện bản đồ + lưới + tag + xe, vẽ vật cản, quản lý bản đồ người dùng (`~/agv_maps/`), khoá theo `phien.json`. **Xe chạy LIVE (2026-11-22)**: nối `esp.sock`, lớp đọc **chỉ nghe** (`esp_listen.py` – `_ReadOnlySock` giữ fd thô, không hàm ghi; `shutdown(SHUT_WR)` đã gỡ 2026-11-23). **Pha 2 điều khiển (`GOTO`/`GO`/`PAUSE`/`STOP`) có code 2026-12-03, chưa chạy trên xe thật**: `esp_ctl.py` (ghi) + `ctl_watch.py` (nhịp sống) + `ctl_lotrinh.py` (lộ trình, lặp 2…10 vòng, web 1.4.0) + `ctl_csv.py` (CSV mỗi lượt), `/api/ctl/*` (PLAN 3.8), khung `$ODO`/`$STA`/`$EVT`/`$CSV,NAV`/`$CSV,META`/`$PWR` → `esp_frames.py` → `live_state.py` → **SSE 5 Hz** `/api/live/stream`; nón camera + tag dự đoán tái dùng `localize.predict`; `Agvmap sim` dùng `sim_source.py` | `app.py`, `Agvmap start`, `Agvmap sim` |
 | `ESP32_AGV_old/` | Code cũ, CHỈ ĐỌC (golden test) | – |
 
@@ -258,7 +258,7 @@ Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms
 | `$BOOT` | `fw, board, has_mask, reset_reason, run_mode` | 1 lần |
 | `$ODO` | `x_mm, y_mm, th_mrad, v_mm_s, w_mrad_s` | 20 Hz |
 | `$STA` | `mode, pathIdx, pathLen, err_hex, uart_err, loc` – `err_hex` **không còn luôn 0** từ 2026-11-21: `safetyTick()` bật `ERR_LIM_L/R`, `ERR_BATT_CRIT`, `ERR_OBST`, `ERR_TOF`, `ERR_INA`, `ERR_BAT3S_LOW/CRIT`. Chưa có cờ: `ERR_TIMEOUT`, `ERR_IMU`, `ERR_STALL`, `ERR_PLAN`, `ERR_UART`; chưa có `FAULT` | 5 Hz + khi đổi |
-| `$EVT` | `TURN_DONE,yc,thực,sai` (mrad, 1.5.0) · `NODE,idx,i,j,sai_mm` · `PATH_DONE,x,y,th_mrad,sai_mm` · `POSE_FIX,dx,dy,dth_mrad,kiểu` · `POSE_JUMP,dx,dy,dth_mrad,n` · `PAUSE,lý_do,pathIdx` | · **`LIMIT,<L\|R>,<F\|B\|CCW\|CW\|0>`** (trường hướng lúc chạm THÊM Ở CUỐI 2026-12-20, bản 1.8.1 – khung xe 4 cản; bản Pi cũ chỉ đọc trường 1 nên không vỡ) · `TOF_FAIL` · `LOWBAT,<mV>` · `BATT_CRIT,<mV>` · **`PI_LOST`** · **`PI_BACK,<giây_mất>`** (2 mã thêm 2026-11-21) · **`I2C_LOST,<dev>`** · **`I2C_BACK,<dev>`** (`dev` = `INA219`/`MPU6050`/`VL53L0X`, thêm 2026-11-24) · **`BAT3S_LOW,<mV>`** · **`BAT3S_CRIT,<mV>`** (pin 3S, thêm 2026-11-24 bản 5.23) · **`NOFIX,<V>,<N>`** (bộ đếm điểm kỳ vọng thay thế +1; lý do PAUSE tương ứng là `NOFIX`, thêm 2026-11-28 bản 1.0.0) · **`SCAN_CFG,<mã_quét>,<số_điểm>,<số_vòng>`** · **`SCAN_START|GO|DONE|DI`** · **`SCAN_DUNG,vòng,điểm,hướng_độ`** · **`SCAN_PAUSE|STOP|ABORT,<lý_do>`** · **`SCAN_SKIP,vòng,điểm,hướng,lý_do`** (CHỈ firmware quét `new_scan` 1.9.0-quet, lệnh `$SCAN,seq,START|PAUSE|GO|STOP*CS`) · **`ROOM,<tên>,<mã>,<x_min>,<x_max>,<y_min>,<y_max>,<n_hình>`** (phòng nạp kèm, thêm 2026-12-09 bản 1.6.0; sau `$BOOT` và khi nhận `$GET,seq,ROOM`; trước firmware 1.8.0 nhắc mỗi 5 s) | khi xảy ra |
+| `$EVT` | `TURN_DONE,yc,thực,sai` (mrad, 1.5.0) · `NODE,idx,i,j,sai_mm` · `PATH_DONE,x,y,th_mrad,sai_mm` · `POSE_FIX,dx,dy,dth_mrad,kiểu` · `POSE_JUMP,dx,dy,dth_mrad,n` · `PAUSE,lý_do,pathIdx` (lý do `TOF`: thêm trường cuối `tof_mm` từ firmware 1.8.2) | · **`LIMIT,<L\|R>,<F\|B\|CCW\|CW\|0>`** (trường hướng lúc chạm THÊM Ở CUỐI 2026-12-20, bản 1.8.1 – khung xe 4 cản; bản Pi cũ chỉ đọc trường 1 nên không vỡ) · `TOF_FAIL` · `LOWBAT,<mV>` · `BATT_CRIT,<mV>` · **`PI_LOST`** · **`PI_BACK,<giây_mất>`** (2 mã thêm 2026-11-21) · **`I2C_LOST,<dev>`** · **`I2C_BACK,<dev>`** (`dev` = `INA219`/`MPU6050`/`VL53L0X`, thêm 2026-11-24) · **`BAT3S_LOW,<mV>`** · **`BAT3S_CRIT,<mV>`** (pin 3S, thêm 2026-11-24 bản 5.23) · **`NOFIX,<V>,<N>`** (bộ đếm điểm kỳ vọng thay thế +1; lý do PAUSE tương ứng là `NOFIX`, thêm 2026-11-28 bản 1.0.0) · **`SCAN_CFG,<mã_quét>,<số_điểm>,<số_vòng>`** · **`SCAN_START|GO|DONE|DI`** · **`SCAN_DUNG,vòng,điểm,hướng_độ`** · **`SCAN_PAUSE|STOP|ABORT,<lý_do>`** · **`SCAN_SKIP,vòng,điểm,hướng,lý_do`** (CHỈ firmware quét `new_scan` 1.9.0-quet, lệnh `$SCAN,seq,START|PAUSE|GO|STOP*CS`) · **`ROOM,<tên>,<mã>,<x_min>,<x_max>,<y_min>,<y_max>,<n_hình>`** (phòng nạp kèm, thêm 2026-12-09 bản 1.6.0; sau `$BOOT` và khi nhận `$GET,seq,ROOM`; trước firmware 1.8.0 nhắc mỗi 5 s) | khi xảy ra |
 | `$PWR` | `bat1s_mV, cur_mA, pow_mW, bat3s_mV` – **4 trường đầu giữ nguyên nghĩa**, trường 5 thêm 2026-11-24 (bản 5.22). `bat1s_mV` = pin 1S của Pi (`VBAT_ADC`), `bat3s_mV` = áp bus INA219 = pin 3S motor. Mất INA219 → 3 trường sau **RỖNG**, không phải 0 | 1 Hz |
 | `$PATH` | `idx, i, j` | theo `GET,PATH` |
 | `$LOG` | văn bản (≤ 95 ký tự; `,` → `;`) | env thử |
@@ -406,6 +406,7 @@ Build: 23 env trong `platformio.ini` (thêm `new_t00_uart_ab`, `new_t02_io` từ
 | `v_mm_s` / `w_mrad_s` / `t_on_ms` / `t_max_ms` | 10 / 30 / 500 / 1500 (`t_max_ms` đổi từ web, 0..2000) | `pi_map/cho_on_dinh.json` |
 | `min_dist_m` / `max_dist_m` / `min_edge_px` / `min_border_px` | 0,40 / 1,75 / 40 / 2 | `pi_nav/navconfig.py` |
 | `POSE_INFO_NAME` / `POSE_INFO_KEEP` | `pose_last.json` / 8 | `pi_nav/localize.py` |
+| `TEP` / `MOI_S` (pose tham khảo, chỉ điền ô trên AGV Map, không gửi ESP) | `pose_tk.json` / 5 s | `pi_nav/tham_khao.py` |
 | Cờ "đã nạp bảng tag" (1.8.2): `ACK_PREFIX` / `TAG_ACK_NAMES` / `TAG_ACK_TIMEOUT_S` | `~/agv_link/tags_ack_{agv-loc,agv-tag}.json` `{ver, t, loi}` / 2 dịch vụ / 15 s | `pi_nav/navconfig.py` (ghi), `pi_map/app.py` (chờ; thiếu cờ → trả `apriltag.yaml` cũ) |
 
 ## Né chướng ngại phía Pi (web 1.6.0)
@@ -423,6 +424,18 @@ Hình vẽ (`~/agv_maps/chuong_ngai/`) → `pi_map/lap_duong.py` (ô / cạnh ch
 
 - **Vật cản tự phát hiện (2.0.0, phía Pi):** `$EVT,PAUSE,TOF|BUMP` (+ `LIMIT,L|R[,<hướng>]`; từ 2026-12-20 ô của cản SAU nằm sau xe, nhãn `cản TT|TP|ST|SP`, không rõ hướng → `cản ?`) → `pi_map/vat_tu_dong.py` thêm một
   ô vào chướng ngại của bản đồ đang dùng; không gửi gì tới ESP. Chi tiết: `pi_map/README.md`.
+
+- **Tự né (2.8.0, phía Pi, mặc định tắt):** PAUSE `TOF` giữa lượt → `pi_map/tu_ne.py` chờ 0,5–30 s rồi tự gửi `GO` (ToF đã nhả, bit
+  `ERR_OBST` của `$STA`) hoặc lập lại đường và gửi `GOTO`; mốc bị ô ToF chặn → bỏ qua, `GOTO` mốc kế; không né được thì giữ PAUSE. Hằng số `CHO_MIN_S` / `CHO_MAX_S` /
+  `CHO_MAC_DINH_S` / `HUONG_VAT_DO` ở `tu_ne.py`. Không đổi giao thức. Chi tiết: `pi_map/README.md`.
+- **Ô vật cản tự động và CAUTION (2.8.0, phía Pi):** ô ToF / cản chỉ chặn đúng ô của nó khi lập đường (`lap_duong.o_tu_dong`), vật vẽ tay
+  vẫn nở 200,5 mm; xe ở 8 ô quanh → `caution` trong `/api/live`, nhãn vàng cam, `CAUTION_VAO` / `CAUTION_RA` ở CSV lượt. Không gửi gì tới xe.
+
+### Đặt tốc độ từ web (2.8.0, 24/12)
+
+`/api/ctl/toc_do` → `ctl_lotrinh.dat_v` (chỉ khi không có lượt chạy và `$STA` là IDLE / DONE / READY; RUN / PAUSE → 409) →
+`esp_ctl.set_v` → dòng chữ `v <mm/s>\n` → `t08_path.cpp onRaw`. Xác nhận bằng `$LOG v <số> mm/s`; ESP kẹp về `vmax`. Trần trên web =
+`vmax` nghe được từ `$LOG` (`live_state`), chưa nghe thì `V_XE_MAX_MM_S`. Terminal không đi qua đây.
 
 ### Đặt pose từ web (2.0.0, 04/12)
 

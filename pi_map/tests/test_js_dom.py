@@ -335,7 +335,7 @@ class TestTrangTrongV8(unittest.TestCase):
             c.eval("__LS[%s] = %s;" % (json.dumps(k), json.dumps(v)))
         # 2.5.3: trang không nạp `v4l2panel.js` nữa (thẻ V4L2 đã bỏ) nên bộ dựng cũng không nạp.
         for f in ("quyen_id.js", "icons.js", "viewmath.js", "theme.js", "geom.js", "layers.js", "shapes.js",
-                  "map.js", "bang_dinh.js", "live.js", "ui.js"):
+                  "map.js", "o_sang.js", "bang_dinh.js", "live.js", "ui.js"):
             c.eval(_doc("static", f))
         c.eval(SETUP_SUFFIX)
         return c

@@ -263,7 +263,7 @@ function renderQuality(j) {
   if (!q) return;
   renderStd(q);
   const v = j.v4l2;
-  if (!v) { $("v4l2-st").textContent = "(tắt)"; return; }
+  if (!v) { $("v4l2-st").textContent = "đang tắt"; return; }
   $("v4l2-canh").textContent = v.canh || "";                     // đỏ ở hàng đầu trang
   $("v4l2-canh").title = v.canh || "";
   $("v4l2-canh").hidden = !v.canh;
@@ -271,7 +271,7 @@ function renderQuality(j) {
     window.NhatKy.doi("v4l2", "canh", v.canh || "");
     window.NhatKy.doi("v4l2-doi", "tin", v.event ? `Camera đổi cấu hình lúc ${v.event.time}: ${v.event.text.join("; ")}` : "");
   }
-  $("v4l2-st").textContent = v.error ? "LỖI: " + v.error : `(${v.device}, ${v.n_ctrl} control)`;
+  $("v4l2-st").textContent = v.error ? "LỖI: " + v.error : `${v.n_ctrl} control · ${v.device}`;
   const b = $("v4l2-banner");
   if (v.event) {
     b.hidden = false;
@@ -301,6 +301,7 @@ async function showSnap(f) {
 
 const v4l2Panel = V4L2Panel({ onSelect: showSnap, visible: () => $("khung").getAttribute("data-khu-mo") === "ch" });
 v4l2Panel.refresh();
+const v4l2Agent = V4L2Agent(v4l2Panel, () => $("khung").getAttribute("data-khu-mo") === "ch");
 
 // ---------------------------------------------------------------- mẫu "tâm tag ở ĐIỂM CHÍNH" (roll/pitch/z)
 const CTR_COLS = [["tag_id", "tag", 0], ["dx_px", "dx px", 1], ["dy_px", "dy px", 1], ["dist_m", "dist m", 3],

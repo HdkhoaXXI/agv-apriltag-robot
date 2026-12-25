@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """Bộ điều phối LỘ TRÌNH (`ctl_lotrinh`) – CHỈ máy chủ AF_UNIX giả, đồng hồ giả, không luồng nền."""
 import unittest
+from unittest import mock
 
 import csv
 import json
 import pathlib
+import threading
+import time
 
 import test_esp_ctl as goc          # FakeLink + nohw.install()
 
@@ -560,6 +563,111 @@ class TestHuyBiTuChoi(CsvBase):
         self.link.nak["PAUSE"] = "STATE"
         r = c.post("/api/ctl/route_cancel", json={"cid": "w1"}).get_json()
         self.assertEqual((r["huy"], r["tu_choi"], r["lo_trinh"]["chay"]), (False, True, True))
+
+
+class TestKheSauDone(CsvBase):
+    """PAUSE / STOP bấm đúng khe giữa lúc xe báo DONE và lúc pi_map xử lý (người dùng yêu cầu 24/12/2026)."""
+
+    def den(self, cell):                                         # xe báo tới nơi, CHƯA có tick nào
+        self.run_leg()
+        self.t += 0.5
+        self.evt_done(cell)
+        self.sta("DONE")
+        self.link.nak["PAUSE"] = "STATE"                         # firmware: không ở RUN thì NAK STATE
+
+    def dung(self, o, n):
+        for _ in range(6):
+            self.sta("DONE")
+            self.step()
+        s = self.snap()
+        self.assertEqual((s["chay"], len(self.gotos()), self.link.names().count("TURN")), (False, n, 0))
+        self.assertIn(o, s["ly_do"])
+
+    def test_pause_trong_khe(self):
+        self.go()
+        self.den(A)
+        r = self.route.command("PAUSE", "w1")
+        self.assertEqual((r["ma_loi"], r["lt_dung"]), ("STATE", "tại mốc a"))
+        self.dung("NAK STATE – dừng tại mốc a", 1)
+        self.assertEqual(self.rows()[-1]["su_kien"], "HUY")
+
+    def test_pause_trong_khe_moc_thu_hai(self):
+        self.go()
+        self.run_leg()
+        self.arrive(A)
+        self.den(B)
+        self.assertEqual(self.route.command("PAUSE", "w1")["lt_dung"], "tại mốc b")
+        self.dung("tại mốc b", 2)
+
+    def test_stop_trong_khe(self):
+        self.go()
+        self.den(A)
+        r = self.route.command("STOP", "w1")
+        self.assertEqual((r["ok"], r["lt_dung"]), (True, "tại mốc a"))
+        self.dung("STOP", 1)
+
+    def test_moc_co_xoay_khong_gui_turn(self):
+        self.route.start_route("w1", [dict(M(A)[0], xoay=90)] + M(B))
+        self.den(A)
+        self.assertEqual(self.route.command("PAUSE", "w1")["lt_dung"], "tại mốc a")
+        self.dung("tại mốc a", 1)
+
+    def test_nak_ve_truoc_khung_done(self):
+        """$STA trong tay còn RUN: chờ khung mới rồi vẫn phải dừng."""
+        self.go()
+        self.run_leg()
+        self.link.nak["PAUSE"] = "STATE"
+
+        def den():
+            self.evt_done(A)
+            self.sta("DONE")
+        h = threading.Timer(0.1, den)
+        h.start()
+        r = self.route.command("PAUSE", "w1")
+        h.join()
+        self.assertEqual(r["lt_dung"], "tại mốc a")
+        self.dung("tại mốc a", 1)
+
+    def test_giua_hai_chang_chua_gui(self):
+        """tick đã xong mốc a, đang đợi khoá để gửi GOTO b đúng lúc PAUSE giữ khoá: GOTO b không được đi."""
+        self.go()
+        self.den(A)
+        gui, vao = self.watch.execute, threading.Event()
+
+        def cham(name, *a, **k):
+            if name == "PAUSE":
+                vao.set()
+                time.sleep(0.2)
+            return gui(name, *a, **k)
+        ra = []
+        with mock.patch.object(self.watch, "execute", cham):
+            h = threading.Thread(target=lambda: ra.append(self.route.command("PAUSE", "w1")))
+            h.start()
+            self.assertTrue(vao.wait(2.0))
+            self.step()                                          # muốn gửi GOTO b, phải đợi khoá
+            h.join()
+        self.assertEqual(ra[0]["lt_dung"], "tại mốc a")
+        self.dung("tại mốc a", 1)
+
+    def test_nak_khac_khi_dang_chay(self):
+        self.go()
+        self.run_leg()
+        self.link.nak["PAUSE"] = "CS"
+        self.assertEqual(self.route.command("PAUSE", "w1")["lt_dung"], "trên đường tới mốc a")
+        self.evt_done(A)
+        self.dung("NAK CS", 1)
+
+    def test_dang_pause_san_thi_giu_lo_trinh(self):
+        self.go()
+        self.run_leg()
+        self.frame("EVT", 1000, "PAUSE", "TOF", 1)
+        self.sta("PAUSE")
+        self.link.nak["PAUSE"] = "STATE"
+        self.assertNotIn("lt_dung", self.route.command("PAUSE", "w1"))
+        for _ in range(4):
+            self.sta("PAUSE")
+            self.step()
+        self.assertEqual((self.snap()["chay"], self.snap()["tam_dung"], len(self.gotos())), (True, True, 1))
 
 
 class TestLyDo(CsvBase):

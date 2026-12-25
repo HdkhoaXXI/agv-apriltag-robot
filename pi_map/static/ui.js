@@ -69,6 +69,9 @@ function setPanel(name, nho) {
     uiPanel = name || "";
     // rời thẻ Vẽ (thẻ khác / đóng khung): tắt công cụ, bỏ hình đang vẽ dở (1.6.1)
     if (uiPanel !== "draw" && typeof currentTool === "string" && currentTool) setTool("");
+    // sang thẻ khác: thôi tô sáng ô vừa chọn. Chỉ đóng ngăn (điện thoại phải đóng mới thấy bản đồ) thì giữ
+    if (uiPanel && uiPanel !== "ctl" && typeof oSangTat === "function") oSangTat();
+    if (uiPanel && uiPanel !== "ctl" && typeof vttDong === "function") vttDong();     // đang đặt pose: huỷ
     drawer.classList.toggle("open", !!uiPanel);
     drawer.querySelectorAll(".panel").forEach(el => { el.hidden = el.dataset.panel !== uiPanel; });
     drawer.querySelectorAll(".rail-btn").forEach(b => {
@@ -80,6 +83,7 @@ function setPanel(name, nho) {
     if (typeof resize === "function") resize();          // ngăn kéo đổi bề rộng khung nhìn
     if (uiPanel === "show") uiLayerList();
     if (uiPanel === "show" && typeof ltHien === "function") ltHien();
+    if (uiPanel !== "show" && typeof ltThuTat === "function") ltThuTat();     // rời thẻ Hiển thị: bỏ mẫu xem trước
     if (typeof tagPanel === "function") tagPanel(uiPanel === "tag");
     if (typeof xeVePanel === "function") xeVePanel(uiPanel === "show");   // rời thẻ Hiển thị: thôi vẽ hình xe
     if (uiPanel !== "map" && typeof tkBoNhap === "function") tkBoNhap();   // đổi thẻ: bỏ nháp tường
@@ -95,6 +99,7 @@ document.addEventListener("keydown", e => {
     if (e.key === "Escape" && typeof tagEsc === "function" && tagEsc()) return;   // huỷ chọn tag / xác nhận
     // Esc: ưu tiên TẮT công cụ vẽ (trả chuột về mặc định), sau đó mới đóng ngăn kéo
     if (e.key === "Escape" && typeof xeVeEsc === "function" && xeVeEsc()) return;  // thôi vẽ hình xe
+    if (e.key === "Escape" && typeof vttMo !== "undefined" && vttMo) { vttDong(); return; }     // huỷ đặt pose
     if (e.key === "Escape") {
         if (typeof currentTool === "string" && currentTool) { setTool(""); return; }
         if (uiPanel) setPanel("");

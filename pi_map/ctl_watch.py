@@ -138,6 +138,8 @@ class Deadman:
         res = self.client.command("PAUSE")
         if res["ok"]:
             text = f"Mất nhịp sống của trình duyệt {silent:.1f} s khi xe đang RUN: pi_map đã tự gửi PAUSE (ACK)."
+        elif res["ma_loi"] == "STATE":          # xe tự dừng ngay trước khi PAUSE tới nơi
+            text = f"Mất nhịp sống {silent:.1f} s: pi_map đã tự gửi PAUSE, ESP báo xe không còn chạy (STATE)."
         else:
             text = (f"Mất nhịp sống {silent:.1f} s: tự gửi PAUSE THẤT BẠI ({res['ma_loi']}). "
                     "Xe có thể vẫn chạy – dùng công tắc pin.")

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import map_layers
+import tu_ne
 
 USER_DIR = Path.home() / "agv_maps"
 DEFAULT_MAP = Path(__file__).resolve().parent / "maps" / "default.json"
@@ -202,6 +203,27 @@ def save_obstacles(map_file: str, hinh: List[Dict[str, Any]], ver: int) -> None:
     os.replace(tam, p)
 
 
+# ---------------------------------------------------------------- tự né (Pi 2.8.0): một tệp cho mỗi bản đồ
+def _ne_file(map_file: str) -> Path:
+    return USER_DIR / "tu_ne" / (Path(map_file).stem + ".json")
+
+
+def load_ne(map_file: str) -> Dict[str, Any]:
+    """{"bat", "cho_s"}; chưa có / hỏng -> tắt."""
+    try:
+        return tu_ne.cau_hinh(json.loads(_ne_file(map_file).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return tu_ne.cau_hinh()
+
+
+def save_ne(map_file: str, cfg: Dict[str, Any]) -> None:
+    p = _ne_file(map_file)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tam = p.with_suffix(".tam")
+    tam.write_text(json.dumps(tu_ne.cau_hinh(cfg)) + "\n", encoding="utf-8")
+    os.replace(tam, p)
+
+
 def _mo_phong(d: Dict[str, Any], ma_esp: Optional[str] = None) -> bool:
     """Bản đồ CHỈ MÔ PHỎNG: diện tích chạy khác khung firmware nên xe không chạy thật với nó.
 
@@ -280,6 +302,7 @@ def delete_map(filename: str) -> bool:
             dat_dang_dung("default.json")
         p.unlink()
         _obstacle_file(p.name).unlink(missing_ok=True)
+        _ne_file(p.name).unlink(missing_ok=True)
         return True
     return False
 
@@ -298,6 +321,7 @@ def clone_map(src_file: str, new_name: Optional[str] = None) -> Optional[str]:
         save_obstacles(Path(path).name, ob["hinh"], 1)
     else:
         _obstacle_file(Path(path).name).unlink(missing_ok=True)
+    save_ne(Path(path).name, load_ne(src_file))
     return path
 
 
@@ -334,4 +358,5 @@ def new_empty_map(name: str, bounds: Dict[str, int]) -> str:
     _ensure_dir()
     tep = tep_trong(name)
     _obstacle_file(tep).unlink(missing_ok=True)                       # bản đồ mới: không thừa hình cũ
+    _ne_file(tep).unlink(missing_ok=True)
     return save_map(data, tep)
