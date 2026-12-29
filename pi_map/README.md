@@ -114,7 +114,7 @@ một kết nối, một khung, chờ ACK / NAK đúng `seq` tối đa 1 s, **kh
 
 > **`STOP` trên web không phải dừng khẩn cấp – dừng khẩn cấp là công tắc pin.**
 
-- **5 lệnh:** `GOTO`, `GO`, `PAUSE`, `STOP`, `TURN` (1.5.0, chỉ lộ trình gửi, không có API / nút riêng). `GOTO` chỉ nhận 54 ô `i 1..9, j 1..6`, gửi tâm ô
+- **5 lệnh:** `GOTO`, `GO`, `PAUSE`, `STOP`, `TURN` (1.5.0, lộ trình gửi; từ 28/12/2026 thêm nút "Xoay" ở danh sách mốc, `/api/ctl/xoay {goc}` độ nguyên ±180, khác 0). `GOTO` chỉ nhận 54 ô `i 1..9, j 1..6`, gửi tâm ô
   (`x = −1510 + 250·i + 125`, `y = −1000 + 250·j + 125`). **`GOTO` được ACK là xe chạy ngay**, không cần `GO`.
 - **API** (`POST`, thân JSON, trường `cid` = mã trình duyệt): `/api/ctl/goto {i, j}`, `/api/ctl/go`, `/api/ctl/pause`,
   `/api/ctl/stop`, `/api/ctl/heartbeat`. Trả `{ok, ma_loi, info}`. Chỉ nhận từ `127.0.0.1` và `100.64.0.0/10`
@@ -719,7 +719,7 @@ lúc … chưa lưu" [Khôi phục] [Bỏ] – **trước** bước tự mở b�
 
 Máy chủ giữ một **mã phiên** cho (mã ROOM trong xe, bản đồ đang dùng) – `xac_nhan.py`. Đổi bản đồ (tự hay tay, kể
 cả "Cập nhật map" lại cùng bản), đổi mã ROOM hoặc khởi động lại pi_map sinh phiên mới. Lệnh chạy đầu tiên của phiên
-(`GOTO` / Đi ngay, "Chạy mốc hiện tại" = `GO`, lộ trình / LOOP TOUR – `TURN` chỉ do lộ trình gửi) bị từ chối
+(`GOTO` / Đi ngay, "Chạy mốc hiện tại" = `GO`, lộ trình / LOOP TOUR, nút "Xoay") bị từ chối
 `CHUA_XN`; trang hỏi "Map: <tên> · <n> tag / Xe: phòng <tên> / Xe đang ở đúng phòng này?" [Đúng, chạy] [Huỷ] – chỉ
 nói về bản đồ đang dùng, số tag lấy từ tệp bản đồ (thêm dòng vàng khi ID trong `apriltag.yaml` khác). Trang đang xem
 bản đồ khác thì hiện thanh "Đang xem A, xe đang dùng B" + "Về map đang dùng" và khoá lệnh chạy ở trang đó. Xác nhận

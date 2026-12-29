@@ -485,7 +485,7 @@
           <div class="group" id="ctl-nhom-dau">
             <h3>Lệnh điều khiển</h3>
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
-              <p>Web chỉ gửi GOTO, GO, PAUSE, STOP (lộ trình có Xoay hoặc quét tag: thêm TURN; nút SCAN / TAGOK: SCAN START / SCAN STOP; ô POSE và Tốc độ: dòng chữ pose, v), chỉ khi bấm nút, chỉ từ 127.0.0.1 hoặc Tailscale (100.x). Đang canh nhịp sống: mất > 3 s khi RUN thì tự PAUSE.</p>
+              <p>Web chỉ gửi GOTO, GO, PAUSE, STOP (nút Xoay, lộ trình có góc xoay hoặc quét tag: thêm TURN; nút SCAN / TAGOK: SCAN START / SCAN STOP; ô POSE và Tốc độ: dòng chữ pose, v), chỉ khi bấm nút, chỉ từ 127.0.0.1 hoặc Tailscale (100.x). Đang canh nhịp sống: mất > 3 s khi RUN thì tự PAUSE.</p>
               <p><b>Quyền điều khiển</b>: một thời điểm chỉ một tab được ra lệnh / sửa (thanh trên cùng). Máy khác chỉ xem; PAUSE và STOP dưới bản đồ thì máy nào cũng bấm được. Đóng tab là nhả quyền sau 3 s.</p>
               <p><b>Mở khoá / Khoá lại</b> là khoá lệnh của web. Đỏ "Mở khoá": web đã khoá, bấm chỉ mở khoá. Xanh "Khoá lại": xe được nhận lệnh, bấm để gửi STOP và khoá. Lệnh gõ terminal vẫn tới xe. STOP trên web không phải dừng khẩn cấp.</p>
               <p><b>PAUSE</b> (cặp nút cố định dưới bản đồ, luôn hiện): tạm dừng xe tại chỗ; lộ trình giữ nguyên, "Chạy mốc hiện tại" để đi tiếp. Đã STOP / huỷ: POSE rồi bấm nút đó.</p>
@@ -588,13 +588,15 @@
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
               <p>Bật "MỐC" rồi bấm ô để thêm mốc – chưa gửi gì tới xe. Lộ trình lưu trên Pi.</p>
               <p>Xe đang chạy, hoặc lộ trình đang chạy dở (kể cả lúc PAUSE): danh sách mốc bị khoá – "Xoá hết",
-                "Xoá", MỐC, ô "Xoay", "Chạy từ mốc đầu", "Đi ngay" và POSE đều mờ. PAUSE, STOP và "Huỷ lộ trình"
+                "Xoá", MỐC, nút "Xoay" và ô góc, "Chạy từ mốc đầu", "Đi ngay" và POSE đều mờ. PAUSE, STOP và "Huỷ lộ trình"
                 vẫn dùng được; đang PAUSE thì POSE và "Chạy mốc hiện tại" cũng còn dùng được để đi tiếp.</p>
-              <p>"Xoay": tới mốc rồi quay thêm số độ này (+ = ngược chiều kim đồng hồ, −180…180; 0 = không quay). Chỉ áp dụng khi "Chạy lộ trình", không áp dụng cho "Đi ngay".</p>
+              <p><b>Nút "Xoay"</b>: xe quay tại chỗ ngay theo góc trong ô bên cạnh, tính từ hướng hiện tại, không cần đứng ở mốc đó. Có hỏi lại trước khi quay. PAUSE / STOP dừng được khi đang quay.</p>
+              <p><b>Ô góc</b> (độ, + = ngược chiều kim đồng hồ, −180…180): khi "Chạy lộ trình", tới mốc rồi quay thêm góc này; 0 = không quay. Không áp dụng cho "Đi ngay".</p>
             </details>
             <p id="ctl-moc-goi" class="mut small mot-dong">Bật MỐC rồi bấm ô để thêm</p>
             <p id="ctl-ban" class="mut small mot-dong" data-so="1" hidden></p>
             <ul id="ctl-list"></ul>
+            <p id="ctl-xoay-ly" class="mut small mot-dong" hidden></p>
             <div class="btns">
               <p id="ctl-khung" class="err small" hidden>Khung tuỳ chỉnh: chỉ mô phỏng</p>
               <div class="ctl-doi ctl-chay"><button type="button" id="ctl-run" disabled>Chạy từ mốc đầu</button>

@@ -1,5 +1,5 @@
 "use strict";
-// ===== Thẻ "Điều khiển" (Pha 2): GOTO / GO / PAUSE / STOP; ô "Xoay" -> máy chủ gửi TURN trong lộ trình =====
+// ===== Thẻ "Điều khiển" (Pha 2): GOTO / GO / PAUSE / STOP; ô góc -> máy chủ gửi TURN trong lộ trình, nút "Xoay" -> TURN ngay =====
 // Mỗi lệnh chỉ đi khi người dùng bấm nút; không tự gửi lại. Vùng chọn đích lấy từ máy chủ (live.ctl.o).
 // Nút "Mở khoá" / "Khoá lại" (#ctl-stop) = KHOÁ LỆNH CỦA WEB, trạng thái do máy chủ giữ (live.ctl.khoa), mọi trình duyệt thấy chung:
 //   LAM "Khoá lại" = web đang cho ra lệnh; bấm -> gửi STOP; ESP ACK thì máy chủ khoá (không ACK: vẫn mở, bấm lại)
@@ -70,6 +70,7 @@ function ctlMapKhacVe() {
 // KHÔNG áp cho PAUSE / STOP / "Huỷ lộ trình", và không áp cho POSE / "Chạy mốc hiện tại"
 // (hai thứ đó theo luật riêng của ctlPoseWhy / ctlTiepWhy).
 function ctlBanWhy() {
+    if (ctlRunning() && ctlRoute && ctlRoute.chay && ctlRoute.quay) return ctlPaused ? "Đang dừng dở lúc xoay" : "Xe đang xoay tại chỗ";
     if (ctlRunning()) return ctlPaused ? "Lộ trình đang dừng dở" : "Lộ trình đang chạy";
     const m = ctlSta && ctlSta.mode;
     // PAUSE mà máy chủ không còn lộ trình nào (đã "Huỷ lộ trình"): cho chỉnh lại danh sách
@@ -207,6 +208,7 @@ let ctlList = [];            // mốc [{i, j[, xoay]}, ...] theo thứ tự tạ
 let ctlListVer = 0, ctlPending = 0, ctlQueue = Promise.resolve();
 let ctlRoute = null;         // trạng thái lộ trình của MÁY CHỦ (live.ctl.lo_trinh)
 let ctlRouteSent = false;    // đang chờ máy chủ trả lời "Chạy lộ trình"
+let ctlXoaySent = false;     // đang chờ máy chủ trả lời nút "Xoay"
 let ctlChoXn = 0;            // số hộp hỏi phòng đang treo
 let ctlEdited = 0;           // id lộ trình đã bị sửa danh sách sau đó (thôi đánh dấu "đã tới")
 let ctlSeen = null;          // số thứ tự trả lời GOTO chặng đã ghi vào nhật ký
@@ -615,7 +617,7 @@ function ctlRender() {
         st = !ctlInfo.bat ? "Điều khiển TẮT (giả lập)" : !ctlInfo.duoc_phep ? "Máy này chỉ được XEM" : "Điều khiển BẬT";
         day = !ctlInfo.bat ? "Điều khiển TẮT (chế độ giả lập): không gửi gì tới ESP."
             : !ctlInfo.duoc_phep ? "Máy này chỉ được XEM. Điều khiển chỉ từ 127.0.0.1 hoặc Tailscale (100.x)."
-            : "Điều khiển BẬT: gửi được GOTO, GO, PAUSE, STOP (lộ trình có Xoay hoặc quét tag: thêm TURN)."
+            : "Điều khiển BẬT: gửi được GOTO, GO, PAUSE, STOP (nút Xoay, lộ trình có góc xoay hoặc quét tag: thêm TURN)."
               + (ctlInfo.theo_doi ? " Đang canh nhịp sống (mất > 3 s khi RUN thì tự PAUSE)." : "");
     }
     $("ctl-st").textContent = st;
@@ -644,7 +646,7 @@ function ctlRender() {
     $("ctl-ban").hidden = !ban;
     $("ctl-moc-goi").hidden = !!ban;                              // hai câu dùng chung một dòng
     $("ctl-ban").textContent = $("ctl-ban").title = ban
-        ? "Đang chạy – khoá chỉnh lộ trình (PAUSE/STOP/Huỷ vẫn dùng được)" : "";
+        ? (ctlRoute && ctlRoute.chay && ctlRoute.quay ? "Đang xoay" : "Đang chạy") + " – khoá chỉnh lộ trình (PAUSE/STOP/Huỷ vẫn dùng được)" : "";
     $("ctl-pick").disabled = !ready || ctlLocked || !!ban;
     $("ctl-pick").title = ban ? `Khoá: ${ban}` : "Bật rồi bấm ô để thêm mốc";
     $("noi-pause").disabled = !ready;
@@ -656,6 +658,9 @@ function ctlRender() {
     $("ctl-run-ly").textContent = $("ctl-run-ly").title = run || "Sẵn sàng";
     $("ctl-khung").hidden = !ctlChiMoPhong();
     if (ctlChiMoPhong()) $("ctl-khung").textContent = ctlChiMoLy();
+    const xoay = ctlXoayWhy();
+    $("ctl-xoay-ly").hidden = !ctlList.length;
+    $("ctl-xoay-ly").textContent = $("ctl-xoay-ly").title = "Nút Xoay: " + (xoay ? "khoá, " + xoay : "quay tại chỗ ngay theo góc");
     $("ctl-clear").disabled = !ready || !!ban || !ctlList.length;
     $("ctl-clear").title = ban ? `Khoá: ${ban}` : "";
     $("ctl-cancel").hidden = !ctlRunning();
@@ -674,7 +679,70 @@ function ctlListKey() {
     const ready = ctlReady();
     return JSON.stringify([ctlList, ctlProgress(), ctlRunning(), ctlBanWhy(), ready, ready && !ctlLocked, !!ctlInfo,
                            ctlPlan && ctlPlan.o, ctlPlan && ctlPlan.moc_chan, ctlInfo && ctlInfo.o, ctlPaused, ctlRoute && ctlRoute.ngay, ctlInfo && ctlInfo.can_pose,
-                           !!ctlXemKhac()]);
+                           !!ctlXemKhac(), ctlXoayWhy()]);
+}
+
+// ----- nút "Xoay": hỏi lại rồi quay tại chỗ theo góc trong ô (máy chủ gửi TURN) -----
+// vì sao cả cột nút bị khoá ("" = được), cùng điều kiện với "Đi ngay"; xe phải IDLE / DONE
+function ctlXoayWhy() {
+    if (ctlMayWhy()) return ctlMayWhy();
+    if (Date.now() - ctlLiveT > CTL_LIVE_CU_MS) return "mất kết nối máy chủ";
+    if (ctlXemKhac()) return "đang xem map khác";
+    if (ctlBanWhy()) return ctlBanLy();
+    if (ctlXoaySent) return "đang gửi lệnh";
+    if (ctlLocked) return "bấm Mở khoá";
+    if (ctlChiMoPhong()) return ctlChiMoLy();
+    if (!ctlSta) return "mất liên kết ESP";
+    if (["IDLE", "DONE"].indexOf(ctlSta.mode) < 0) return `xe đang ${ctlSta.mode}`;
+    return ctlInfo.theo_doi ? "chờ xong lệnh trước" : "";
+}
+
+// góc trong ô không quay được: vì sao ("" = được)
+function ctlGocWhy(text) {
+    const t = String(text).trim(), x = Number(t);
+    if (t === "") return "chưa nhập góc";
+    if (!Number.isInteger(x) || Math.abs(x) > CTL_XOAY_MAX) return `góc phải nguyên, ±${CTL_XOAY_MAX}`;
+    return x ? "" : "góc 0";
+}
+
+// nút + dòng chữ của một mốc theo góc ĐANG gõ (chưa cần rời ô)
+function ctlXoayVe(nut, canh, c, text) {
+    const goc = ctlGocWhy(text), why = ctlXoayWhy() || goc, dau = ctlCanhMoc(c);
+    nut.disabled = !!why;
+    nut.title = why ? "Khoá: " + why : `Quay tại chỗ ngay ${ctlGoc(Number(text))} (+ = ngược chiều kim đồng hồ)`;
+    const t = [dau, goc ? "Nút Xoay khoá: " + goc : ""].filter(x => x).join(" ");
+    canh.classList.toggle("nhe", !dau);
+    if (canh.textContent !== t) canh.textContent = canh.title = t;
+}
+
+function ctlXoayNgay(k, text) {
+    if (ctlXoayWhy() || ctlGocWhy(text) || !ctlList[k]) return;
+    const goc = Number(text);
+    ctlPickSet(false);
+    // lưu góc vào danh sách TRƯỚC khi hỏi: ô góc mất focus lúc hộp đang mở (điện thoại đóng ngăn kéo) mà góc còn mới thì ctlSetTurn đóng luôn hộp
+    ctlSetTurn(k, text);
+    ctlAsk(`Xe quay tại chỗ ${ctlGoc(goc)} (${goc > 0 ? "ngược" : "cùng"} chiều kim đồng hồ) từ hướng đang đứng?`,
+        "Quay", "duoi", () => ctlXoayGui(goc));
+    ctlRender();
+    ctlDraw();
+}
+
+async function ctlXoayGui(goc) {
+    const why = ctlXoayWhy();                    // trạng thái xe có thể đã đổi trong lúc hỏi
+    if (why) {
+        $("ctl-msg").textContent = "Không quay: " + why;
+        ctlDraw();
+        return;
+    }
+    ctlXoaySent = true;                          // bấm hai lần không gửi hai lệnh
+    ctlRender();
+    await ctlQueue;                              // góc vừa sửa lưu xong đã: lúc xe quay danh sách bị khoá
+    const j = await ctlPost("xoay", { goc });
+    ctlXoaySent = false;
+    if (j.lo_trinh) ctlRouteUpdate(j.lo_trinh);  // gồm cả trả lời TURN của ESP
+    else ctlLog(`Xoay ${ctlGoc(goc)}`, j);
+    ctlRender();
+    ctlDraw();
 }
 
 // trả về false nếu không đặt được (giá trị sai / đang chạy)
@@ -727,17 +795,18 @@ function ctlRenderList() {
             t.appendChild(chu);
         }
         li.appendChild(t);
-        const nhan = document.createElement("label");
+        const nhan = document.createElement("span");
         nhan.className = "ctl-xoay";
-        nhan.title = "Tới mốc rồi quay thêm góc này (+ = ngược chiều kim đồng hồ), tính từ hướng xe lúc tới. 0 = không quay.";
-        const chu = document.createElement("span");
-        chu.textContent = "Xoay";
+        const nut = document.createElement("button");
+        nut.type = "button"; nut.textContent = "Xoay";
         const goc = document.createElement("input");
         goc.type = "number"; goc.min = String(-CTL_XOAY_MAX); goc.max = String(CTL_XOAY_MAX); goc.step = "1";
         goc.value = String(c.xoay || 0);
         goc.disabled = !!ban || !ready;
-        if (ban) nhan.title = `Khoá: ${ban}`;
-        nhan.appendChild(chu);
+        goc.title = ban ? `Khoá: ${ban}`
+            : "Góc (độ, + = ngược chiều kim đồng hồ). Chạy lộ trình: tới mốc rồi quay thêm góc này, 0 = không quay.";
+        if (goc.setAttribute) goc.setAttribute("aria-label", `Góc xoay mốc ${ctlNhan(k)} (độ)`);
+        nhan.appendChild(nut);
         nhan.appendChild(goc);
         li.appendChild(nhan);
         if (!run) {
@@ -745,7 +814,7 @@ function ctlRenderList() {
             b.type = "button"; b.textContent = "Đi ngay"; b.disabled = !di || ctlNgoai(c);
             b.addEventListener("click", () => ctlGoNow(k));
             li.appendChild(b);
-        } else if (ctlPaused && ctlRoute && ctlRoute.ngay && ctlCung(ctlRoute.diem[0], c)) {
+        } else if (ctlPaused && ctlRoute && ctlRoute.ngay && !ctlRoute.quay && ctlCung(ctlRoute.diem[0], c)) {
             const b = document.createElement("button");              // "Đi ngay" đang PAUSE: bấm là chạy tiếp
             b.type = "button"; b.textContent = "Đi ngay"; b.disabled = !!ctlTiepWhy();
             b.title = ctlTiepWhy();
@@ -759,7 +828,7 @@ function ctlRenderList() {
         li.appendChild(x);
         const canh = document.createElement("small");
         canh.className = "ctl-canh";
-        canh.textContent = canh.title = ctlCanhMoc(c);
+        ctlXoayVe(nut, canh, c, goc.value);
         li.appendChild(canh);
         const tt = document.createElement("em");
         tt.className = "ctl-tt";
@@ -773,9 +842,13 @@ function ctlRenderList() {
             g.addEventListener("click", () => ctlGoChan(k));
             li.appendChild(g);
         }
+        nut.addEventListener("click", () => ctlXoayNgay(k, goc.value));
+        goc.addEventListener("input", () => ctlXoayVe(nut, canh, ctlList[k] || c, goc.value));
         goc.addEventListener("change", () => {
-            if (!ctlSetTurn(k, goc.value)) { goc.value = String(ctlList[k] && ctlList[k].xoay || 0); return; }
-            canh.textContent = canh.title = ctlCanhMoc(ctlList[k]);
+            const dat = ctlSetTurn(k, goc.value);
+            if (!dat) goc.value = String(ctlList[k] && ctlList[k].xoay || 0);
+            ctlXoayVe(nut, canh, ctlList[k] || c, goc.value);
+            if (!dat) return;
             ctlListSig = ctlListKey();           // không dựng lại: giữ con trỏ trong ô đang bấm mũi tên
         });
         ul.appendChild(li);
@@ -786,6 +859,10 @@ function ctlRouteText() {
     const r = ctlRoute;
     if (!r || !r.id) return "";
     const ds = (a, b) => r.diem.slice(a, b).map((c, k) => ctlNhan(a + k)).join(", ") || "không có";
+    if (r.quay) {
+        return r.chay ? (r.tam_dung ? "TẠM DỪNG (xe PAUSE) – bấm “Chạy mốc hiện tại” để quay nốt. " : "") + `Đang xoay tại chỗ ${ctlGoc(r.quay)}.`
+            : r.xong ? `Xoay tại chỗ ${ctlGoc(r.quay)}: đã xong.` : `Xoay tại chỗ ĐÃ HUỶ: ${r.ly_do}.`;
+    }
     if (r.ngay) {
         const c = r.diem[0];
         return r.chay ? (r.tam_dung ? "TẠM DỪNG (xe PAUSE) – bấm “Chạy mốc hiện tại” để đi tiếp. " : "") + `Đi ngay (né chướng ngại): tới ô (${c.i}, ${c.j}).`

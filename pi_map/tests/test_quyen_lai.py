@@ -354,7 +354,7 @@ class TestKiemQuyen(Base):
 
     def test_cac_lenh_nguoi_dung_neu_deu_nam_trong_bang(self):
         co = {(m, r.rule) for r in webapp.app.url_map.iter_rules() for m in r.methods}
-        for m, u in (("POST", "/api/ctl/goto"), ("POST", "/api/ctl/tiep"), ("POST", "/api/ctl/unlock"),
+        for m, u in (("POST", "/api/ctl/goto"), ("POST", "/api/ctl/xoay"), ("POST", "/api/ctl/tiep"), ("POST", "/api/ctl/unlock"),
                      ("POST", "/api/ctl/route"), ("POST", "/api/ctl/route_cancel"), ("PUT", "/api/ctl/points"),
                      ("DELETE", "/api/ctl/points"), ("POST", "/api/ctl/pose"), ("POST", "/api/ctl/xac_nhan"),
                      ("POST", "/api/map"), ("POST", "/api/obstacles/<name>"), ("POST", "/api/tags/batch"),

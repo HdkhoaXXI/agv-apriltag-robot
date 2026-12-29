@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """ĐƯỜNG GHI DUY NHẤT của pi_map tới ``~/agv_link/esp.sock`` (Pha 2, người dùng duyệt 2026-12-03).
 
-- Chỉ 7 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, chỉ lộ trình dùng) và ``SCAN`` (bản 2.3.0, người dùng
+- Chỉ 7 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, lộ trình và nút "Xoay" dùng) và ``SCAN`` (bản 2.3.0, người dùng
   yêu cầu 2026-12-18: CHỈ ``SCAN START`` / ``SCAN STOP``, chỉ do nút SCAN / TAGOK gửi; chỉ firmware QUÉT TAG hiểu, firmware thường
   trả NAK UNK). Tên khác (hoặc tham số sai) bị từ chối NGAY trong module: không nối socket, không ghi byte nào.
 - ``EXIT`` (thử nghiệm, người dùng duyệt 2026-12-26): không tham số, chỉ do nút "Ra khỏi biên" gửi sau hộp xác nhận; chỉ firmware

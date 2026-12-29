@@ -1212,6 +1212,196 @@ class TestXoay(CsvBase):
             self.assertIsNone(ctl_lotrinh.moc({"i": 6, "j": 4, "xoay": x}, cc), x)
 
 
+class TestXoayNgay(TestXoay.__bases__[0]):
+    """Nút "Xoay" (28/12/2026): một TURN ngay tại chỗ, không GOTO, không CSV, xong là hết lượt."""
+    turns, turn_done = TestXoay.turns, TestXoay.turn_done
+
+    def dung(self, mode="IDLE"):
+        self.t += 0.5
+        self.sta(mode)
+
+    def xoay(self, goc=90, mode="IDLE"):
+        self.dung(mode)
+        return self.route.xoay_ngay("w1", goc)
+
+    def quay(self, goc=90):
+        self.assertTrue(self.xoay(goc)["ok"])
+        self.run_leg()
+
+    def test_gui_dung_mot_turn_xong_la_het_luot(self):
+        for goc, mr, mode in ((90, 1571, "IDLE"), (-180, -3142, "DONE")):
+            res = self.xoay(goc, mode)
+            self.assertTrue(res["ok"])
+            s = res["lo_trinh"]
+            self.assertEqual((s["quay"], s["xoay"], s["chay"], s["diem"], s["ngay"]), (goc, goc, True, [], True))
+            self.run_leg()
+            self.turn_done(mr, mr - 17)
+            s = self.snap()
+            self.assertEqual((s["chay"], s["xong"], s["ly_do"], self.turns()[-1]), (False, True, "", mr))
+        self.assertEqual((self.link.names(), self.files()), (["TURN", "TURN"], []))
+        self.assertEqual(self.notes()[-2:], ["Xoay tại chỗ -180°: bắt đầu", "Xoay tại chỗ -180°: XONG, quay thực -181.0°"])
+        self.assertEqual(self.snap()["log"][-1]["ten"], "TURN -180°")
+
+    def test_khong_cho_pose_khong_quet_tag(self):
+        self.route._cho = {"t_max_ms": 2000}                   # còn lại từ lượt lộ trình trước
+        self.route._quet_tag = mock.Mock()
+        self.quay()
+        self.turn_done(1571, 1571)
+        self.assertEqual((self.snap()["chay"], self.link.names()), (False, ["TURN"]))
+        self.route._quet_tag.assert_not_called()
+
+    def test_dieu_kien_tu_choi_khong_gui_byte_nao(self):
+        for goc in (0, 181, -181, 1.5, "90", None, True):
+            self.assertEqual(self.xoay(goc)["ma_loi"], "RANGE", goc)
+        for mode in ("RUN", "PAUSE", "FAULT", "READY"):
+            self.assertEqual(self.xoay(90, mode)["ma_loi"], "STATE", mode)
+        self.dung()
+        self.t += ctl_watch.STA_FRESH_S + 0.5                  # mất liên kết: $STA cũ
+        self.assertEqual(self.route.xoay_ngay("w1", 90)["ma_loi"], "STATE")
+        self.watch.khoa = True
+        self.assertEqual(self.xoay()["ma_loi"], "KHOA")
+        self.watch.khoa = False
+        with mock.patch.object(self.route, "chi_mo_phong", return_value="khung khác"):
+            self.assertEqual(self.xoay()["ma_loi"], "CHAN")
+        self.assertEqual((self.link.names(), self.snap()["id"]), ([], 0))
+
+    def test_dang_co_lo_trinh_hoac_lenh_chua_xong_thi_tu_choi(self):
+        self.go()
+        self.assertEqual(self.xoay(90, "DONE")["ma_loi"], "LO_TRINH")
+        self.assertTrue(self.snap()["chay"])                   # lộ trình không bị đụng tới
+        self.route.cancel("x")
+        self.sta("DONE")
+        self.assertTrue(self.route.command("GOTO", "w1", *XY[A])["ok"])
+        self.assertEqual(self.route.xoay_ngay("w1", 90)["ma_loi"], "STATE")      # GOTO vừa ACK, chưa thấy RUN
+        self.assertEqual(self.turns(), [])
+
+    def test_dang_xoay_thi_khong_nhan_lenh_chay_khac(self):
+        self.quay()
+        self.assertEqual(self.xoay(45, "RUN")["ma_loi"], "LO_TRINH")
+        self.assertEqual(self.go()["ma_loi"], "LO_TRINH")
+        self.assertEqual(self.route.command("GOTO", "w1", *XY[A])["ma_loi"], "LO_TRINH")
+        self.assertEqual(self.link.names(), ["TURN"])
+
+    def test_nak_va_khong_ack_thi_huy(self):
+        for ma in ("WALL", "STATE", "NOLOC", "BUMP", "BATT"):
+            self.link.nak = {"TURN": ma}
+            res = self.xoay()
+            self.assertEqual((res["ok"], res["ma_loi"], res["lo_trinh"]["chay"]), (False, ma, False))
+            self.assertEqual(self.snap()["ly_do"], f"TURN bị NAK {ma}")
+        self.assertEqual(self.notes()[-1], "Xoay tại chỗ HUỶ: TURN bị NAK BATT")
+        self.link.nak, self.link.mute = {}, True
+        self.assertEqual(self.xoay()["ma_loi"], "TIMEOUT")
+        self.assertIn("CÓ THỂ đang quay", self.snap()["ly_do"])
+        self.assertEqual(len(self.turns()), 6)                 # không tự gửi lại
+
+    def test_pause_go_quay_not(self):
+        self.quay()
+        self.assertTrue(self.route.command("PAUSE", "w1")["ok"])
+        self.frame("EVT", 3000, "PAUSE", "USER", 0)
+        for _ in range(int(ctl_lotrinh.TURN_TIMEOUT_S / 0.5) * 2):       # lúc PAUSE không tính hạn
+            self.sta("PAUSE")
+            self.step()
+        self.assertEqual((self.snap()["chay"], self.snap()["tam_dung"]), (True, True))
+        self.assertIn("Xoay tại chỗ TẠM DỪNG: ESP PAUSE vì USER", self.notes())
+        self.assertTrue(self.route.chay_tiep("w1")["ok"])
+        self.run_leg()
+        self.turn_done(1571, 1571)
+        self.assertTrue(self.snap()["xong"])
+        self.assertEqual(self.link.names(), ["TURN", "PAUSE", "GO"])
+
+    def test_stop_va_huy(self):
+        self.quay()
+        self.assertTrue(self.route.command("STOP", "w1")["ok"])
+        self.assertEqual((self.snap()["chay"], self.watch.khoa), (False, True))
+        self.assertIn("Xoay tại chỗ HUỶ: người dùng bấm STOP", self.notes())
+        self.watch.khoa = False
+        self.step()
+        self.quay()
+        self.assertTrue(self.route.user_cancel("w1")[0])
+        self.assertEqual(self.link.names(), ["TURN", "STOP", "TURN", "PAUSE"])
+
+    def test_qua_han_va_timeout_cua_esp(self):
+        self.quay()
+        for _ in range(int(ctl_lotrinh.TURN_TIMEOUT_S / 0.5) + 2):
+            self.sta("RUN")
+            self.step()
+        self.assertIn("TURN hết giờ", self.snap()["ly_do"])
+        self.sta("DONE")
+        self.frame("EVT", 2000, "TURN_DONE", 1571, 1571, 0)
+        for _ in range(6):
+            self.dung("DONE")
+            self.step()
+        self.quay()
+        self.t += 0.5
+        self.frame("EVT", 3000, "PAUSE", "TIMEOUT", 0)
+        self.sta("PAUSE")
+        self.step()
+        self.assertIn("ESP PAUSE vì TIMEOUT", self.snap()["ly_do"])
+
+    def test_mat_nhip_song_huy_va_pause_mot_lan(self):
+        self.quay()
+        for _ in range(12):
+            self.sta("RUN")
+            self.step(hb=False)
+        self.assertIn("mất nhịp sống", self.snap()["ly_do"])
+        self.assertEqual(self.link.names(), ["TURN", "PAUSE"])
+
+    def test_turn_done_khong_khop_va_esp_khoi_dong_lai(self):
+        self.quay()
+        self.turn_done(-1571, -1571)
+        self.assertIn("không khớp lệnh", self.snap()["ly_do"])
+
+    def test_giu_danh_sach_va_tien_do_lo_trinh_dung_do(self):
+        self.go()
+        self.run_leg()
+        self.arrive(A)
+        self.route.cancel("x")
+        ds, td = self.route.points()["diem"], self.route.tien_do_info()
+        self.assertEqual(td["k"], 1)
+        for _ in range(6):
+            self.dung("DONE")
+            self.step()
+        self.quay()
+        self.route.xem_truoc("default")                        # đang quay: trang vẫn hỏi đường dự kiến
+        self.turn_done(1571, 1571)
+        self.assertEqual((self.route.points()["diem"], self.route.tien_do_info()["k"]), (ds, 1))
+
+
+class TestApiXoayNgay(TestApiLoTrinh):
+    test_kiem_diem = test_ip_la_403_va_khong_gui = test_chay_huy_gui_pause_va_trang_thai_trong_live = None
+    test_stop_qua_api_huy_lo_trinh = None
+
+    def xoay(self, goc=90, **kw):
+        self.t += 0.5
+        self.sta("IDLE")
+        return self.post("xoay", {"cid": "w1", "goc": goc}, **kw)
+
+    def test_quay_roi_stop(self):
+        r = self.xoay()
+        j = r.get_json()
+        self.assertEqual((r.status_code, j["ok"], j["lo_trinh"]["quay"]), (200, True, 90))
+        self.assertEqual(webapp.ctl_info(True)["lo_trinh"]["quay"], 90)
+        self.assertNotIn("lt_dung", self.post("stop", {"cid": "w1"}).get_json())      # không nói "đã dừng lộ trình"
+        self.assertFalse(self.route.active())
+        self.assertEqual(self.link.names(), ["TURN", "STOP"])
+
+    def test_goc_sai_ip_la_khong_quyen_web_khoa(self):
+        for goc in (0, None, 181, -181, "90", 1.5, True):
+            self.assertEqual(self.xoay(goc).status_code, 400, goc)
+        self.assertEqual(self.xoay(ip="192.168.1.5").status_code, 403)
+        self.watch.khoa = True
+        self.assertEqual(self.xoay().get_json()["ma_loi"], "KHOA")
+        self.watch.khoa = False
+        self.c.environ_base["HTTP_X_AGV_CID"] = "w2"
+        self.assertEqual(self.post("xoay", {"cid": "w2", "goc": 90}).status_code, 423)
+        self.zero_bytes()
+
+    def test_cung_hang_rao_voi_di_ngay(self):
+        for bang in (webapp.DAT_CHU, webapp.SCAN_CHAN_FW):
+            self.assertIn("/api/ctl/goto", bang)
+            self.assertIn("/api/ctl/xoay", bang)
+
+
 class TestApiXoay(StoreBase):
     def put(self, body, ip="127.0.0.1"):
         return quyen_thu.may().open("/api/ctl/points", method="PUT", json=body,

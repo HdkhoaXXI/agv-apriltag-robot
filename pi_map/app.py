@@ -536,7 +536,7 @@ def api_live_clear_trail():
 
 
 # ---------------------------------------------------------------- điều khiển xe (Pha 2, duyệt 2026-12-03)
-# Đường ghi nằm trọn trong esp_ctl.py (5 lệnh; TURN chỉ do lộ trình gửi, không có API riêng). Chỉ nhận từ 127.0.0.1 và dải Tailscale 100.64.0.0/10.
+# Đường ghi nằm trọn trong esp_ctl.py (TURN do lộ trình và nút "Xoay" gửi). Chỉ nhận từ 127.0.0.1 và dải Tailscale 100.64.0.0/10.
 # Đòi thân JSON: trang web lạ mở trên máy trong tailnet không gửi được POST kiểu này sang đây.
 
 def ctl_ip_ok(addr):
@@ -789,7 +789,7 @@ def ctl_route(fn):
 # Một thời điểm chỉ MỘT tab được ra lệnh / sửa. Kiểm ở ĐÂY cho MỌI yêu cầu ghi dưới /api/ (mặc định là cần quyền);
 # chỉ các đường sau không cần. PAUSE / STOP: trình duyệt nào cũng bấm được. Terminal / Agvterm không đi qua web.
 KHONG_CAN_QUYEN = ("/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat")
-DAT_CHU = ("/api/ctl/thoat", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
+DAT_CHU = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
 
 
 def _ghi_quyen(cau, xau):
@@ -951,7 +951,7 @@ CHEDO_CHO_PHEP = ("/api/quyen/", "/api/quet/", "/api/ctl/stop", "/api/ctl/unlock
                   "/api/live/trail", "/api/track")
 CHEDO_LY_DO = "Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét"
 # Firmware QUÉT còn trên xe (không ở SCAN): chặn các đường chạy lộ trình thường.
-SCAN_CHAN_FW = ("/api/ctl/thoat", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
+SCAN_CHAN_FW = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
 
 
 @app.before_request
@@ -1102,7 +1102,7 @@ def _xac_nhan_hoi(body):
 
 def _chua_xac_nhan(body):
     """Câu trả lời từ chối nếu phiên này chưa xác nhận phòng, ngược lại None. CHỈ cho lệnh CHẠY (GOTO, GO, lộ
-    trình; TURN chỉ do lộ trình gửi) – PAUSE / STOP không bao giờ gọi hàm này. Web đang khoá thì để luật khoá lo."""
+    trình; kể cả nút "Xoay") – PAUSE / STOP không bao giờ gọi hàm này. Web đang khoá thì để luật khoá lo."""
     if CTL.khoa:
         return None
     _, da, xn = _xac_nhan_hoi(body)
@@ -1141,6 +1141,19 @@ def api_ctl_goto(body, cid):
     if snap["ngay"] and snap["chay"]:
         res["lo_trinh"] = snap
     return jsonify(res)
+
+
+@app.route("/api/ctl/xoay", methods=["POST"])
+@ctl_route
+def api_ctl_xoay(body, cid):
+    """Nút "Xoay" ở danh sách mốc: quay tại chỗ NGAY `goc` độ (TURN). Cùng hàng rào với "Đi ngay"; lỗi góc thì 400."""
+    why = _route().chi_mo_phong()
+    if why:
+        return _ctl_err("CHAN", why, 409)
+    goc = body.get("goc")
+    if type(goc) is not int or not goc or abs(goc) > ctl_lotrinh.XOAY_MAX:
+        return _ctl_err("RANGE", "góc phải là số nguyên khác 0, từ -180 đến 180", 400)
+    return _chua_xac_nhan(body) or jsonify(_route().xoay_ngay(cid, goc))
 
 
 @app.route("/api/ctl/thoat", methods=["POST"])

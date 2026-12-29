@@ -144,11 +144,11 @@ DS15 = """(function (chay) {
   const ul = document.getElementById('ctl-list');
   const giua = e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
   return JSON.stringify([...ul.children].map(li => {
-    const o = [...li.children].slice(0, 4), r = li.getBoundingClientRect();
+    const o = [...li.children].slice(innerWidth <= 480 ? 1 : 0, 4), r = li.getBoundingClientRect();
     return { cao: Math.round(r.height), tt: li.children[5].textContent,
              lech: Math.round(Math.max(...o.map(giua)) - Math.min(...o.map(giua))),
              tran: Math.round(Math.max(...o.map(e => e.getBoundingClientRect().right)) - r.right),
-             ten: Math.round(o[0].getBoundingClientRect().width) };
+             ten: Math.round(li.children[0].getBoundingClientRect().width) };
   }));
 })(CHAY_)"""
 
@@ -165,6 +165,53 @@ class TestDanhSachMoc(unittest.TestCase):
             co = {d["tt"] for d in dong}
             self.assertTrue({"đã tới", ""} <= co, (khoa, co))
             self.assertEqual("đang tới" in co, khoa[1] == "c1", (khoa, co))
+
+
+# nút "Xoay" (28/12/2026): thấy đủ chữ, bấm được bằng ngón tay, không đè ô góc / "Đi ngay"; lý do khoá là chữ hiện sẵn
+NUT_XOAY = """(function (goc) {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); setPanel('ctl', false);
+  ctlPlanPoll = () => {};
+  window.quyenLai = () => true;
+  const d = JSON.parse(JSON.stringify(live));
+  d.sta = Object.assign(d.sta || {}, { mode: 'IDLE', age_s: 0.1 });
+  d.ctl.lo_trinh = null; d.ctl.khoa = false; d.ctl.theo_doi = false;
+  d.ctl.bat = d.ctl.duoc_phep = true;
+  if (d.ctl.map_dung) d.ctl.map_dung.file = mapFile;
+  if (d.ctl.phong) d.ctl.phong.chi_mo_phong = '';
+  d.ctl.ds = { diem: [{ i: 5, j: 4, xoay: -180 }, { i: 5, j: 5 }, { i: 9, j: 6, xoay: 90 }], ver: Date.now() };
+  onLive(d);
+  document.getElementById('ctl-list').scrollIntoView();
+  const ra = [...document.querySelectorAll('#ctl-list li')].map(li => {
+    const [ten, cum, di] = li.children, nut = cum.children[0], o = cum.children[1], c = li.querySelector('.ctl-canh');
+    const a = nut.getBoundingClientRect(), b = o.getBoundingClientRect(), g = di.getBoundingClientRect(), t = ten.getBoundingClientRect();
+    const tren = document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2);
+    return { chu: nut.textContent, khoa: nut.disabled, cat: nut.scrollWidth > nut.clientWidth + 1, trung: tren === nut || nut.contains(tren),
+             de: a.right > b.left + 1 || b.right > g.left + 1 || (t.right > a.left + 1 && t.bottom > a.top + 1), rong: Math.round(a.width), cao: Math.round(a.height),
+             ten: Math.round(t.width), ten_cat: ten.scrollWidth > ten.clientWidth + 1, ly: c.textContent, ly_cat: c.scrollWidth > c.clientWidth + 1 };
+  });
+  return JSON.stringify({ ra, chung: document.getElementById('ctl-xoay-ly').textContent, loi: UiDo.kiem('#drawer') });
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestNutXoay(unittest.TestCase):
+    def test_nut_va_ly_do_360_den_1280(self):
+        buoc = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                     {"ten": gd, "js": NUT_XOAY, "cho_ms": 300, "anh": bocuc.anh("map_nut_xoay_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc, khung=[[360, 740], [390, 844], [430, 932], [480, 900], [1280, 800]])
+        for rong in (360, 390, 430, 480, 1280):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, dict, (rong, gd, d))
+                self.assertEqual((d["loi"], d["chung"]), ([], "Nút Xoay: quay tại chỗ ngay theo góc"), (rong, gd))
+                self.assertEqual([(r["chu"], r["khoa"], r["cat"], r["trung"], r["de"], r["ten_cat"]) for r in d["ra"]],
+                                 [("Xoay", k, False, True, False, False) for k in (False, True, False)], (rong, gd, d["ra"]))
+                self.assertEqual((d["ra"][1]["ly"], d["ra"][1]["ly_cat"]), ("Nút Xoay khoá: góc 0", False))
+                self.assertTrue(all(r["rong"] >= 40 and r["cao"] >= (40 if rong <= 480 else 24) for r in d["ra"]), (rong, d["ra"]))
 
 
 # mốc bị ô ToF chặn (2.8.0): tam giác cam + nút "Gỡ chặn"; đo ở dòng nhãn dài nhất, có cả cảnh báo và trạng thái

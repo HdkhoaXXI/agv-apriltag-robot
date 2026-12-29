@@ -69,6 +69,7 @@ class TestApi(lt.RouteBase):
         self.hoi("route", diem=M(A, B))
         self.hoi("route", diem=M(A, B, A), so_vong=0)
         self.hoi("tiep")
+        self.hoi("xoay", goc=90)
         self.zero_bytes()
         self.assertEqual(self.post("xac_nhan", phien=xn["phien"]).status_code, 200)
         self.assertTrue(self.post("goto", i=1, j=1).get_json()["ok"])     # "trình duyệt 2": không hỏi lại

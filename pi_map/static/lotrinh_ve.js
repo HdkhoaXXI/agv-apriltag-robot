@@ -498,7 +498,7 @@ const vtO = c => {
     return o && c ? [o.x0_mm + ((c.i !== undefined ? c.i : c[0]) + .5) * o.cell_mm,
                      o.y0_mm + ((c.j !== undefined ? c.j : c[1]) + .5) * o.cell_mm] : null;
 };
-const vtChay = () => (typeof ctlRoute !== "undefined" && ctlRoute && ctlRoute.chay ? ctlRoute : null);
+const vtChay = () => (typeof ctlRoute !== "undefined" && ctlRoute && ctlRoute.chay && !ctlRoute.quay ? ctlRoute : null);
 
 function vtDich() {
     const r = vtChay();

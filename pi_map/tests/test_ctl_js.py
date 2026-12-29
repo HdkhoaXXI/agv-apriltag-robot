@@ -868,7 +868,122 @@ class TestOXoay(CtlBase):
         self.set(1, "90")
         self.assertIn("NAK WALL", self.warn(1))
         self.set(1, "0")
-        self.assertEqual(self.warn(1), "")
+        self.assertEqual(self.warn(1), "Nút Xoay khoá: góc 0")
+
+    # ----- nút "Xoay" (28/12/2026) -----
+    def song(self, mode="IDLE", ctl="", age=0.1):
+        self.c.eval("ctlOnLive({ sta: { mode: '%s', age_s: %s }, ctl: Object.assign({}, CTL_ON, { khoa: false }, %s) })"
+                    % (mode, age, ctl or "{}"))
+
+    def nut(self, k):
+        return self.row(k) + ".children[1].children[0]"
+
+    def tt(self, k=0):
+        return self.j("[!!%s.disabled, %s.title]" % (self.nut(k), self.nut(k)))
+
+    def ly(self):
+        return self.j('document.getElementById("ctl-xoay-ly").textContent')
+
+    def xoays(self):
+        return self.j("__posts.filter(function (p) { return p[0] === 'xoay'; }).map(function (p) { return p[1].goc; })")
+
+    def test_nut_xoay_hoi_lai_roi_gui_goc_dang_go(self):
+        self.song()
+        self.assertEqual(self.j("[%s.tagName, %s.textContent]" % (self.nut(0), self.nut(0))), ["BUTTON", "Xoay"])
+        self.assertEqual((self.tt(), self.warn(0)), ([True, "Khoá: góc 0"], "Nút Xoay khoá: góc 0"))
+        self.c.eval('%s.fire("click", {})' % self.nut(0))
+        self.assertEqual(self.xoays(), [])
+        # điện thoại: gõ xong bấm nút ngay, ô chưa phát "change"
+        self.c.eval('var __e = %s; __e.value = "-90"; __e.fire("input", {})' % self.inp(0))
+        self.assertEqual(self.tt()[0], False)
+        self.assertEqual((self.warn(0), self.ly()), ("", "Nút Xoay: quay tại chỗ ngay theo góc"))
+        self.c.eval('%s.fire("click", {})' % self.nut(0))
+        self.assertEqual(self.hop(), [False, "Xe quay tại chỗ -90° (cùng chiều kim đồng hồ) từ hướng đang đứng?", "Quay"])
+        self.assertEqual((self.xoays(), self.j("__cmds()")), ([], []))                    # mới hỏi, chưa gửi
+        self.c.eval('%s.fire("change", {})' % self.inp(0))                                # ô góc mất focus: hộp vẫn mở
+        self.assertFalse(self.hop()[0])
+        self.c.eval('__click("ctl-yes"); __click("ctl-yes")')
+        self.assertEqual(self.xoays(), [-90])                                             # đúng một lệnh
+        self.assertEqual([p[0] for p in self.j("__posts")][-2:], ["points", "xoay"])      # lưu góc trước, quay sau
+        self.assertEqual(self.j("ctlList[0].xoay"), -90)
+        self.assertEqual((self.hop()[0], self.j("ctlAskYes")), (True, None))
+
+    def hop(self):
+        return self.j('["ctl-confirm", "ctl-ask", "ctl-yes"].map(function (x, i) {'
+                      ' var e = document.getElementById(x); return i ? e.textContent : !!e.hidden; })')
+
+    def test_nut_xoay_huy_thi_khong_gui(self):
+        self.set(0, "90")
+        self.song()
+        n = self.j("__posts.length")
+        self.c.eval('%s.fire("click", {})' % self.nut(0))
+        self.assertEqual(self.hop()[1], "Xe quay tại chỗ +90° (ngược chiều kim đồng hồ) từ hướng đang đứng?")
+        self.c.eval('__click("ctl-no"); __click("ctl-yes")')
+        self.assertEqual((self.hop()[0], self.j("__posts.length")), (True, n))
+
+    def test_nut_xoay_kiem_lai_luc_bam_quay(self):
+        self.set(0, "90")
+        for kw in ({"mode": "RUN"}, {"mode": "PAUSE"}, {"age": 5}, {"ctl": "{ khoa: true }"}, {"ctl": "{ theo_doi: true }"}):
+            self.song()
+            self.c.eval('%s.fire("click", {})' % self.nut(0))
+            self.assertFalse(self.hop()[0], kw)
+            self.song(**kw)
+            self.c.eval('__click("ctl-yes")')
+            self.assertEqual(self.xoays(), [], kw)
+
+    def test_o_trong_va_goc_sai_khoa_nut(self):
+        self.song()
+        for v, ly in (("", "chưa nhập góc"), ("0", "góc 0"), ("181", "góc phải nguyên, ±180"), ("1.5", "góc phải nguyên, ±180")):
+            self.c.eval('var __e = %s; __e.value = "%s"; __e.fire("input", {})' % (self.inp(0), v))
+            self.assertEqual((self.tt(), self.warn(0)), ([True, "Khoá: " + ly], "Nút Xoay khoá: " + ly), v)
+
+    def test_dieu_kien_khoa_giong_di_ngay(self):
+        self.set(0, "90")
+        chay = "{ lo_trinh: { chay: true, id: 9, diem: [{ i: 6, j: 4, xoay: 90 }, { i: 9, j: 6 }], da_toi: 0, log: [] } }"
+        for kw, ly in (({"mode": "RUN"}, "xe đang RUN"), ({"mode": "PAUSE"}, "xe đang PAUSE"),
+                       ({"age": 5}, "mất liên kết ESP"), ({"ctl": "{ khoa: true }"}, "bấm Mở khoá"),
+                       ({"ctl": "{ duoc_phep: false }"}, "máy này chỉ được xem"), ({"ctl": "{ theo_doi: true }"}, "chờ xong lệnh trước"),
+                       ({"ctl": chay}, "lộ trình đang chạy")):
+            self.song(**kw)
+            self.assertEqual((self.tt()[0], self.tt()[1].lower(), self.ly().lower()),
+                             (True, "khoá: " + ly.lower(), "nút xoay: khoá, " + ly.lower()), kw)
+            self.c.eval('%s.fire("click", {})' % self.nut(0))
+        self.assertEqual(self.xoays(), [])
+        self.song("DONE", "{ lo_trinh: { chay: false, id: 9, diem: [], da_toi: 0, log: [], ly_do: '' } }")
+        self.assertFalse(self.tt()[0])
+
+    def test_khong_giu_quyen_thi_khoa(self):
+        self.set(0, "90")
+        self.c.eval("quyenLai = function () { return false; }")
+        self.song()
+        self.assertEqual(self.tt(), [True, "Khoá: chưa có quyền điều khiển"])
+
+    def test_dang_xoay_tam_dung_xong_huy(self):
+        self.set(0, "90")
+        q = ("{ lo_trinh: { chay: %s, tam_dung: %s, xong: %s, quay: 90, xoay: 90, ngay: true, id: 9, diem: [], da_toi: 0,"
+             " vong: 1, so_vong: 1, ly_do: '%s', log: [] } }")
+        st = lambda: self.j('document.getElementById("ctl-route-st").textContent')
+        self.song("RUN", q % ("true", "false", "false", ""))
+        self.assertEqual((st(), self.tt()[1]), ("Đang xoay tại chỗ +90°.", "Khoá: xe đang xoay tại chỗ"))
+        self.assertEqual(self.j("ctlList.length"), 2)                       # danh sách mốc còn nguyên
+        self.assertFalse(self.j('document.getElementById("noi-stop").disabled'))
+        self.song("PAUSE", q % ("true", "true", "false", ""))
+        self.assertIn("để quay nốt. Đang xoay tại chỗ +90°.", st())
+        self.assertEqual(self.j("ctlTiepWhy()"), "")
+        self.song("DONE", q % ("false", "false", "true", ""))
+        self.assertEqual(st(), "Xoay tại chỗ +90°: đã xong.")
+        self.song("IDLE", q % ("false", "false", "false", "TURN bị NAK WALL"))
+        self.assertEqual(st(), "Xoay tại chỗ ĐÃ HUỶ: TURN bị NAK WALL.")
+
+    def test_tra_loi_vao_su_kien(self):
+        self.set(0, "90")
+        self.song("IDLE", "{ lo_trinh: { chay: false, id: 0, diem: [], da_toi: 0, log: [], ly_do: '' } }")
+        self.c.eval("__reply = { ok: false, ma_loi: 'WALL', lo_trinh: { chay: false, quay: 90, id: 1, diem: [], da_toi: 0, ly_do: 'x',"
+                    " log: [{ n: 1, ten: 'TURN +90°', ok: false, ma_loi: 'WALL', info: '' }] } };"
+                    ' %s.fire("click", {}); __click("ctl-yes")' % self.nut(0))
+        self.assertIn("TURN +90°: NAK/LỖI WALL – quá sát biên", self.j("ctlReplies[0].text"))
+        self.c.eval("__reply = { ok: false, ma_loi: 'STATE' }; %s.fire('click', {}); __click('ctl-yes')" % self.nut(0))
+        self.assertIn("Xoay +90°: NAK/LỖI STATE", self.j("ctlReplies[0].text"))
 
     def test_gui_lo_trinh_kem_goc(self):
         self.set(0, "45")
@@ -1158,7 +1273,7 @@ class TestKhoaChinhLoTrinh(CtlBase):
         return self.j('["ctl-run","ctl-clear","ctl-pick"].map(function (i) {'
                       ' return !!document.getElementById(i).disabled; })'
                       '.concat(document.getElementById("ctl-list").children[0].children'
-                      '.filter(function (c) { return c.tagName === "BUTTON" || c.tagName === "LABEL"; })'
+                      '.filter(function (c) { return c.tagName === "BUTTON" || c.className === "ctl-xoay"; })'
                       '.map(function (c) { return !!(c.disabled || (c.children[1] && c.children[1].disabled)); }))')
 
     def dong(self):
