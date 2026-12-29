@@ -1096,6 +1096,151 @@ class TestNutBat(unittest.TestCase):
             self.assertEqual([d for d in ds if d["tp"] < 4.5 or not d["khac"] or not d["co"]], [], khoa)
 
 
+# nút "Xoay tại chỗ" (29/12/2026): câu dài nhất vẫn đủ chữ, chữ đổi không đẩy gì, hộp hỏi hiện đủ dòng "Sát biên"
+XT_DO = """(() => {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); ctlPlanPoll = () => {}; window.quyenLai = () => true; setPanel('ctl', false);
+  const d = JSON.parse(JSON.stringify(live)); d.sta = Object.assign(d.sta || {}, { mode: 'IDLE', age_s: .1 });
+  Object.assign(d.ctl, { lo_trinh: null, khoa: false, theo_doi: false, bat: true, duoc_phep: true });
+  d.ctl.toc_do = { mm_s: 140, tran: 200, tran_md: 200, ly: '', min: 40, max: 300, buoc: 10, khoa: false };
+  d.ctl.gia_toc = { acc: null, dec: 300, min: 100, max: 600, md: 300 };
+  if (d.ctl.map_dung) d.ctl.map_dung.file = mapFile;
+  if (d.ctl.phong) d.ctl.phong.chi_mo_phong = '';
+  const p = $('ctl-xt-ly'), nut = $('ctl-xt-nut'), ra = [];
+  for (const [cach, tay, ly] of [[252, true, ''], [1052, false, ''], [252, false, 'cách biên 252 mm, cần ≥ 350 mm (firmware cũ, cần bản 1.8.4-xoay)'],
+      [1052, true, 'vật cản trên bản đồ cách 123 mm, cần ≥ 200 mm'], [-100, true, 'xe ngoài khung phòng hoặc trong hình cấm 1000 mm']]) {
+    d.ctl.xoay_tay = { cach_mm: cach, vat_mm: null, min_mm: tay ? 200 : 350, tay, ly, max_do: 180, rad_s: 1.5 }; onLive(JSON.parse(JSON.stringify(d)));
+    nut.scrollIntoView({ block: 'center' });
+    ra.push([nut.disabled, p.textContent, p.scrollHeight <= p.clientHeight + 1 && p.scrollWidth <= p.clientWidth + 1,
+             $('ctl-msg').offsetTop, UiDo.kiem('#drawer')]);
+  }
+  d.ctl.xoay_tay = { cach_mm: 252, vat_mm: null, min_mm: 200, tay: true, ly: '', max_do: 36000, rad_s: 2.367,
+    quay: { dat: 200, that: 135.6, tran: 200, min: 30, md: 86 } }; onLive(d); window.xtD = d;
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK - GIAO DIEN CHUA KIEM")
+class TestXoayTaiCho(unittest.TestCase):
+    def test_nut_ly_do_hop_hoi(self):
+        b = [{"ten": "nap", "js": DO_JS}]
+        for gd in bocuc.GIAO_DIEN:
+            b += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                  {"ten": gd, "js": XT_DO, "cho_ms": 300, "anh": bocuc.anh("map_xoay_tai_cho_" + gd)},
+                  {"ten": gd + " bam", "js": "$('ctl-xt-nut').click(); 'ok'", "cho_ms": 300},
+                  {"ten": gd + " hoi", "js": "JSON.stringify([$('ctl-confirm').hidden, $('ctl-ask').textContent, UiDo.kiem()])",
+                   "anh": bocuc.anh("map_xoay_tai_cho_hoi_" + gd)},
+                  {"ten": "dong", "js": "ctlConfirmClose(); 'ok'"}]
+        khung = [[360, 740], [430, 932], [1440, 900]]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, b, khung=khung)
+        for rong, _ in khung:
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, list, (rong, gd, d))
+                self.assertEqual([r[0] for r in d], [False, False, True, True, True], (rong, d))
+                self.assertEqual([r[1:] for r in d if not r[2] or r[4]], [], rong)
+                self.assertEqual(len({r[3] for r in d}), 1, (rong, d))
+                an, chu, loi = kq[rong, gd + " hoi"]
+                self.assertEqual((an, loi), (False, []), (rong, gd))
+                self.assertIn("252 mm.\nTốc độ quay 136°/s (đặt 200, trần xe 200 mm/s)\nSát biên: nhìn quanh xe, ToF không dừng xe khi quay", chu)
+
+
+# ô Tốc độ + acc / dec: trạng thái dài nhất vẫn đủ chữ, không đẩy nút xoay bên dưới; đang quay thì STOP thấy và bấm được dù ngăn kéo mở
+GT_DO = """(() => {
+  const d = xtD, ra = [], ds = ['ctl-v-note', 'ctl-v-tran', 'ctl-acc-note', 'ctl-acc-nhac', 'ctl-dec-note', 'ctl-dec-nhac', 'ctl-xw-note'];
+  const ve = (t, g, ly) => { Object.assign(d.ctl.toc_do, t, { ly }); Object.assign(d.ctl.gia_toc, g); onLive(JSON.parse(JSON.stringify(d)));
+    ra.push([ds.map(i => $(i)).filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map(e => e.textContent), $('ctl-xt-nut').offsetTop, UiDo.kiem('#drawer')]); };
+  ve({}, {}, ''); ve({ mm_s: 300, tran: 300 }, { acc: 600, dec: 150 }, 'đang nghỉ giữa hai vòng'); ve({}, {}, '');
+  $('ctl-xt-nut').scrollIntoView({ block: 'end' });
+  return JSON.stringify(ra);
+})()"""
+QUAY_DO = """(() => {
+  const d = xtD; d.sta.mode = 'RUN'; d.ctl.toc_do.ly = 'xe đang xoay tại chỗ'; d.ctl.toc_do.khoa = true;
+  d.ctl.lo_trinh = { chay: true, quay: 36000, ngay: true, id: 9, diem: [], da_toi: 0, log: [], su_kien: [], so_vong: 1, vong: 1, ly_do: '', tam_dung: false };
+  const ra = [];
+  for (const p of ['ctl', '']) { setPanel(p, false); onLive(JSON.parse(JSON.stringify(d)));
+    const b = $('noi-stop'), r = b.getBoundingClientRect(), tren = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    ra.push([b.disabled, b === tren || b.contains(tren), r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, $('ctl-xt-o').disabled && $('ctl-xw-o').disabled]); }
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK - GIAO DIEN CHUA KIEM")
+class TestTocDoGiaTocQuay(unittest.TestCase):
+    def test_o_hop_hoi_va_stop(self):
+        b = [{"ten": "nap", "js": DO_JS}, {"ten": "xt", "js": XT_DO, "cho_ms": 300}]
+        hoi = "JSON.stringify([$('ctl-confirm').hidden, $('ctl-ask').textContent, UiDo.kiem()])"
+        for gd in bocuc.GIAO_DIEN:
+            b += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); setPanel('ctl', false); 'ok'", "cho_ms": 300},
+                  {"ten": gd, "js": GT_DO, "cho_ms": 300, "anh": bocuc.anh("map_gia_toc_" + gd)},
+                  {"ten": "v", "js": "ctlInfo.toc_do.tran = 200; ctlVGui(300); 'ok'", "cho_ms": 300},
+                  {"ten": gd + " hoi v", "js": hoi, "anh": bocuc.anh("map_hoi_300_" + gd)},
+                  {"ten": "q", "js": "ctlConfirmClose(); onLive(xtD); $('ctl-xt-o').value = '36000'; xtHoi(); 'ok'", "cho_ms": 300},
+                  {"ten": gd + " hoi quay", "js": hoi, "anh": bocuc.anh("map_hoi_100_vong_" + gd)},
+                  {"ten": "dong", "js": "ctlConfirmClose(); 'ok'", "cho_ms": 300}]
+        b.append({"ten": "stop", "js": QUAY_DO, "cho_ms": 400, "anh": bocuc.anh("map_dang_quay")})
+        khung = [[360, 740], [430, 932], [1440, 900]]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, b, khung=khung)
+        for rong, _ in khung:
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertIsInstance(d, list, (rong, gd, d))
+                self.assertEqual([[r[0], r[2]] for r in d], [[[], []]] * 3, (rong, gd))
+                self.assertEqual(len({r[1] for r in d}), 1, (rong, d))
+                for ten, chu in ((" hoi v", "150 mm ở 300 mm/s, so với 67 mm ở 200"), (" hoi quay", "100 vòng, ước tính khoảng 4 phút 26 giây.\nToF KHÔNG dừng xe khi đang quay")):
+                    an, hoi_chu, loi = kq[rong, gd + ten]
+                    self.assertEqual((an, loi), (False, []), (rong, gd + ten))
+                    self.assertIn(chu, hoi_chu)
+            self.assertEqual(kq[rong, "stop"], [[False, True, True, True]] * 2, rong)
+
+
+# MỐC / LOOP TOUR: ngay dưới hai nút chạy, cùng hàng, cùng cột và bề rộng; chế độ quét thì cả hai bị khoá
+MOC_LOOP = """(() => {
+  const r = i => { const b = $(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); };
+  const xem = () => ({ nut: ['ctl-run', 'ctl-tiep', 'ctl-pick', 'ctl-loop'].map(r), note: r('ctl-loop-note'), vong: r('ctl-vong-row'),
+    ly: r('ctl-tiep-ly'), duoi: r('ctl-clear')[1], loi: UiDo.kiem('#drawer') });
+  $('ctl-clear').scrollIntoView({ block: 'end' });
+  $('ctl-vong-row').hidden = true;
+  const ra = { tat: xem() };
+  const c = [...document.querySelector('.ctl-cot').children].filter(e => e.offsetHeight);
+  ra.trong = Math.max(...c.slice(1).map((e, i) => e.offsetTop - c[i].offsetTop - c[i].offsetHeight));
+  const khoa = i => !!$(i).closest('[inert]');
+  qKhoaUi(true); ra.quet = [khoa('ctl-pick'), khoa('ctl-loop')];
+  qKhoaUi(false); ra.thoi = [khoa('ctl-pick'), khoa('ctl-loop')];
+  $('ctl-vong-row').hidden = false; ra.bat = xem();
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK - GIAO DIEN CHUA KIEM")
+class TestMocLoopTour(unittest.TestCase):
+    def test_vi_tri_va_khoa_khi_quet(self):
+        b = [{"ten": "nap", "js": DO_JS}, {"ten": "xt", "js": XT_DO, "cho_ms": 300}]
+        for gd in bocuc.GIAO_DIEN:
+            b += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); setPanel('ctl', false); 'ok'", "cho_ms": 300},
+                  {"ten": gd, "js": MOC_LOOP, "cho_ms": 300, "anh": bocuc.anh("map_moc_loop_" + gd)}]
+        khung = [[360, 740], [430, 932], [1440, 900]]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, b, khung=khung)
+        for rong, _ in khung:
+            for gd in bocuc.GIAO_DIEN:
+                d, o = kq[rong, gd], (rong, gd)
+                self.assertEqual((d["quet"], d["thoi"]), ([True, True], [False, False]), o)
+                self.assertLessEqual(d["trong"], 12, o)                      # chỗ cũ không để lại khoảng trống
+                for k in ("tat", "bat"):
+                    run, tiep, moc, loop = d[k]["nut"]
+                    self.assertEqual(d[k]["loi"], [], o)
+                    self.assertEqual((moc[0], moc[2], loop[0], loop[2]), (run[0], run[2], tiep[0], tiep[2]), o)
+                    self.assertEqual(moc[1], loop[1], o)
+                    ly = d[k]["ly"][1] + d[k]["ly"][3]
+                    self.assertTrue(ly <= moc[1] <= ly + 16, (o, d[k]))
+                    self.assertGreaterEqual(d[k]["note"][1], moc[1] + moc[3], o)
+                self.assertGreaterEqual(d["bat"]["vong"][1], d["bat"]["note"][1] + d["bat"]["note"][3], o)
+                self.assertGreaterEqual(d["bat"]["duoi"], d["bat"]["vong"][1] + d["bat"]["vong"][3], o)
+
+
 @unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK - GIAO DIEN CHUA KIEM")
 class TestThoatBien(unittest.TestCase):
     """"Ra khỏi biên": khối nút trong thẻ Điều khiển, quạt trên bản đồ, hộp hỏi (xe cách biên +x 179 mm)."""

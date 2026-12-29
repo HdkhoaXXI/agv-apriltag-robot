@@ -7,7 +7,9 @@
 - ``EXIT`` (thử nghiệm, người dùng duyệt 2026-12-26): không tham số, chỉ do nút "Ra khỏi biên" gửi sau hộp xác nhận; chỉ firmware
   1.8.3-bien trở lên hiểu, bản cũ trả NAK UNK.
 - ``GOTO`` chỉ nhận đúng TÂM của 54 ô lập đường được (= ``gridPlanOk`` của firmware).
-- ``TURN`` chỉ nhận một số nguyên mrad trong ±``TURN_MAX_MRAD`` (= ±180°, + = ngược chiều kim đồng hồ).
+- ``TURN`` chỉ nhận một số nguyên mrad trong ±``TURN_MAX_MRAD`` (= ±180°, + = ngược chiều kim đồng hồ), kèm tuỳ chọn đúng chữ
+  ``TAY`` (firmware 1.8.4-xoay, thử nghiệm: người bấm nút "Xoay tại chỗ", ESP xét biên ở 200 mm thay cho 350 mm).
+  Kèm ``TAY`` thì tới ±``TURN_TAY_MAX_MRAD`` (= ±100 vòng, firmware 1.8.5-quay; bản cũ trả NAK RANGE, `xoay_tay.py` không cho gửi).
 - Mỗi lệnh một kết nối riêng (kết nối thứ hai, tách khỏi lớp đọc ``esp_listen``), gửi ĐÚNG MỘT khung,
   chờ ACK / NAK đúng ``seq`` + tên lệnh rồi đóng. Không bao giờ tự gửi lại.
 - ``seq`` 0..59999 (60000..65535 là của agv-link), bắt đầu NGẪU NHIÊN: ESP bỏ qua lệnh trùng
@@ -19,6 +21,9 @@
   không có đường gửi chữ tự do. Không có ACK: xác nhận bằng dòng ``$LOG pose x …`` cùng số.
 - Ngoại lệ thứ hai (người dùng duyệt 2026-12-24, ô "Tốc độ"): ``set_v`` gửi đúng một dòng chữ ``v <mm/s>``, xác nhận bằng
   ``$LOG v <số> mm/s``. ESP tự kẹp về ``vmax`` của nó; ``info`` mang số xe đang dùng thật.
+- Cùng kiểu (người dùng yêu cầu 2026-12-29): ``set_vmax`` gửi ``vmax <mm/s>`` / ``vmax def`` (nâng trần khi đặt tốc độ, nút "Về 200"),
+  ``set_gia_toc`` gửi ``acc <n>`` / ``dec <n>`` / ``acc def`` / ``dec def``. Xe lưu cả ba vào Flash.
+  ``set_quay`` gửi ``wtay <°/s>`` / ``wtay def``: tốc độ quay của riêng ``TURN …,TAY``, chỉ trong RAM của xe. ESP từ chối → ``TU_CHOI``.
 
 Danh sách trắng này chỉ chặn đường đi qua web: agv-link không lọc lệnh.
 """
@@ -35,16 +40,22 @@ import time
 import esp_frames  # noqa: F401  (thêm pi_link vào sys.path)
 from agvlink import protocol
 from esp_listen import LineSplitter
+from lap_duong import tuong_phong
 
 COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN", "EXIT")
 SCAN_ARGS = ("START", "STOP")
+TURN_TAY = "TAY"
 TURN_MAX_MRAD = 3142           # = config.h
+TURN_TAY_MAX_MRAD = 628319     # = config.h, chỉ khi kèm TAY (±100 vòng)
 SEQ_MOD = 60000
 ACK_TIMEOUT_S = 1.0
 POSE_XY_MAX_MM = 2000          # sàn của giới hạn pose (gõ nhầm); phòng lớn hơn thì theo khung phòng
 POSE_X_MAX, POSE_Y_MAX = POSE_XY_MAX_MM, POSE_XY_MAX_MM      # đổi bằng set_room(), không bao giờ hẹp đi
 V_MIN_MM_S = 40                # = MOVE_V_MIN_MM_S của config.h (tests/test_toc_do.py kiểm)
-V_MAX_MM_S = 400               # = VMAX_MAX_MM_S: hàng rào cứng; trần đang dùng (vmax) do `ctl_lotrinh.dat_v` kiểm
+V_MAX_MM_S = 300               # hàng rào cứng của web (firmware nhận vmax tới 400); trần đang dùng (vmax) do `ctl_lotrinh.dat_v` kiểm
+VMAX_MIN_MM_S = 100            # = config.h
+QUAY_MIN, QUAY_MD, QUAY_MAX = (tuong_phong.hang_so_fw(f"TURN_TAY_W_{t}_DPS") for t in ("MIN", "DEF", "MAX"))   # °/s; xe báo trần của nó ở TAY_W
+GT_MIN, GT_MAX, GT_MD = 100, 600, 300      # acc / dec trên web (mm/s²); mặc định = MOVE_ACC_MM_S2 (firmware nhận 50…3000)
 V_BUOC = 10
 _LOG_V = re.compile(r"v (\d+) mm/s")
 _LOG_POSE = re.compile(r"pose x (-?\d+) y (-?\d+) mm th (-?[\d.]+) do;")
@@ -102,7 +113,8 @@ def _args_ok(name, args):
     if name == "GOTO":
         return len(args) == 2 and all(type(a) is int for a in args) and tuple(args) in CENTERS
     if name == "TURN":
-        return len(args) == 1 and type(args[0]) is int and -TURN_MAX_MRAD <= args[0] <= TURN_MAX_MRAD
+        return len(args) in (1, 2) and args[1:] in ((), (TURN_TAY,)) and type(args[0]) is int \
+            and abs(args[0]) <= (TURN_TAY_MAX_MRAD if args[1:] else TURN_MAX_MRAD)
     if name == "SCAN":
         return len(args) == 1 and args[0] in SCAN_ARGS
     return not args
@@ -119,10 +131,39 @@ def pose_line(x_mm, y_mm, th_deg):
 
 
 def v_line(mm_s):
-    """b"v 140\n" (như Agvterm gửi), hoặc None nếu không phải số nguyên bội 10 trong 40…400."""
+    """b"v 140\n" (như Agvterm gửi), hoặc None nếu không phải số nguyên bội 10 trong 40…300."""
     if type(mm_s) is not int or not V_MIN_MM_S <= mm_s <= V_MAX_MM_S or mm_s % V_BUOC:
         return None
     return b"v %d\n" % mm_s
+
+
+def vmax_line(mm_s):
+    """b"vmax 300\\n", `mm_s` = None: b"vmax def\\n"; None nếu số không hợp lệ (bội 10, 100…300)."""
+    if mm_s is None:
+        return b"vmax def\n"
+    if type(mm_s) is not int or not VMAX_MIN_MM_S <= mm_s <= V_MAX_MM_S or mm_s % V_BUOC:
+        return None
+    return b"vmax %d\n" % mm_s
+
+
+def gia_toc_line(ten, so):
+    """b"acc 300\\n" / b"dec 300\\n", `so` = None: b"acc def\\n"; None nếu không phải số nguyên 100…600."""
+    if ten not in ("acc", "dec"):
+        return None
+    if so is None:
+        return b"%s def\n" % ten.encode()
+    if type(so) is not int or not GT_MIN <= so <= GT_MAX:
+        return None
+    return b"%s %d\n" % (ten.encode(), so)
+
+
+def quay_line(do_s):
+    """b"wtay 86\\n", `do_s` = None: b"wtay def\\n"; None nếu không phải số nguyên trong khoảng của firmware."""
+    if do_s is None:
+        return b"wtay def\n"
+    if type(do_s) is not int or not QUAY_MIN <= do_s <= QUAY_MAX:
+        return None
+    return b"wtay %d\n" % do_s
 
 
 def _result(ok, ma_loi, info="", seq=None, da_gui=False):
@@ -165,6 +206,34 @@ class EspCtl:
         if line is None:
             return _result(False, "CAM", "toc do khong hop le")
         return self._gui(line, None, self._cho_v)
+
+    def set_vmax(self, mm_s):
+        """Trần tốc độ của xe (`mm_s` = None: về mặc định). Kết quả thêm `so` (trần xe báo) và `luu` (đã ghi / xoá được trong Flash)."""
+        line = vmax_line(mm_s)
+        if line is None:
+            return _result(False, "CAM", "tran toc do khong hop le")
+        return self._gui(line, None, lambda s: self._cho_nvs(s, "vmax", "mm/s", mm_s))
+
+    def set_gia_toc(self, ten, so):
+        """`ten` = "acc" | "dec", `so` = None: về mặc định. Kết quả như `set_vmax`."""
+        line = gia_toc_line(ten, so)
+        if line is None:
+            return _result(False, "CAM", "gia toc khong hop le")
+        return self._gui(line, None, lambda s: self._cho_nvs(s, ten, "mm/s2", so))
+
+    def set_quay(self, do_s):
+        """Tốc độ quay của nút "Xoay tại chỗ" (`do_s` = None: về mặc định). Kết quả thêm `so`, `that` (°/s xe sẽ chạy sau khi kẹp)."""
+        line = quay_line(do_s)
+        if line is None:
+            return _result(False, "CAM", "toc do quay khong hop le")
+        so = QUAY_MD if do_s is None else do_s
+
+        def xet(text):
+            if text.startswith("wtay: "):
+                return _result(False, "STATE" if "dang RUN" in text else "TU_CHOI", text, None, True)
+            m = re.match(r"wtay (\d+) do/s \(chi trong RAM\); chay that ([\d.]+) do/s", text)
+            return dict(_result(True, "", text, None, True), so=so, that=float(m[2])) if m and int(m[1]) == so else None
+        return self._gui(line, None, lambda s: self._cho_log(s, xet, "wtay"))
 
     def _gui(self, data, seq, cho):
         """Một kết nối, đúng MỘT lần ghi, rồi chờ trả lời bằng `cho(socket)`."""
@@ -225,6 +294,25 @@ class EspCtl:
             m = _LOG_V.match(text)                       # dòng "v 250 > toi da …" (bị kẹp) không khớp; dòng sau mới là số dùng
             return dict(_result(True, "", text, None, True), mm_s=int(m[1])) if m else None
         return self._cho_log(s, xet, "v")
+
+    def _cho_nvs(self, s, ten, dv, so):
+        """Dòng trả lời của `vmax` / `acc` / `dec` (t08_path.cpp cmdVmax, cmdAccDec)."""
+        if so is None:
+            dung = re.compile(r"%s def: (?:(da XOA) .*)?ve (\d+) %s(?![\d/])" % (ten, dv))
+        else:
+            dung = re.compile(r"%s (?=%d )(\d+) %s - (?:(DA LUU)|KHONG luu)" % (ten, so, dv))
+
+        def xet(text):
+            if text.startswith(ten + ": dang RUN"):
+                return _result(False, "STATE", text, None, True)
+            if text.startswith(ten + ": ") and "KHONG doi" in text:
+                return _result(False, "TU_CHOI", text, None, True)
+            m = dung.match(text)
+            if not m:
+                return None
+            nhan, luu = (m[2], m[1]) if so is None else (m[1], m[2])
+            return dict(_result(True, "", text, None, True), so=int(nhan), luu=bool(luu))
+        return self._cho_log(s, xet, ten)
 
     def _wait(self, s, name, seq):
         end = time.monotonic() + self.timeout_s

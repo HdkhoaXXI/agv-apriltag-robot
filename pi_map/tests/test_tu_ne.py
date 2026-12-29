@@ -771,7 +771,7 @@ class TestGiaoDien(cj.CtlBase):
         r = ('{ chay: true, tam_dung: true, id: 1, diem: [{ i: 6, j: 4 }], da_toi: 0, log: [], vong: 1, so_vong: 1,'
              ' ne: %s, ne_n: 0, ne_ly: "%s" }')
         self.live(r=r % ('{ con_s: 2.4, cho_s: 3, o: [5, 4] }', ""), khoa="true")
-        self.assertEqual((self.chu("ctl-ne-note"), self.chu("ctl-v")), ("Tự né sau 2.4 s", "140 mm/s"))
+        self.assertEqual((self.chu("ctl-ne-note"), self.chu("ctl-v")), ("Tự né sau 2.4 s", "140"))
         self.live(r=r % ("null", "không có đường"))
         self.assertIn("không có đường", self.chu("ctl-ne-note"))
 

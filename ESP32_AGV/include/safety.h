@@ -25,6 +25,8 @@ bool safetyLinkOk(uint32_t nowMs);
 bool safetyMapBoundsOk(float x_mm, float y_mm, const char** why = nullptr);
 // Truoc khi quay tai cho: tam xe cach tuong / vat can >= MAP_TURN_CLEAR_MM (can odometry).
 bool safetyMapTurnOk(float x_mm, float y_mm, const char** why = nullptr);
+// $TURN,...,TAY (nguoi bam nut): >= MAP_TURN_TAY_MM.
+bool safetyMapTurnTayOk(float x_mm, float y_mm, const char** why = nullptr);
 // Chua co odometry (buoc 5b, 6): gioi han quang duong 1 lenh di thang (mm, am = lui).
 bool safetyMapMoveOk(float fwd_mm, const char** why = nullptr);
 // Goi MOI VONG loop() cua env thu (khong chi tick 20 ms) de can va cham dung motor nhanh nhat.

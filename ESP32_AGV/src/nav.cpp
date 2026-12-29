@@ -4,6 +4,12 @@
 // IDLE / DONE; NAK RANGE / STATE / NOLOC / BUMP / BATT / WALL. Dang quay: mode RUN (moi luat an toan ap
 // nhu bam duong), khong co duong (pathLen 0), khong phat $CSV. PAUSE -> GO quay not; STOP -> huy. Xong:
 // $EVT,t,TURN_DONE,yeu_cau,thuc,sai (mrad, sai = thuc - yeu cau) roi DONE. Logic quay: turn_core.h.
+// $TURN,seq,goc_mrad,TAY (ban 1.8.4-xoay, thu nghiem): nguoi bam nut "Xoay tai cho" -> WALL xet o MAP_TURN_TAY_MM thay cho
+// MAP_TURN_CLEAR_MM, ca khi GO quay not. Moi dieu kien khac y nhu TURN thuong; tam xe xuong duoi 200 mm -> PAUSE(BOUNDS).
+// Ban 1.8.5-quay: TAY nhan toi +-TURN_TAY_MAX_MRAD (100 vong). Han ca lan chay = turnTayHanMs() thay cho NAV_PHASE_MAX_MS /
+// NAV_RUN_MAX_MS, tinh lai khi GO sau PAUSE; moi lan bao $EVT,t,TURN_HAN,<ms> de Pi cho lau hon.
+// Toc do quay cua TAY: s_tayW (lenh `wtay`, chi RAM), kep theo vmax (turnTayCfg); $EVT,t,TAY_W,<dat do/s>,<that 0,1 do/s>,<tran do/s>.
+// Dang quay TAY ma gyro bao hoa / GYRO_BAD -> PAUSE(GYRO_SAT / GYRO_BAD): goc da quay khong con tin duoc.
 // EXIT (ban 1.8.3-bien, thu nghiem): $EXIT,seq - tien thang theo huong mui xe hien tai ra khoi vung sat bien (exit_core.h).
 // Nhan khi IDLE / DONE / PAUSE. CHI lenh nay thay kiem BOUNDS bang luat cua exit_core.h; dang chay thi moi POSE bi NAK STATE.
 // Xong / dung: $EVT,t,EXIT,<OK|ly do>,<quang_mm>,<lech_mrad>. Sau PAUSE khong GO duoc, phai gui $EXIT moi.
@@ -42,6 +48,7 @@
 #include "speed_ctrl.h"
 #include "turn_core.h"
 #include "uart_link.h"
+#include "vmax.h"
 #include "vtest.h"
 #include "wbase.h"
 
@@ -61,6 +68,10 @@ static uint32_t s_stallSince[2] = {0, 0};
 static bool s_staDirty = true;
 static long s_goalX = 0, s_goalY = 0;
 static TurnCore s_turn;
+static bool s_turnTay = false;    // lenh quay dang do co tham so TAY
+static uint32_t s_turnHan = NAV_RUN_MAX_MS;   // han ca lan RUN nay cua lenh TAY
+static int s_tayW = TURN_TAY_W_DEF_DPS;       // toc do quay dat cho lenh TAY [do/s]
+static uint32_t s_satN0 = 0;                  // so mau gyro bao hoa luc bat dau lan RUN nay
 static bool s_turnLast = false;   // lan RUN gan nhat la TURN
 static ExitCore s_exit;
 static bool s_exitLast = false;   // lan RUN gan nhat la EXIT
@@ -210,16 +221,46 @@ static void enterRun(uint32_t now) {
     setMode(NavMode::RUN);
 }
 
+static bool turnPlaceOk(const Pose2D& p, bool tay) {
+    const float x = p.x_m * 1000.0f, y = p.y_m * 1000.0f;
+    return tay ? safetyMapTurnTayOk(x, y, nullptr) : safetyMapTurnOk(x, y, nullptr);
+}
+
+void navSendCap() {
+    sendf("EVT,%lu,CAP,TURN_TAY,%d", (unsigned long)millis(), MAP_TURN_TAY_MM);
+    sendf("EVT,%lu,CAP,TURN_MAX,%ld", (unsigned long)millis(), TURN_TAY_MAX_MRAD);
+    navSendTayW();
+}
+
+static FollowCfg tayCfg() { return turnTayCfg(followerCfg(), s_tayW, vXeMaxMmS()); }
+int navTayW() { return s_tayW; }
+int navTayWThat10() { return turnTayDps10(tayCfg()); }
+bool navSetTayW(int dps) {
+    if (dps < TURN_TAY_W_MIN_DPS || dps > TURN_TAY_W_MAX_DPS) return false;
+    s_tayW = dps;
+    return true;
+}
+void navSendTayW() {
+    sendf("EVT,%lu,TAY_W,%d,%d,%d", (unsigned long)millis(), s_tayW, navTayWThat10(), TURN_TAY_W_MAX_DPS);
+}
+
+// Lenh TAY sap RUN: tinh han theo goc con lai va bao Pi.
+static void turnTayHan(uint32_t now) {
+    s_turnHan = turnTayHanMs((float)(s_turn.req - s_turn.done), tayCfg());
+    s_satN0 = odomDiag().nGyroSat;
+    navSendTayW();
+    sendf("EVT,%lu,TURN_HAN,%lu", (unsigned long)now, (unsigned long)s_turnHan);
+}
+
 // Ly do KHONG nhan TURN (ma NAK), nullptr = nhan duoc.
-static const char* turnWhy(uint32_t now) {
+static const char* turnWhy(uint32_t now, bool tay) {
     if ((s_mode != NavMode::IDLE && s_mode != NavMode::DONE) || vtestActive() || !RUN_MOTOR_ALLOWED ||
         nofixBlocked() || !safetyLinkOk(now))
         return "STATE";
     if (s_loc == NAV_LOC_NONE) return "NOLOC";
     const char* why = safetyHardStopWhy();   // "BUMP" / "BATT" (chot ToF khong chan quay tai cho)
     if (why) return why;
-    Pose2D p = odomPose();
-    if (!safetyMapTurnOk(p.x_m * 1000.0f, p.y_m * 1000.0f, nullptr)) return "WALL";
+    if (!turnPlaceOk(odomPose(), tay)) return "WALL";
     return nullptr;
 }
 
@@ -234,8 +275,9 @@ const char* navGo() {
     const char* why = nullptr;
     if (!safetyMapBoundsOk(p.x_m * 1000.0f, p.y_m * 1000.0f, &why)) return "RANGE";
     if (s_turn.active) {   // GO sau PAUSE giua luc quay: quay not
-        if (!safetyMapTurnOk(p.x_m * 1000.0f, p.y_m * 1000.0f, &why)) return "WALL";
+        if (!turnPlaceOk(p, s_turnTay)) return "WALL";
         turnResume(s_turn);
+        if (s_turnTay) turnTayHan(now);
     } else if (s_mode == NavMode::READY) followerStart(s_startIdx);
     else followerResume();
     float kp, ki, kd;
@@ -329,15 +371,18 @@ static bool cmdGoto(const proto::Frame& f, uint16_t seq) {
 
 static bool cmdTurn(const proto::Frame& f, uint16_t seq) {
     long mrad;
-    if (!proto::toLong(f.field[1], -TURN_MAX_MRAD, TURN_MAX_MRAD, mrad)) {
+    const bool tay = f.nfield > 2;           // seq, goc, TAY
+    const long maxMrad = tay ? TURN_TAY_MAX_MRAD : TURN_MAX_MRAD;
+    if ((tay && strcmp(f.field[2], "TAY") != 0) || !proto::toLong(f.field[1], -maxMrad, maxMrad, mrad)) {
         linkNak(seq, "TURN", "RANGE");
         return true;
     }
     s_cmdSeq++;
     if (mrad == 0) { linkAck(seq, "TURN", nullptr); return true; }   // khong lam gi, khong xet dieu kien
     uint32_t now = millis();
-    const char* why = turnWhy(now);
+    const char* why = turnWhy(now, tay);
     if (why) { linkNak(seq, "TURN", why); return true; }
+    s_turnTay = tay;
     followerStop();
     finalPathLen = 0;
     pathIdx = 0;
@@ -346,6 +391,7 @@ static bool cmdTurn(const proto::Frame& f, uint16_t seq) {
     s_exitLast = false;
     s_staDirty = true;
     linkAck(seq, "TURN", nullptr);
+    if (tay) turnTayHan(now);
     enterRun(now);
     return true;
 }
@@ -391,8 +437,9 @@ const char* navTurnRel(long mrad) {
     s_cmdSeq++;
     if (mrad == 0) return nullptr;
     const uint32_t now = millis();
-    const char* why = turnWhy(now);
+    const char* why = turnWhy(now, false);
     if (why) return why;
+    s_turnTay = false;
     followerStop();
     finalPathLen = 0;
     pathIdx = 0;
@@ -450,7 +497,7 @@ static bool navCmd(const proto::Frame& f, uint16_t seq) {
     if (strcmp(f.cmd, "EXIT") == 0) return cmdExit(seq);
     if (strcmp(f.cmd, "GET") == 0) {
         if (strcmp(f.field[1], "STA") == 0) { linkAck(seq, "GET", nullptr); sendSta(millis()); return true; }
-        if (strcmp(f.field[1], "ROOM") == 0) { linkAck(seq, "GET", nullptr); roomSendEvt(millis()); return true; }
+        if (strcmp(f.field[1], "ROOM") == 0) { linkAck(seq, "GET", nullptr); navSendCap(); roomSendEvt(millis()); return true; }
         if (strcmp(f.field[1], "PATH") == 0) { linkAck(seq, "GET", nullptr); navPrintPath(); return true; }
         if (strcmp(f.field[1], "PLANBENCH") == 0) {
             if (s_mode == NavMode::RUN) { linkNak(seq, "GET", "STATE"); return true; }
@@ -469,6 +516,8 @@ void navInit() {
     s_fix = PoseFixState{};
     s_still = StillWin{};
     s_turn = TurnCore{};
+    s_turnTay = false;
+    s_tayW = TURN_TAY_W_DEF_DPS;
     s_turnLast = false;
     s_exit = ExitCore{};
     s_exitLast = false;
@@ -490,14 +539,19 @@ static void checkStall(uint32_t now) {
 
 static void turnTick(uint32_t now, float dt) {
     const TurnPhase before = s_turn.ph;
-    const float w = turnStep(s_turn, now, dt, followerCfg());
+    if (s_turnTay) {
+        const OdomDiag d = odomDiag();
+        if (d.nGyroSat != s_satN0) { navPause("GYRO_SAT"); return; }
+        if (d.gyroBad) { navPause("GYRO_BAD"); return; }
+    }
+    const float w = turnStep(s_turn, now, dt, s_turnTay ? tayCfg() : followerCfg());
     if (s_turn.ph != before) s_tPhase0 = now;
-    if (now - s_tPhase0 > NAV_PHASE_MAX_MS) { navPause("TIMEOUT"); return; }
+    if (!s_turnTay && now - s_tPhase0 > NAV_PHASE_MAX_MS) { navPause("TIMEOUT"); return; }   // TAY: runTick xet s_turnHan
     if (s_turn.ph == TurnPhase::DONE) {
         motorsOff();
         s_turn.active = false;
         setMode(NavMode::DONE);
-        const long req = lroundf(s_turn.req * 1000.0f), act = lroundf(s_turn.done * 1000.0f);
+        const long req = lroundf(s_turn.req * 1000.0f), act = lround(s_turn.done * 1000.0);
         sendf("EVT,%lu,TURN_DONE,%ld,%ld,%ld", (unsigned long)now, req, act, act - req);
         return;
     }
@@ -539,7 +593,8 @@ static void runTick(uint32_t now, float dt, const Pose2D& p) {
     float x = p.x_m * 1000.0f, y = p.y_m * 1000.0f;
     if (!safetyLinkOk(now)) { navPause("LINK"); return; }
     if (!s_exit.active && !safetyMapBoundsOk(x, y, nullptr)) { navPause("BOUNDS"); return; }
-    if (now - s_tRun0 > NAV_RUN_MAX_MS) { navPause("TIMEOUT"); return; }
+    const uint32_t han = s_turn.active && s_turnTay ? s_turnHan : NAV_RUN_MAX_MS;
+    if (now - s_tRun0 > han) { navPause("TIMEOUT"); return; }
     if (s_exit.active) { exitTick(now, dt, p); return; }
 
     // FINALFIX muc 1: dang CHO POSE tai diem ky vong -> GIU chang (motor tat), khong goi followerTick.

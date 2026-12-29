@@ -24,6 +24,11 @@ const char* navGo();                             // READY / PAUSE -> RUN
 uint32_t navCmdSeq();                            // tang moi lan co GOTO / GO / TURN / STOP (ke ca bi tu choi)
 void navPause(const char* why, int tofMm = -1);  // RUN -> PAUSE (dung motor, giu pathIdx); tofMm: so do luc dung vi TOF (1.8.2)
 void navStop();                                  // moi trang thai -> IDLE (dung motor, giu finalPath)
+void navSendCap();                               // $EVT,t,CAP,TURN_TAY,<mm>: bao Pi firmware nay hieu $TURN,...,TAY (1.8.4-xoay); them CAP,TURN_MAX,<mrad> (1.8.5-quay)
+int navTayW();                                   // toc do quay dat cho $TURN,...,TAY [do/s] (ban 1.8.5-quay, chi RAM)
+int navTayWThat10();                             // toc do quay that sau khi kep theo vmax [0,1 do/s]
+bool navSetTayW(int dps);                        // false = ngoai TURN_TAY_W_MIN_DPS..TURN_TAY_W_MAX_DPS, khong doi
+void navSendTayW();                              // $EVT,t,TAY_W,<dat>,<that x10>,<tran>; goi lai khi wtay / vmax / wb doi
 bool navLastWasTurn();                           // lan RUN gan nhat la lenh TURN (ban 1.5.0)
 bool navLastWasExit();                           // lan RUN gan nhat la lenh EXIT (ban 1.8.3-bien): GO bi tu choi
 const char* navSetPoseManual(float x_mm, float y_mm, float th_rad);   // khong cho khi RUN; loc -> 1

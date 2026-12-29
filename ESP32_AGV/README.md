@@ -21,7 +21,10 @@ Tag `v1.0.0`–`v1.3.0` đã có (`docs/LICH_SU_PHIEN_BAN.md`).
 `docs/releases/v1.5.0.md`.
 **17/12: xe chạy 1.7.0** (nạp 17:27; phòng tới 12 × 12 m, còi ToF 3 mức) – `docs/releases/fw-v1.7.0.md`.
 1.8.0 (`ROOM` hỏi – đáp): đã build + vào kho, chưa thấy bằng chứng đã nạp – `docs/releases/fw-v1.8.0.md`.
-**Trên xe (từ 26/12/2026): 1.8.3-bien.** Thêm lệnh `$EXIT`: tiến thẳng ra khỏi vùng sát biên, tối đa 300 mm ở 60 mm/s,
+**Trên xe (từ 29/12/2026): 1.8.5-quay**, bản thử nghiệm. `$TURN,…,TAY` (nút "Xoay tại chỗ") quay tới ±100 vòng khi cách biên từ 200 mm, tốc độ
+quay riêng bằng lệnh `wtay` (30…200 °/s, chỉ RAM), hạn giờ tính theo góc; gyro lỗi hoặc bão hoà thì `PAUSE`. Ngày 29/12, đang quay
+nhiều vòng thì `STOP` và chạm cản đều dừng được xe. `$TURN` không có `TAY` vẫn ±180° và 350 mm.
+Trước đó: **1.8.3-bien** (từ 26/12/2026). Thêm lệnh `$EXIT`: tiến thẳng ra khỏi vùng sát biên, tối đa 300 mm ở 60 mm/s,
 kiểm luật mỗi 20 ms (`include/exit_core.h`, test `test_exit`). Nhật ký ngày 26 và 28/12 ghi 5 lần tới `DONE`
 và 5 lần dừng giữa chừng (`PAUSE` 2, `STOP` 1, chạm cản 1, ToF 1). Vẫn là bản thử nghiệm.
 Trước đó: **1.8.2** (nạp 24/12) thêm trường cuối `<tof_mm>` cho `$EVT,PAUSE,TOF`; **1.8.1** (nạp 20/12) cho khung xe 4 cản, gồm cả 1.8.0.

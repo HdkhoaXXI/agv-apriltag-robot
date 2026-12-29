@@ -18,6 +18,10 @@ Bảng khung dùng được cho trang bản đồ:
 | ``$EVT,t_ms,POSE_JUMP,dx_mm,dy_mm,dth_mrad,n`` | POSE lệch lớn | khi xảy ra | sự kiện (đỏ) |
 | ``$EVT,t_ms,PAUSE,lý_do,pathIdx`` | lý do PAUSE | khi xảy ra | thanh trạng thái |
 | ``$EVT,t_ms,ROOM,tên,mã,x_min,x_max,y_min,y_max,n_hình`` | phòng đang nạp (1.6.0) | sau `$BOOT` / khi hỏi | khoá / mở chạy thật |
+| ``$EVT,t_ms,CAP,TURN_TAY,mm`` | firmware nhận ``TURN …,TAY`` khi cách biên ≥ mm (1.8.4-xoay) | ngay trước ROOM | nút "Xoay tại chỗ" |
+| ``$EVT,t_ms,CAP,TURN_MAX,mrad`` | ``TURN …,TAY`` nhận tới ±mrad (1.8.5-quay) | cùng lúc | góc lớn nhất của nút "Xoay tại chỗ" |
+| ``$EVT,t_ms,TAY_W,đặt,thật×10,trần`` | tốc độ quay của ``TURN …,TAY`` (°/s; 1.8.5-quay) | sau CAP, mỗi lần quay, khi ``wtay`` / ``vmax`` / ``wb`` đổi | ô "Tốc độ quay" |
+| ``$EVT,t_ms,TURN_HAN,ms`` | hạn cả lần chạy của ``TURN …,TAY`` (1.8.5-quay) | mỗi lần bắt đầu quay, kể cả GO | pi_map chờ lâu hơn hạn này |
 | ``$EVT,t_ms,SCAN_CFG,mã_quét,số_điểm,số_vòng`` · ``SCAN_START\\|PAUSE,lý_do\\|GO\\|STOP,lý_do\\|ABORT,lý_do\\|DONE`` · ``SCAN_DUNG,vòng,điểm,hướng_độ`` · ``SCAN_DI`` · ``SCAN_SKIP,vòng,điểm,hướng,lý_do`` | firmware QUÉT TAG 1.9.0 (env new_scan) | 5 s / khi xảy ra | thẻ SCAN: ghi ảnh tag theo SCAN_DUNG … SCAN_DI |
 | ``$EVT,t_ms,LIMIT,L\\|R`` · ``TOF_FAIL`` · ``LOWBAT,mV`` · ``BATT_CRIT,mV`` · ``PI_LOST`` · ``PI_BACK,giây``
   · ``BAT3S_LOW,mV`` · ``BAT3S_CRIT,mV`` (pin 3S, bản 5.23) | an toàn | khi xảy ra | danh sách sự kiện |
@@ -55,6 +59,8 @@ _EVT_FIELDS = {
     "PAUSE": (("why", str), ("path_idx", int), ("tof_mm", int)),
     # Lệnh TURN quay xong (firmware 1.5.0): góc yêu cầu, góc thực, sai số = thực - yêu cầu (mrad).
     "TURN_DONE": (("req_mrad", int), ("act_mrad", int), ("err_mrad", int)),
+    "TAY_W": (("dat", int), ("that10", int), ("tran", int)),   # firmware 1.8.5-quay: °/s đặt, 0,1 °/s thật sau khi kẹp, trần
+    "TURN_HAN": (("ms", int),),               # firmware 1.8.5-quay: hạn của lần quay TAY vừa bắt đầu
     # Lệnh EXIT kết thúc (firmware 1.8.3-bien, thử nghiệm): OK hoặc lý do dừng, quãng đã đi, lệch hướng.
     "EXIT": (("ket", str), ("mm", int), ("lech_mrad", int)),
     # Trường "dir" THÊM Ở CUỐI 2026-12-20 (khung xe 4 cản, firmware suy hướng lúc chạm):
@@ -73,6 +79,8 @@ _EVT_FIELDS = {
     "I2C_BACK": (("dev", str),),
     # Thêm 2026-12-09 (firmware bản 1.6.0): PHÒNG đang nạp trong ESP. Khung RIÊNG, nhắc lại mỗi 5 s;
     # $BOOT KHÔNG đổi. pi_map so `ma` với mã khung của bản đồ đang dùng để quyết cho chạy thật hay không.
+    # Thêm 2026-12-29 (firmware 1.8.4-xoay): khả năng thêm của firmware, gửi ngay trước ROOM. CAP,TURN_TAY,<mm> = hiểu $TURN,…,TAY.
+    "CAP": (("ten", str), ("gia_tri", int)),
     "ROOM": (("ten", str), ("ma", str), ("x_min_mm", int), ("x_max_mm", int),
              ("y_min_mm", int), ("y_max_mm", int), ("obst_n", int)),
     # FIRMWARE QUÉT TAG (1.9.0, env new_scan). Chỉ firmware đó phát; firmware thường không bao giờ có các khung này.

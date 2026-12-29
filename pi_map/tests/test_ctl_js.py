@@ -697,10 +697,16 @@ class TestLoopTour(CtlBase):
 
     def test_thu_tu_nut_mot_cot(self):
         cot = dom.HTML.split('class="ctl-cot">')[1].split('id="ctl-msg"')[0]
-        vt = [cot.index('id="%s"' % i) for i in ("ctl-pose", "ctl-pick", "ctl-loop")]
+        vt = [cot.index('id="%s"' % i) for i in ("ctl-pose", "ctl-cho", "ctl-quet", "ctl-ne", "ctl-v-o", "ctl-xt-nut")]
         self.assertEqual(vt, sorted(vt))
-        self.assertEqual(cot.count('class="ctl-chu"'), 5)                 # lý do POSE / chờ mốc / LOOP TOUR / quét tag / tự né / tốc độ
-        self.assertIn(">MỐC</button>", cot)
+        lt = dom.HTML.split("<h3>Lộ trình ")[1].split("<h3>Lộ trình dò tag")[0]          # MỐC, LOOP TOUR: dưới hai nút chạy
+        vt = [lt.index('id="%s"' % i) for i in ("ctl-list", "ctl-run", "ctl-tiep", "ctl-run-ly", "ctl-tiep-ly", "ctl-pick", "ctl-loop",
+                                                "ctl-loop-note", "ctl-vong-row", "ctl-cancel", "ctl-clear")]
+        self.assertEqual(vt, sorted(vt))
+        for i in ("ctl-pick", "ctl-loop", "ctl-loop-note", "ctl-vong-row", "ctl-vong", "ctl-lientuc"):
+            self.assertEqual(dom.HTML.count('id="%s"' % i), 1, i)
+        self.assertEqual(cot.count('class="ctl-chu"'), 6)                 # quét tag, chờ mốc, tự né, tốc độ, acc, dec
+        self.assertIn(">MỐC</button>", lt)
         self.assertNotIn('id="ctl-pause"', dom.HTML)                      # PAUSE chỉ có MỘT nút: #noi-pause
         self.assertEqual(dom.HTML.count(">PAUSE</button>"), 1)
         self.assertIn("<h3>Lệnh điều khiển</h3>", dom.HTML)

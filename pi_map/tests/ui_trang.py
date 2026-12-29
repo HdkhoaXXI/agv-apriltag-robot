@@ -24,7 +24,7 @@ class ClientGia:
     def command(self, name, *args):
         return {"ok": False, "ma_loi": "KHONG_NOI", "info": "gia", "seq": 0, "da_gui": False}
 
-    set_pose = set_v = command
+    set_pose = set_v = set_vmax = set_quay = set_gia_toc = command
 
 
 class QuyenGia(quyen_lai.QuyenLai):

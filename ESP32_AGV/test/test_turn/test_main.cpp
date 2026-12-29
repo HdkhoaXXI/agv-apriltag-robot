@@ -20,7 +20,7 @@ static uint32_t micros() { return g_ms * 1000u; }   // nav.cpp: planbench
 // ---------------------------------------------------------------- gia lap
 static std::vector<std::string> g_tx;       // than khung / ACK / NAK da gui
 static Pose2D g_pose;
-static float g_phys = 0;                    // tong goc xe quay THAT (khong quy vong)
+static double g_phys = 0;                   // tong goc xe quay THAT (khong quy vong)
 static float g_rpmL = 0, g_rpmR = 0;
 static bool g_frozen = false;               // banh quay ma huong khong doi
 static float g_pct = 30;                    // % PWM gia (0 = khong bao ket banh)
@@ -56,6 +56,7 @@ uint16_t safetyErrors() { return 0; }
 bool safetyClear() { return true; }
 bool safetyMapBoundsOk(float x, float y, const char**) { return mapBoundsWhy(x, y) == nullptr; }
 bool safetyMapTurnOk(float x, float y, const char**) { return mapTurnWhy(x, y) == nullptr; }
+bool safetyMapTurnTayOk(float x, float y, const char**) { return mapTurnTayWhy(x, y) == nullptr; }
 const char* safetyHardStopWhy() { return g_block; }
 bool vtestActive() { return g_vtest; }
 void buzzerBeep(uint32_t) {}
@@ -66,10 +67,14 @@ ExpectRes nofixStep(uint32_t, bool) { return ExpectRes::WAITING; }
 void nofixOnFix() {}
 void nofixCancel() {}
 bool nofixBlocked() { return g_nofix; }
-float wheelBaseMm() { return 159.0f; }
+static float g_wb = 159.0f;
+float wheelBaseMm() { return g_wb; }
+static OdomDiag g_diag = {};
+OdomDiag odomDiag() { return g_diag; }
 float accMmS2() { return MOVE_ACC_MM_S2; }
 float decMmS2() { return MOVE_ACC_MM_S2; }
-float vXeMaxMmS() { return 200.0f; }
+static float g_vmax = 200.0f;
+float vXeMaxMmS() { return g_vmax; }
 float vXeMaxClamp(float v, const char*) { return v > 200.0f ? 200.0f : v; }
 
 // ---------------------------------------------------------------- tien ich
@@ -134,6 +139,10 @@ void setUp() {
     g_frozen = g_stallRpm = g_vtest = g_nofix = false;
     g_link = true;
     g_pct = 30;
+    g_vmax = 200.0f;
+    g_wb = 159.0f;
+    g_diag = OdomDiag{};
+    followerSetSpeed(V_MAX_M_S * 1000.0f);
     g_block = nullptr;
     planBlockOutsideMap();
     navInit();
@@ -145,9 +154,11 @@ void tearDown() {}
 void test_khung_turn_hop_le_va_sai_dang() {
     uint16_t seq;
     const proto::CmdSpec* spec;
-    char ok[] = "$TURN,5,-1571", thieu[] = "$TURN,5", thua[] = "$TURN,5,1,2", chu[] = "$TURN,5,abc";
+    char ok[] = "$TURN,5,-1571", thieu[] = "$TURN,5", tay[] = "$TURN,5,-1571,TAY", thua[] = "$TURN,5,1,TAY,2", chu[] = "$TURN,5,abc";
     proto::Frame f;
     proto::parseLine(ok, strlen(ok), f, true);
+    TEST_ASSERT_TRUE(proto::checkCommand(f, seq, spec) == proto::Nak::NONE);
+    proto::parseLine(tay, strlen(tay), f, true);
     TEST_ASSERT_TRUE(proto::checkCommand(f, seq, spec) == proto::Nak::NONE);
     for (char* s : {thieu, thua, chu}) {
         proto::parseLine(s, strlen(s), f, true);
@@ -352,8 +363,351 @@ void test_seq_lap_khong_quay_lan_hai() {
     TEST_ASSERT_TRUE(navMode() == NavMode::DONE);
 }
 
+// ---------------------------------------------------------------- TAY (ban 1.8.4-xoay)
+static std::string turnTay(long mrad) { return cmd("TURN", (std::to_string(mrad) + ",TAY").c_str()); }
+
+// Dat xe cach MOT bien dung `mm` (bien con lai o xa). ben: 0 = +x, 1 = -x, 2 = +y, 3 = -y
+static void datCach(int ben, int mm) {
+    navStop();
+    const float x[4] = {(float)MAP_X_MAX_MM - mm, (float)MAP_X_MIN_MM + mm, 0, 0};
+    const float y[4] = {0, 0, (float)MAP_Y_MAX_MM - mm, (float)MAP_Y_MIN_MM + mm};
+    navSetPoseManual(x[ben], y[ben], 0);
+}
+
+void test_tay_199_200_349_350() {
+    const struct { int mm; const char *tay, *thuong; } ca[] = {
+        {199, "WALL", "WALL"}, {200, "ACK", "WALL"}, {252, "ACK", "WALL"}, {349, "ACK", "WALL"}, {350, "ACK", "ACK"}};
+    for (int ben = 0; ben < 4; ben++)
+        for (const auto& c : ca) {
+            datCach(ben, c.mm);
+            TEST_ASSERT_EQUAL_STRING(c.thuong, turn(785).c_str());
+            datCach(ben, c.mm);
+            TEST_ASSERT_EQUAL_STRING(c.tay, turnTay(785).c_str());
+            if (c.tay[0] != 'A') { TEST_ASSERT_TRUE(navMode() == NavMode::IDLE); continue; }
+            runUntilStopped();
+            TEST_ASSERT_TRUE(navMode() == NavMode::DONE);
+            TEST_ASSERT_FLOAT_WITHIN(0.04f, 0.785f, g_pose.th_rad);
+        }
+}
+
+// Hinh cam noi deu theo phep HOP, cung nguong.
+void test_tay_hinh_cam() {
+    const MapRect r[] = {{0, 0, 100, 100}};
+    const MapDef m{-3000, 3000, -3000, 3000, r, 1};
+    TEST_ASSERT_NOT_NULL(mapClearWhyIn(m, 299, 50, MAP_TURN_TAY_MM));
+    TEST_ASSERT_NULL(mapClearWhyIn(m, 300, 50, MAP_TURN_TAY_MM));
+}
+
+void test_tay_cac_dieu_kien_khac_nhu_turn_thuong() {
+    TEST_ASSERT_EQUAL_STRING("RANGE", turnTay(TURN_TAY_MAX_MRAD + 1).c_str());
+    TEST_ASSERT_EQUAL_STRING("RANGE", cmd("TURN", "785,XYZ").c_str());
+    for (const char* w : {"BUMP", "BATT"}) {
+        g_block = w;
+        TEST_ASSERT_EQUAL_STRING(w, turnTay(785).c_str());
+    }
+    g_block = nullptr;
+    g_link = false;
+    TEST_ASSERT_EQUAL_STRING("STATE", turnTay(785).c_str());
+    g_link = true;
+    navInit();
+    TEST_ASSERT_EQUAL_STRING("NOLOC", turnTay(785).c_str());
+    TEST_ASSERT_TRUE(navMode() == NavMode::IDLE);
+}
+
+void test_tay_dang_quay_xuong_duoi_200_thi_dung() {
+    datCach(0, 210);
+    TEST_ASSERT_EQUAL_STRING("ACK", turnTay(1571).c_str());
+    tick(10);
+    g_pose.x_m = (MAP_X_MAX_MM - 200) / 1000.0f;
+    tick();
+    TEST_ASSERT_TRUE(navMode() == NavMode::RUN);
+    g_pose.x_m = (MAP_X_MAX_MM - 199) / 1000.0f;
+    tick();
+    TEST_ASSERT_EQUAL_STRING("PAUSE,BOUNDS,0", evt("PAUSE").c_str());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmR);
+    TEST_ASSERT_TRUE(cmd("GO") != "ACK");
+}
+
+void test_tay_pause_go_stop_va_khong_dinh_sang_lenh_sau() {
+    datCach(0, 252);
+    turnTay(1571);
+    tick(30);
+    TEST_ASSERT_EQUAL_STRING("ACK", cmd("PAUSE").c_str());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+    TEST_ASSERT_EQUAL_STRING("ACK", cmd("GO").c_str());      // quay not van xet o 200 mm
+    tick(5);
+    TEST_ASSERT_EQUAL_STRING("ACK", cmd("STOP").c_str());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+    TEST_ASSERT_EQUAL_STRING("WALL", turn(785).c_str());     // TURN thuong ngay sau do: van 350 mm
+    // TURN thuong bi PAUSE roi pose lui vao duoi 350 mm: GO van bi tu choi nhu cu, du truoc do co lenh TAY
+    datCach(0, 400);
+    turn(1571);
+    tick(10);
+    cmd("PAUSE");
+    navSetPoseManual(MAP_X_MAX_MM - 252, 0, 0);
+    TEST_ASSERT_EQUAL_STRING("WALL", cmd("GO").c_str());
+}
+
+static void tayW(const char* dung);
+void test_get_room_kem_cap() {
+    TEST_ASSERT_EQUAL_STRING("ACK", cmd("GET", "ROOM").c_str());
+    TEST_ASSERT_EQUAL_STRING("CAP,TURN_TAY,200", evt("CAP,TURN_TAY").c_str());
+    TEST_ASSERT_EQUAL_STRING("CAP,TURN_MAX,628319", evt("CAP,TURN_MAX").c_str());
+    tayW("TAY_W,86,860,200");
+    TEST_ASSERT_EQUAL_STRING("EVT,0,ROOM", g_tx.back().c_str());       // khung ROOM giu nguyen, gui sau
+}
+
+// ---------------------------------------------------------------- nhieu vong (ban 1.8.5-quay)
+static long mradDo(double d) { return lround(d * 3.14159265358979 / 180.0 * 1000.0); }
+static uint32_t hanBao() {                         // $EVT,TURN_HAN cuoi cung [ms]
+    unsigned long ms = 0;
+    TEST_ASSERT_EQUAL_INT(1, sscanf(evt("TURN_HAN").c_str(), "TURN_HAN,%lu", &ms));
+    return (uint32_t)ms;
+}
+
+void test_goc_180_181_720_36000_36001_hai_chieu() {
+    TEST_ASSERT_EQUAL_INT(TURN_TAY_MAX_MRAD, mradDo(36000));
+    for (int dau : {1, -1}) {
+        for (double d : {180.0, 181.0, 720.0, 36000.0}) {
+            g_tx.clear();
+            g_phys = 0;
+            const long m = dau * mradDo(d);
+            const uint32_t t0 = g_ms;
+            TEST_ASSERT_EQUAL_STRING("ACK", turnTay(m).c_str());
+            const uint32_t han = hanBao();
+            tick();
+            TEST_ASSERT_TRUE(dau > 0 ? (g_rpmR > 0 && g_rpmL < 0) : (g_rpmR < 0 && g_rpmL > 0));
+            runUntilStopped(200000);
+            TEST_ASSERT_TRUE(navMode() == NavMode::DONE);
+            TEST_ASSERT_TRUE(g_ms - t0 < han);
+            long req, act, err;
+            done(req, act, err);
+            TEST_ASSERT_EQUAL_INT(m, req);
+            TEST_ASSERT_INT_WITHIN(40, m, act);
+            TEST_ASSERT_TRUE(fabs(g_phys - m / 1000.0) < 0.04);      // cong don 100 vong khong troi
+        }
+        TEST_ASSERT_EQUAL_STRING("RANGE", turnTay(dau * mradDo(36001)).c_str());
+        TEST_ASSERT_EQUAL_STRING("ACK", turn(dau * 3142).c_str());
+        navStop();
+        TEST_ASSERT_EQUAL_STRING("RANGE", turn(dau * mradDo(181)).c_str());   // khong TAY: van +-180 do
+        TEST_ASSERT_EQUAL_STRING("RANGE", cmd("TURN", (std::to_string(dau * mradDo(181)) + ",XYZ").c_str()).c_str());
+        TEST_ASSERT_TRUE(navMode() == NavMode::IDLE);
+    }
+    TEST_ASSERT_EQUAL_STRING("FMT", cmd("TURN", "99999999999,TAY").c_str());
+}
+
+void test_khung_dai_nhat_van_vua() {
+    char body[64], out[PROTO_MAX_LINE + 6], line[PROTO_MAX_LINE + 6];
+    snprintf(body, sizeof(body), "TURN,65535,-%ld,TAY", TURN_TAY_MAX_MRAD);
+    const size_t n = proto::buildFrame(out, sizeof(out), body);
+    TEST_ASSERT_TRUE(n > 0);
+    memcpy(line, out, n);
+    proto::Frame f;
+    TEST_ASSERT_TRUE(proto::parseLine(line, n - 1, f, false) == proto::Status::OK);
+    TEST_ASSERT_EQUAL_STRING("-628319", f.field[1]);
+    snprintf(body, sizeof(body), "EVT,4294967295,TURN_DONE,-%ld,-%ld,-%ld", TURN_TAY_MAX_MRAD, TURN_TAY_MAX_MRAD, TURN_TAY_MAX_MRAD);
+    TEST_ASSERT_TRUE(proto::buildFrame(out, sizeof(out), body) > 0);
+}
+
+static void tayW(const char* dung) { TEST_ASSERT_EQUAL_STRING(dung, evt("TAY_W").c_str()); }
+
+void test_han_theo_goc_va_toc_do_that() {
+    FollowCfg c;
+    c.baseMm = 169.0f;
+    const float r100 = TURN_TAY_MAX_MRAD / 1000.0f;
+    TEST_ASSERT_UINT32_WITHIN(50, 637907, turnTayHanMs(r100, turnTayCfg(c, 86, 200.0f)));
+    TEST_ASSERT_UINT32_WITHIN(50, 280000, turnTayHanMs(-r100, turnTayCfg(c, 200, 300.0f)));
+    TEST_ASSERT_UINT32_WITHIN(50, 408200, turnTayHanMs(r100, turnTayCfg(c, 200, 200.0f)));       // vmax kep con 135,6 do/s: han dai ra
+    TEST_ASSERT_UINT32_WITHIN(200, 1810000, turnTayHanMs(r100, turnTayCfg(c, 30, 200.0f)));
+    TEST_ASSERT_EQUAL_UINT32(NAV_PHASE_MAX_MS, turnTayHanMs(3.142f, turnTayCfg(c, 30, 200.0f)));   // <= 180 do: van 30 s
+    TEST_ASSERT_EQUAL_UINT32(TURN_TAY_HAN_MAX_MS, turnTayHanMs(NAN, turnTayCfg(c, 86, 200.0f)));   // khong bao gio vo han
+    TEST_ASSERT_EQUAL_UINT32(TURN_TAY_HAN_MAX_MS, turnTayHanMs(1e30f, turnTayCfg(c, 86, 200.0f)));
+}
+
+void test_toc_do_quay_khoang_va_mac_dinh() {
+    TEST_ASSERT_EQUAL_INT(86, navTayW());
+    TEST_ASSERT_INT_WITHIN(1, 859, (int)lroundf(W_MAX_RAD_S * 572.9578f));      // 86 = lam tron cua W_MAX_RAD_S
+    for (int w : {30, 86, 200}) { TEST_ASSERT_TRUE(navSetTayW(w)); TEST_ASSERT_EQUAL_INT(w, navTayW()); }
+    for (int w : {29, 201, 0, -86, 100000}) { TEST_ASSERT_FALSE(navSetTayW(w)); TEST_ASSERT_EQUAL_INT(200, navTayW()); }
+    navInit();                                               // khoi dong lai
+    TEST_ASSERT_EQUAL_INT(86, navTayW());
+}
+
+// Banh = w x tam xe / 2, kep theo vmax, khong theo `v`; tam xe khac thi banh khac ma toc do quay giu nguyen.
+void test_toc_do_quay_vmax_va_tam_xe() {
+    const struct { int w; float vmax, wb; int that10; } ca[] = {
+        {86, 200, 169, 860}, {200, 200, 169, 1356}, {200, 300, 169, 2000}, {200, 300, 159, 2000}, {200, 200, 159, 1441},
+        {200, 300, 250, 1375}, {30, 200, 169, 300}, {30, 200, 100, 458}};     // 100 mm: san banh 40 mm/s
+    for (const auto& c : ca)
+        for (float v : {40.0f, 200.0f}) {
+            setUp();
+            g_vmax = c.vmax;
+            g_wb = c.wb;
+            followerSetSpeed(v);
+            navSetTayW(c.w);
+            TEST_ASSERT_EQUAL_STRING("ACK", turnTay(mradDo(720)).c_str());
+            tayW((std::string("TAY_W,") + std::to_string(c.w) + "," + std::to_string(c.that10) + ",200").c_str());
+            tick(100);
+            const float banh = g_rpmR * wheelMmPerEncRev() / 60.0f;
+            TEST_ASSERT_FLOAT_WITHIN(0.2f, c.that10 / 10.0f * PI_F / 180.0f * c.wb / 2.0f, banh);
+            TEST_ASSERT_TRUE(banh <= c.vmax + 0.01f);
+            TEST_ASSERT_FLOAT_WITHIN(0.01f, -g_rpmR, g_rpmL);
+        }
+}
+
+void test_turn_thuong_khong_theo_toc_do_quay_tay() {
+    float rpm[2];
+    for (int k = 0; k < 2; k++) {
+        setUp();
+        navSetTayW(k ? 200 : 86);
+        g_vmax = 300;
+        turnTay(785);
+        cmd("STOP");
+        followerSetSpeed(200);
+        TEST_ASSERT_EQUAL_STRING("ACK", turn(3142).c_str());
+        tick(60);
+        rpm[k] = g_rpmR;
+        TEST_ASSERT_FLOAT_WITHIN(0.5f, W_MAX_RAD_S * g_wb / 2.0f, g_rpmR * wheelMmPerEncRev() / 60.0f);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(rpm[0], rpm[1]);
+}
+
+void test_dung_dung_goc_o_200_do_s() {
+    navSetTayW(200);
+    g_vmax = 300;
+    for (double d : {90.0, 720.0, 3600.0})
+        for (int dau : {1, -1}) {
+            g_tx.clear();
+            g_phys = 0;
+            const long m = dau * mradDo(d);
+            TEST_ASSERT_EQUAL_STRING("ACK", turnTay(m).c_str());
+            const uint32_t han = hanBao(), t0 = g_ms;
+            runUntilStopped(20000);
+            TEST_ASSERT_TRUE(navMode() == NavMode::DONE && g_ms - t0 < han);
+            long req, act, err;
+            done(req, act, err);
+            TEST_ASSERT_INT_WITHIN(30, 0, err);              // MOVE_TOL_MM 2 mm tren cung = 25 mrad o tam xe 159
+            TEST_ASSERT_TRUE(fabs(g_phys - m / 1000.0) < 0.03);
+        }
+}
+
+void test_gyro_bao_hoa_hoac_hong_giua_luc_quay() {
+    for (int k = 0; k < 2; k++) {
+        const char* why = k ? "PAUSE,GYRO_BAD,0" : "PAUSE,GYRO_SAT,0";
+        setUp();
+        g_diag.nGyroSat = 7;                                 // bao hoa tu truoc: khong tinh
+        TEST_ASSERT_EQUAL_STRING("ACK", turnTay(mradDo(7200)).c_str());
+        tick(200);
+        TEST_ASSERT_TRUE(navMode() == NavMode::RUN);
+        if (k) g_diag.gyroBad = true; else g_diag.nGyroSat++;
+        tick();
+        TEST_ASSERT_EQUAL_STRING(why, evt("PAUSE").c_str());
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmR);
+        cmd("STOP");                                         // TURN thuong: nhu cu, khong dung vi gyro
+        TEST_ASSERT_EQUAL_STRING("ACK", turn(1571).c_str());
+        g_diag.nGyroSat++;
+        runUntilStopped();
+        TEST_ASSERT_TRUE(navMode() == NavMode::DONE);
+    }
+}
+
+void test_nhieu_vong_het_han_thi_dung() {
+    g_frozen = true;
+    g_pct = 0;
+    TEST_ASSERT_EQUAL_STRING("ACK", turnTay(mradDo(36000)).c_str());
+    const uint32_t han = hanBao();
+    TEST_ASSERT_TRUE(han > NAV_RUN_MAX_MS);
+    tick((int)(han / 20) - 2);
+    TEST_ASSERT_TRUE(navMode() == NavMode::RUN);
+    tick(5);
+    TEST_ASSERT_EQUAL_STRING("PAUSE,TIMEOUT,0", evt("PAUSE").c_str());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+    navStop();                                               // TURN thuong ngay sau do: han 30 s cu
+    TEST_ASSERT_EQUAL_STRING("ACK", turn(1571).c_str());
+    tick((int)(NAV_PHASE_MAX_MS / 20) - 5);
+    TEST_ASSERT_TRUE(navMode() == NavMode::RUN);
+    tick(10);
+    TEST_ASSERT_TRUE(navMode() == NavMode::PAUSE);
+}
+
+void test_nhieu_vong_pause_go_quay_not_va_han_moi() {
+    const long m = mradDo(3600);
+    turnTay(m);
+    const uint32_t han = hanBao();
+    tick(1500);                                              // ~30 s, hon 6 vong
+    TEST_ASSERT_TRUE(g_phys > 6 * 6.28 && g_phys < 8 * 6.28);
+    TEST_ASSERT_EQUAL_STRING("ACK", cmd("PAUSE").c_str());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+    tick(20000);                                             // dung lau khong tinh vao han
+    navSetTayW(TURN_TAY_W_MIN_DPS);                          // doi toc do luc PAUSE: han phai theo toc do moi
+    g_tx.clear();
+    TEST_ASSERT_EQUAL_STRING("ACK", cmd("GO").c_str());
+    TEST_ASSERT_TRUE(hanBao() != han);
+    runUntilStopped(20000);
+    TEST_ASSERT_TRUE(navMode() == NavMode::DONE);
+    TEST_ASSERT_TRUE(fabs(g_phys - m / 1000.0) < 0.04);
+}
+
+void test_nhieu_vong_cac_bao_ve_con_nguyen() {
+    const struct { const char* why; void (*gay)(); } ca[] = {
+        {"LINK", [] { g_link = false; }},
+        {"STALL_L", [] { g_frozen = g_stallRpm = true; }},
+        {"BOUNDS", [] { g_pose.x_m = (MAP_X_MAX_MM - 199) / 1000.0f; }}};
+    for (const auto& c : ca) {
+        setUp();
+        turnTay(-mradDo(7200));
+        tick(500);                                           // da qua mot vong
+        TEST_ASSERT_TRUE(navMode() == NavMode::RUN && g_phys < -6.3);
+        c.gay();
+        tick((int)(NAV_STALL_MS / 20) + 5);
+        TEST_ASSERT_EQUAL_STRING((std::string("PAUSE,") + c.why + ",0").c_str(), evt("PAUSE").c_str());
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmR);
+    }
+    for (const char* w : {"BUMP", "BATT", "BAT3S"}) {        // safety.cpp goi navPause(ly do)
+        setUp();
+        turnTay(mradDo(7200));
+        tick(500);
+        navPause(w);
+        TEST_ASSERT_EQUAL_STRING((std::string("PAUSE,") + w + ",0").c_str(), evt("PAUSE").c_str());
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+    }
+    setUp();
+    turnTay(mradDo(7200));
+    tick(500);
+    TEST_ASSERT_EQUAL_STRING("ACK", cmd("STOP").c_str());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, g_rpmL);
+    TEST_ASSERT_TRUE(navMode() == NavMode::IDLE);
+    TEST_ASSERT_EQUAL_STRING("STATE", cmd("GO").c_str());
+}
+
+void test_turn_thuong_khong_bao_han() {
+    turn(1571);
+    TEST_ASSERT_EQUAL_STRING("", evt("TURN_HAN").c_str());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_goc_180_181_720_36000_36001_hai_chieu);
+    RUN_TEST(test_khung_dai_nhat_van_vua);
+    RUN_TEST(test_han_theo_goc_va_toc_do_that);
+    RUN_TEST(test_nhieu_vong_het_han_thi_dung);
+    RUN_TEST(test_nhieu_vong_pause_go_quay_not_va_han_moi);
+    RUN_TEST(test_nhieu_vong_cac_bao_ve_con_nguyen);
+    RUN_TEST(test_turn_thuong_khong_bao_han);
+    RUN_TEST(test_toc_do_quay_khoang_va_mac_dinh);
+    RUN_TEST(test_toc_do_quay_vmax_va_tam_xe);
+    RUN_TEST(test_turn_thuong_khong_theo_toc_do_quay_tay);
+    RUN_TEST(test_dung_dung_goc_o_200_do_s);
+    RUN_TEST(test_gyro_bao_hoa_hoac_hong_giua_luc_quay);
+    RUN_TEST(test_tay_199_200_349_350);
+    RUN_TEST(test_tay_hinh_cam);
+    RUN_TEST(test_tay_cac_dieu_kien_khac_nhu_turn_thuong);
+    RUN_TEST(test_tay_dang_quay_xuong_duoi_200_thi_dung);
+    RUN_TEST(test_tay_pause_go_stop_va_khong_dinh_sang_lenh_sau);
+    RUN_TEST(test_get_room_kem_cap);
     RUN_TEST(test_khung_turn_hop_le_va_sai_dang);
     RUN_TEST(test_nhan_khi_idle_va_done);
     RUN_TEST(test_tu_choi_theo_trang_thai);

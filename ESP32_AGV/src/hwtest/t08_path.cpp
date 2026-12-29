@@ -193,6 +193,8 @@ static void help() {
     linkLog("t08: tof bu [<mm>|def] - bu khoang cach ToF (-50..50; luu NVS); `tof bu` de xem");
     linkLog("t08: vmax [<mm/s>|def] - toc do toi da THAT cua xe (%d..%d; luu NVS); do bang `vtest floor`",
             VMAX_MIN_MM_S, VMAX_MAX_MM_S);
+    linkLog("t08: wtay [<do/s>|def] - toc do quay cua nut Xoay tai cho (%d..%d; chi RAM)", TURN_TAY_W_MIN_DPS,
+            TURN_TAY_W_MAX_DPS);
     linkLog("t08: acc [<mm/s2>|def] - doc TANG toc cua nav (%ld..%ld; luu NVS); do bang `vtest acc`",
             ACC_MIN_MM_S2, ACC_MAX_MM_S2);
     linkLog("t08: dec [<mm/s2>|def] - doc GIAM toc cua nav (%ld..%ld; luu NVS); do bang `vtest brake`",
@@ -345,6 +347,25 @@ static void cmdAccDec(const char* ten, const char* a1, bool laAcc) {
                 (double)accBrakeDistMm(vXeMaxMmS(), (float)v));
 }
 
+// Lenh `wtay [<do/s>|def]` (ban 1.8.5-quay): toc do quay cua RIENG $TURN,...,TAY. Chi RAM: khoi dong lai ve mac dinh.
+static void cmdWtay(const char* a1) {
+    if (a1 && navMode() == NavMode::RUN) { linkLog("wtay: dang RUN - khong doi toc do quay giua chang"); return; }
+    if (a1 && strcmp(a1, "def") == 0) navSetTayW(TURN_TAY_W_DEF_DPS);
+    else if (a1) {
+        char* end = nullptr;
+        const long w = strtol(a1, &end, 10);
+        if (!*a1 || (end && *end) || w < TURN_TAY_W_MIN_DPS || w > TURN_TAY_W_MAX_DPS || !navSetTayW((int)w)) {
+            linkLog("wtay: `%s` khong hop le hoac ngoai %d..%d do/s - KHONG doi (hien %d)", a1, TURN_TAY_W_MIN_DPS,
+                    TURN_TAY_W_MAX_DPS, navTayW());
+            return;
+        }
+    }
+    const int t = navTayWThat10();
+    linkLog("wtay %d do/s (chi trong RAM); chay that %d.%d do/s (vmax %.0f, tam xe %.1f mm)", navTayW(), t / 10, t % 10,
+            (double)vXeMaxMmS(), (double)wheelBaseMm());
+    navSendTayW();
+}
+
 static void cmdGkcw(const char* a1) {
     if (!a1) {
         // Ban 1.1.0: dai hon ngan sach khung thi bi CAT (dau '~' + bo dem), khong con bi bo am tham
@@ -461,9 +482,10 @@ static void onRaw(char* line) {
         nofixCmd(a1, a2, a3);
         return;
     }
-    if (strcmp(cmd, "wb") == 0) { cmdWb(a1); return; }
+    if (strcmp(cmd, "wb") == 0) { cmdWb(a1); if (a1) navSendTayW(); return; }
     if (strcmp(cmd, "gkcw") == 0) { cmdGkcw(a1); return; }
-    if (strcmp(cmd, "vmax") == 0) { cmdVmax(a1); return; }
+    if (strcmp(cmd, "vmax") == 0) { cmdVmax(a1); if (a1) navSendTayW(); return; }
+    if (strcmp(cmd, "wtay") == 0) { cmdWtay(a1); return; }
     if (strcmp(cmd, "acc") == 0) { cmdAccDec("acc", a1, true); return; }
     if (strcmp(cmd, "dec") == 0) { cmdAccDec("dec", a1, false); return; }
     // `vtest abort` phai nhan duoc MOI LUC (ke ca dang chay bai thu); `air` / `floor` thi CHI khi
@@ -583,6 +605,7 @@ void setup() {
     ioSafePinsInit();   // DONG DAU TIEN
     linkInit();
     linkSendBoot();
+    navSendCap();            // ban 1.8.4-xoay: khung rieng, gui TRUOC ROOM
     roomSendEvt(millis());   // ban 1.6.0: ten phong + ma khung - KHUNG RIENG, khong nam trong $BOOT
     ioInit();           // can va cham (chong doi) + coi - them 2026-11-21
     initMotorMCPWM();   // ket thuc bang motorStopAll()
@@ -609,6 +632,7 @@ void setup() {
     odomSetGyroPresent(s_gyroOk);
     safetyInit();
     navInit();
+    navSendTayW();      // bao lai: luc navSendCap() o tren vmax / wb chua nap tu NVS nen so "chay that" co the sai
 #if SCAN_FW
     scanInit();
 #endif

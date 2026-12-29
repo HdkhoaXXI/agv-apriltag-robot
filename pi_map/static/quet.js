@@ -66,7 +66,7 @@ function qKhoaUi(on) {
     ctl.querySelectorAll(".group").forEach((g) => {
         g.inert = on ? QUET_NHOM_MO.indexOf(g.id) < 0 : g.id === "quet-lo-nhom";
     });
-    const cot = ctl.querySelector(".ctl-cot");                 // POSE / Chờ ở mốc / MỐC / lộ trình…
+    const cot = ctl.querySelector(".ctl-cot");                 // POSE / Chờ ở mốc / Quét tag / Tốc độ… (MỐC, LOOP TOUR nằm trong khối "Lộ trình" ở trên)
     if (cot) cot.inert = on;
     if (on && typeof vttMo !== "undefined" && vttMo) vttDong();
     const hep = qEl("noi-pause");                              // PAUSE duy nhất của trang: khoá như máy chủ

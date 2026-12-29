@@ -15,6 +15,8 @@ const DB_VI = {                  // lý do $EVT,PAUSE -> [vì sao dừng, việc
     TIMEOUT: ["quá thời gian", ""], TURN: ["chỗ quá hẹp để quay", "Dời xe ra."],
     POSE_JUMP: ["định vị nhảy xa", ""], STALL_L: ["bánh trái bị kẹt", "Gỡ kẹt rồi chạy tiếp."],
     STALL_R: ["bánh phải bị kẹt", "Gỡ kẹt rồi chạy tiếp."],
+    GYRO_SAT: ["gyro bão hoà", "Quay chậm hơn."],
+    GYRO_BAD: ["gyro lỗi", "Định vị lại."],
     EXIT_LAW: ["tới quá gần biên", ""],
     EXIT_DIST: ["đi quá 300 mm", ""],
     EXIT_YAW: ["lệch hướng", ""]

@@ -1200,7 +1200,7 @@ class TestXoay(CsvBase):
         self.assertEqual(self.turns(), [])
 
     def test_esp_ctl_chan_turn_sai(self):
-        for args in ((), (3143,), (-3143,), (1.5,), ("90",), (1, 2)):
+        for args in ((), (3143,), (-3143,), (1.5,), ("90",), (1, 2), (1, "tay"), (1, "TAY", "TAY"), (628320, "TAY")):
             self.assertEqual(self.ctl.command("TURN", *args)["ma_loi"], "CAM", args)
         self.assertEqual(self.turns(), [])
 
@@ -1400,6 +1400,7 @@ class TestApiXoayNgay(TestApiLoTrinh):
         for bang in (webapp.DAT_CHU, webapp.SCAN_CHAN_FW):
             self.assertIn("/api/ctl/goto", bang)
             self.assertIn("/api/ctl/xoay", bang)
+            self.assertIn("/api/ctl/xoay_tay", bang)
 
 
 class TestApiXoay(StoreBase):

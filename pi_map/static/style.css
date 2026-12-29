@@ -682,17 +682,22 @@ body.dang-scan [inert] { opacity: .45; }
 .ctl-pose-o { margin: var(--sp-1) 0 0; }
 .ctl-chay { flex: 1 0 100%; }
 .ctl-chay button { justify-content: center; min-width: 0; white-space: normal; }
+.ctl-chay .ctl-chu, .ctl-chay #ctl-vong-row { grid-column: 1 / -1; }      /* dưới hàng MỐC / LOOP TOUR */
 /* lý do khoá ngay dưới từng nút: luôn có chữ, tối đa hai dòng, dài hơn thì "…" (đủ chữ ở chú thích nổi) */
 .ctl-chay .ctl-ly { font-size: var(--fs-1); line-height: 1.4; height: 2.8em; margin: 0; color: var(--mut);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ctl-cho-nhan, .ctl-cho-giai { font-size: var(--fs-1); color: var(--mut); }
 .ctl-cho-giai { margin: 2px 0 0; }
 #ctl-v-khoa .ic { display: inline-block; vertical-align: -.2em; }
-.panel .ctl-cot #ctl-cho, .panel .ctl-cot #ctl-quet-r, .panel .ctl-cot #ctl-ne-cho, .panel .ctl-cot #ctl-v-o { width: 100%; margin: 2px 0 var(--sp-1); }
+.panel .ctl-cot #ctl-cho, .panel .ctl-cot #ctl-quet-r, .panel .ctl-cot #ctl-ne-cho, .panel .ctl-cot #ctl-v-o, .panel .ctl-cot #ctl-xt-o, .panel .ctl-cot #ctl-acc-o, .panel .ctl-cot #ctl-dec-o, .panel .ctl-cot #ctl-xw-o { width: 100%; margin: 2px 0 var(--sp-1); }
 .ctl-doi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 /* một dòng cố định dưới nút: chữ đổi không làm nút bên dưới xê dịch */
-.ctl-cot .ctl-chu { font-size: var(--fs-1); color: var(--mut); margin: 2px 0 var(--sp-1); height: 1.45em;
+.ctl-cot .ctl-chu, .ctl-chay .ctl-chu { font-size: var(--fs-1); color: var(--mut); margin: 2px 0 var(--sp-1); height: 1.45em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* dưới nút "Xoay tại chỗ", trần tốc độ, nhắc acc / dec: luôn có chữ, cao cố định 2 dòng (đủ câu dài nhất kèm số mm) để thứ bên dưới không xê dịch */
+.ctl-xt-chu { font-size: var(--fs-1); line-height: 1.4; height: 2.8em; margin: 2px 0 var(--sp-1); color: var(--mut); overflow: hidden; }
+#ctl-v-khoa .ic { margin: -4px 0; }             /* ổ khoá hiện ra không làm dòng nhãn cao thêm */
+.ctl-cot .canh-chu { color: var(--warn); }
 /* POSE: xanh = xe có pose, trắng = cần đặt pose; ba cách đặt: trắng / đang chọn (aria-pressed) / cam = chờ xác nhận */
 #ctl-pose.xanh, #ctl-pose.xanh:hover:not(:disabled) { background: var(--ok); color: var(--on-ok); border-color: var(--ok); }
 #ctl-pose.trang, #ctl-pose-hai [aria-pressed="false"], #ctl-pose-do[aria-pressed="false"] { background: var(--card); color: var(--fg); }

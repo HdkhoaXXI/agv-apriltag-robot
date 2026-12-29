@@ -61,6 +61,7 @@ static bool mapVerdict(const char* reason, const char** why) {
 }
 bool safetyMapBoundsOk(float x_mm, float y_mm, const char** why) { return mapVerdict(mapBoundsWhy(x_mm, y_mm), why); }
 bool safetyMapTurnOk(float x_mm, float y_mm, const char** why) { return mapVerdict(mapTurnWhy(x_mm, y_mm), why); }
+bool safetyMapTurnTayOk(float x_mm, float y_mm, const char** why) { return mapVerdict(mapTurnTayWhy(x_mm, y_mm), why); }
 bool safetyMapMoveOk(float fwd_mm, const char** why) { return mapVerdict(mapMoveWhy(fwd_mm), why); }
 
 // Watchdog lenh CMD_WATCHDOG_MS: chua nhan khung hop le nao tu luc khoi dong -> false (khong cho chay motor).

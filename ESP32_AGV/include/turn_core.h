@@ -14,7 +14,7 @@ enum class TurnPhase : uint8_t { ROTATE, SETTLE, DONE };
 struct TurnCore {
     bool active = false;     // con lenh TURN dang do (ke ca khi PAUSE)
     float req = 0;           // goc yeu cau
-    float done = 0;          // goc da quay (cong don, khong quy vong)
+    double done = 0;         // goc da quay (cong don, khong quy vong); double: 100 vong = hon 12 000 lan cong
     float thPrev = 0;
     float vPrev = 0;
     int dir = 0;
@@ -46,10 +46,31 @@ inline void turnResume(TurnCore& c) {
     c.dir = c.req - c.done >= 0 ? 1 : -1;
 }
 
+// Cau hinh quay cua $TURN,...,TAY (ban 1.8.5-quay): banh = wDps x tam xe / 2, KHONG theo cfg.vTurn (lenh `v`) va cfg.wMax; kep ve
+// vCapMmS (vmax), san MOVE_V_MIN_MM_S (accProfileV cung san o do). Doc tang / giam toc giu theo acc / dec.
+inline FollowCfg turnTayCfg(FollowCfg cfg, int wDps, float vCapMmS) {
+    float v = wDps * 3.14159265f / 180.0f * cfg.baseMm / 2.0f;
+    if (v > vCapMmS) v = vCapMmS;
+    if (!(v >= MOVE_V_MIN_MM_S)) v = MOVE_V_MIN_MM_S;
+    cfg.vTurn = v;
+    cfg.wMax = v * 2.0f / cfg.baseMm;
+    return cfg;
+}
+
+// Toc do quay THAT sau khi kep [0,1 do/s].
+inline int turnTayDps10(const FollowCfg& tayCfg) { return (int)lroundf(tayCfg.wMax * 1800.0f / 3.14159265f); }
+
+// Han ca lan chay theo goc CON LAI va toc do quay THAT (`tayCfg` = turnTayCfg()). Khong bao gio vo han.
+inline uint32_t turnTayHanMs(float remRad, const FollowCfg& tayCfg) {
+    const float ms = TURN_TAY_HAN_K * fabsf(remRad) / tayCfg.wMax * 1000.0f + (float)TURN_TAY_HAN_EXTRA_MS;
+    if (ms <= (float)NAV_PHASE_MAX_MS) return NAV_PHASE_MAX_MS;
+    return ms < (float)TURN_TAY_HAN_MAX_MS ? (uint32_t)ms : (uint32_t)TURN_TAY_HAN_MAX_MS;      // NaN / vo cung -> tran
+}
+
 // Tra ve w [rad/s] cho tick nay; c.ph == DONE sau khi da quay xong va dung han.
 inline float turnStep(TurnCore& c, uint32_t now, float dt, const FollowCfg& cfg) {
     if (c.ph == TurnPhase::ROTATE) {
-        const float er = c.req - c.done;
+        const float er = (float)(c.req - c.done);
         if (!followRotateReached(er, c.dir, cfg)) return followRotateW(c.vPrev, er, c.dir, dt, cfg);
         c.ph = TurnPhase::SETTLE;
         c.tPh = now;

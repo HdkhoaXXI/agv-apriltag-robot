@@ -38,6 +38,9 @@ inline const char* mapBoundsWhy(float x_mm, float y_mm) { return mapClearWhy(x_m
 // Quay tai cho: tam xe phai cach tuong va vat can >= MAP_TURN_CLEAR_MM.
 inline const char* mapTurnWhy(float x_mm, float y_mm) { return mapClearWhy(x_mm, y_mm, MAP_TURN_CLEAR_MM); }
 
+// Quay tai cho do NGUOI bam ($TURN,...,TAY): >= MAP_TURN_TAY_MM.
+inline const char* mapTurnTayWhy(float x_mm, float y_mm) { return mapClearWhy(x_mm, y_mm, MAP_TURN_TAY_MM); }
+
 // CHUA co odometry (buoc 5b, 6): chi gioi han quang duong 1 lenh di thang (mm, am = lui), coi nhu xe o goc huong +x.
 inline const char* mapMoveWhy(float fwd_mm) {
     if (fwd_mm > MAP_NOODOM_FWD_MAX_MM) return "fwd dai hon khoang tu goc toi tuong truoc tru le";

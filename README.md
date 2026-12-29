@@ -45,14 +45,16 @@ Tap a line to ride it station by station. Tap a station to read what it does, se
 
 ## Current version
 
-The `main` branch holds firmware **1.8.3-bien** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026). This is the build running on the
-robot and described in the thesis. Items marked "experimental" have not met their target yet or need more testing on the robot.
+The `main` branch holds firmware **1.8.5-quay** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026), the build on the robot since
+29 December 2026. The thesis describes firmware **1.8.3-bien**: [browse it at commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Items marked "experimental" have not met their target yet or need more testing on the robot.
 Previous build, firmware **1.8.1** · Pi **2.7.0**: [browse it at commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Main additions since the first public copy:
 
 | Version | What changed |
 |---|---|
+| Firmware 1.8.5-quay (experimental) | "Xoay tại chỗ" (rotate in place) button on the map: any angle up to 100 turns, with its own turning speed of 30 to 200 °/s (86 by default). It works down to 200 mm from the boundary; routes still need 350 mm and stay within ±180°. On 29 December 2026, during turns of many revolutions, STOP and a hand-pressed bumper each stopped the robot. The ToF sensor does not stop it while turning. Not tried yet: high turning speeds, turning at 200 to 350 mm from the boundary, a full 100-turn run |
+| Map page, 29 December 2026 | Fields for acceleration and deceleration (100 to 600 mm/s²). Speed up to 300 mm/s after a confirmation; the default limit is still 200, and 300 has not been measured on the robot |
 | Firmware 1.8.3-bien (experimental) | `$EXIT` command: when the robot sits too close to the boundary it drives straight out, up to 300 mm at 60 mm/s, checking its rules every 20 ms. On the map it is the "Ra khỏi biên" (leave the boundary) button |
 | AGV Live, 26–27 December 2026 (the page still shows v2.3.0) | "Measure and calibrate" section: three-way camera extrinsic calibration, tape measurement of the robot to any wall, comparison with the camera before saving. Low and empty battery warnings on both pages |
 | Configuration, 28 December 2026 | Map of 11 tags re-measured with a tape, camera angles re-estimated from 8 positions |

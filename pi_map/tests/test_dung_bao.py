@@ -16,7 +16,7 @@ import test_esp_ctl as tec
 
 YEN = {"mode": "IDLE", "age_s": .1, "why": "", "lan": False, "boot_s": None, "link": True, "can_pose": False,
        "lt_chay": False, "scan_nghi": False, "huy_ne": False}
-LY_DO = ("USER", "BUMP", "TOF", "BATT", "BAT3S", "NOFIX", "LINK", "BOUNDS", "TIMEOUT", "TURN", "POSE_JUMP", "STALL_L", "STALL_R",
+LY_DO = ("USER", "BUMP", "TOF", "BATT", "BAT3S", "NOFIX", "LINK", "BOUNDS", "TIMEOUT", "TURN", "POSE_JUMP", "STALL_L", "STALL_R", "GYRO_SAT", "GYRO_BAD",
          "EXIT_LAW", "EXIT_DIST", "EXIT_YAW")
 
 

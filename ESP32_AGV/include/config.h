@@ -24,7 +24,12 @@
 // pause_evt_core.h, test_pauseevt). Ly do PAUSE khac giu nguyen khung.
 // Ban 1.8.3-bien (26/12/2026, THU NGHIEM, nguoi dung duyet): lenh $EXIT - tien thang ra khoi vung sat bien (exit_core.h,
 // test_exit). Khong co ai gui $EXIT thi hanh vi y het 1.8.2.
-#define FW_VERSION "1.8.3-bien"
+// Ban 1.8.4-xoay (29/12/2026, THU NGHIEM, nguoi dung duyet): tham so tuy chon cuoi $TURN,seq,mrad,TAY = nguoi bam nut "Xoay tai
+// cho": cho quay khi cach bien / hinh cam >= MAP_TURN_TAY_MM. $TURN khong co TAY, lap duong, EXIT, quet tag: van 350 mm nhu cu.
+// Ban 1.8.5-quay (29/12/2026, THU NGHIEM, nguoi dung duyet): $TURN,...,TAY nhan toi +-100 vong, han gio rieng theo goc va toc do quay
+// (turn_core.h turnTayHanMs), bao Pi bang $EVT,TURN_HAN,<ms>. Toc do quay rieng cua TAY: lenh `wtay` (chi RAM), $EVT,TAY_W.
+// $TURN khong co TAY, lap duong, quet tag: van +-180 do, W_MAX_RAD_S va han cu.
+#define FW_VERSION "1.8.5-quay"
 
 // ---------- FIRMWARE QUET TAG (ban 1.9.0, env new_scan, -DSCAN_FW=1; new_release KHONG co co nay) ----------
 // Xe tu di qua cac diem + huong dung cua include/config_scan.h (AGV Map sinh, khong vao git) de camera Pi do lai tag.
@@ -120,6 +125,10 @@ static_assert(MAP_OBST_N <= MAP_OBST_MAX,
               "(toi da MAP_OBST_MAX)");
 constexpr int MAP_MARGIN_MM = 200;        // le an toan quanh bien va vat can: tam xe khong duoc vao
 constexpr int MAP_TURN_CLEAR_MM = 350;    // khong quay tai cho khi tam xe cach bien / vat can < 0,35 m
+// Rieng $TURN,...,TAY (nguoi bam, dang nhin xe): 150 mm (tam truc -> goc xa nhat, do tay 03/12/2026) + 50 mm le.
+constexpr int MAP_TURN_TAY_MM = 200;
+static_assert(MAP_TURN_TAY_MM == MAP_MARGIN_MM,
+              "dang quay TAY ma tam xe xuong duoi MAP_TURN_TAY_MM thi dung bang kiem BOUNDS moi tick (MAP_MARGIN_MM): hai so phai bang nhau");
 // CHUA co odometry (t05 map, t06): coi nhu xe o goc (0, 0) huong +x -> gioi han quang duong 1 lenh di thang.
 constexpr int MAP_BACK_MAX_MM = 100;      // lui toi da 1 lenh
 constexpr int MAP_NOODOM_FWD_MAX_MM = MAP_X_MAX_MM - MAP_MARGIN_MM;   // 1155
@@ -486,6 +495,16 @@ constexpr uint32_t NAV_RUN_MAX_MS = 180000;    // ca 1 lenh GOTO
 constexpr uint32_t NAV_STALL_MS = 1000;        // |%| >= 10 ma rpm ~ 0 lien tuc -> dung (nhu t06 / t07)
 // Lenh TURN (ban 1.5.0): goc tuong doi, mrad; +-180 do = +-3141,6 mrad -> nhan toi +-3142.
 constexpr long TURN_MAX_MRAD = 3142;
+// $TURN,...,TAY (ban 1.8.5-quay): +-100 vong = +-628318,5 mrad. Han CA lan chay (quay + dung han) tinh lai moi lan RUN, ke ca GO sau PAUSE:
+//   T = TURN_TAY_HAN_K x goc con lai / toc do quay dat + TURN_TAY_HAN_EXTRA_MS, kep trong [NAV_PHASE_MAX_MS; TURN_TAY_HAN_MAX_MS]
+constexpr long TURN_TAY_MAX_MRAD = 628319;
+constexpr float TURN_TAY_HAN_K = 1.5f;
+constexpr int TURN_TAY_HAN_EXTRA_MS = 10000;
+constexpr int TURN_TAY_HAN_MAX_MS = 1900000;   // tran cung ~32 phut; pi_map doc so nay
+// Toc do quay THAN XE cua rieng $TURN,...,TAY [do/s], lenh `wtay` (chi RAM, khoi dong lai ve mac dinh). Khong lien quan W_MAX_RAD_S.
+constexpr int TURN_TAY_W_MIN_DPS = 30;
+constexpr int TURN_TAY_W_DEF_DPS = 86;         // ~ W_MAX_RAD_S 1,5 rad/s = toc do quay truoc ban 1.8.5
+constexpr int TURN_TAY_W_MAX_DPS = 200;        // TRAN TAM: chua do muc rung khi quay nhanh. Gyro thang +-250 do/s. Doi o DAY, web doc theo xe
 // Lenh EXIT (ban 1.8.3-bien, thu nghiem): tien thang ra khoi vung sat bien / hinh cam.
 constexpr float EXIT_V_MM_S = 60.0f;
 constexpr int EXIT_MAX_MM = 300;               // quang toi da
@@ -525,6 +544,12 @@ static_assert(NOFIX_WAIT_MS_MAX < NAV_PHASE_MAX_MS, "T_cho toi da phai nho hon h
 // Mac dinh = WHEEL_BASE_MM cua board (KHONG doi so do trong board_*.h). Khoang cho phep chi de chan go nham.
 constexpr float WBASE_MIN_MM = 100.0f;
 constexpr float WBASE_MAX_MM = 250.0f;
+// 100 vong o toc do cham nhat (TURN_TAY_W_MIN_DPS; vmax thap nhat + tam xe rong nhat van nhanh hon muc do) khong cham tran cung.
+static_assert(VMAX_MIN_MM_S * 2.0f / WBASE_MAX_MM * 57.29578f >= TURN_TAY_W_MIN_DPS, "vmax thap nhat lam TAY quay cham hon TURN_TAY_W_MIN_DPS");
+static_assert(TURN_TAY_HAN_K * TURN_TAY_MAX_MRAD * 57.29578f / TURN_TAY_W_MIN_DPS + TURN_TAY_HAN_EXTRA_MS <= TURN_TAY_HAN_MAX_MS,
+              "TURN_TAY_HAN_MAX_MS khong du cho 100 vong o toc do cham nhat");
+static_assert(TURN_TAY_W_MIN_DPS < TURN_TAY_W_DEF_DPS && TURN_TAY_W_DEF_DPS < TURN_TAY_W_MAX_DPS && TURN_TAY_W_MAX_DPS < 247,
+              "toc do quay TAY phai duoi nguong bao hoa gyro (GYRO_SAT_FRAC x 250 do/s)");
 
 // ---------- He so thang gyro RIENG CHO CHIEU KIM DONG HO (lenh `gkcw`, luu NVS; FINALFIX muc 3) ----------
 // Viec mo: buoc 7 (2026-11-21) do quay nguoc chieu kim dong ho (ccw) khop, con CHIEU KIM DONG HO (cw) VUOT +7,7 do.

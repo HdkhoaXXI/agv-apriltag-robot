@@ -136,7 +136,7 @@ một kết nối, một khung, chờ ACK / NAK đúng `seq` tối đa 1 s, **kh
   không gửi gì tới xe. pi_map khởi động là **đang khoá**. `PAUSE` luôn bấm được. Mỗi lần bấm ghi vào thẻ Sự kiện.
   **Phạm vi:** chỉ chặn đường qua web – lệnh gõ terminal vẫn tới xe và không đổi trạng thái nút; không liên quan cờ
   phiên `Agvrun`. Web đang khoá mà xe chạy do lệnh terminal: bấm `PAUSE` hoặc `STOP` dưới bản đồ.
-- **Thẻ Điều khiển, khung "Lệnh điều khiển" (bản 1.4.0):** một cột `GO` · `MỐC` · `LOOP TOUR` (`PAUSE` ở hàng cố định dưới bản đồ từ 2.6.1), mỗi nút một dòng
+- **Thẻ Điều khiển, khung "Lệnh điều khiển" (bản 1.4.0):** một cột `GO` (`MỐC`, `LOOP TOUR` nằm trong khối "Lộ trình", dưới hai nút chạy; `PAUSE` ở hàng cố định dưới bản đồ từ 2.6.1), mỗi nút một dòng
   ghi chú. `GO` luôn hiện, chỉ bấm được khi `$STA` (≤ 2 s) là `PAUSE` và STOP đã mở khoá; lúc khoá ghi rõ lý do (chưa định
   vị, đang chạy…), lúc `PAUSE` ghi lý do của `$EVT,PAUSE` và chặng đang dở. `MỐC` = bật / tắt chế độ thêm mốc.
 - **Lộ trình (danh sách mốc):** "MỐC" **thêm ô vào danh sách** (chưa gửi gì), nhãn a…z theo thứ tự tạo, tối đa
@@ -887,7 +887,9 @@ Không có `py_mini_racer`: `test_js_dom.py` **skip hết** (phần JS coi như 
 
 ### Ô "Tốc độ" (2.8.0)
 
-- `POST /api/ctl/toc_do {mm_s}`: bội 10, 40…`vmax`; gửi dòng chữ `v <mm/s>` một lần, chờ `$LOG v …`. Chỉ nằm trong RAM của ESP.
+- `POST /api/ctl/toc_do {mm_s[, nang_tran]}`: bội 10, 40…300; gửi dòng chữ `v <mm/s>` một lần, chờ `$LOG v …`. Chỉ nằm trong RAM của ESP. Quá trần `vmax` thì cần
+  `nang_tran`: gửi `vmax <n>` (xe lưu Flash), chờ `$LOG`, rồi mới gửi `v`. `{ve_200: true}`: `vmax def` rồi `v 200`.
+- `POST /api/ctl/gia_toc {ten: "acc"|"dec", so | mac_dinh}`: 100…600 mm/s², xe lưu Flash. `POST /api/ctl/toc_do_quay {do_s | mac_dinh}`: °/s, chỉ nút "Xoay tại chỗ", chỉ RAM.
 - Có lượt chạy (RUN, PAUSE, đứng chờ ở mốc, tự né) → 409, ô khoá; hết lượt / STOP thì mở. Không giữ quyền → 423.
 - `vmax` nghe từ `$LOG` (xe nói lúc khởi động nếu có số lưu, khi gõ `vmax` / `info` / `v`, khi kẹp); chưa nghe → 200. Trần thật
   thấp hơn thì xe tự kẹp, web hiện số xe báo.

@@ -30,6 +30,7 @@ import ctl_csv
 import tag_predict
 import tham_khao
 import thoat_bien
+import xoay_tay
 import huong_dan_nap
 import quet_tag
 import quyen_lai
@@ -586,9 +587,12 @@ def ctl_info(allowed):
     d["quet_r"] = quet_r_info()
     d["tu_ne"] = dict(map_store.load_ne(d["map_dung"]["file"]), min=tu_ne.CHO_MIN_S, max=tu_ne.CHO_MAX_S)
     # `khoa` = đang có lượt chạy, kể cả lúc PAUSE: web không đổi được tốc độ (terminal thì được)
-    d["toc_do"] = dict(_route().toc_do() if CTL is not None else {"mm_s": None, "max": ctl_lotrinh.V_XE_MAX_MD, "khoa": True},
-                       min=esp_ctl.V_MIN_MM_S, buoc=esp_ctl.V_BUOC)
+    d["toc_do"] = dict(_route().toc_do() if CTL is not None else {"mm_s": None, "tran": ctl_lotrinh.V_XE_MAX_MD,
+                       "tran_md": ctl_lotrinh.V_XE_MAX_MD, "ly": "", "khoa": True}, min=esp_ctl.V_MIN_MM_S, max=esp_ctl.V_MAX_MM_S, buoc=esp_ctl.V_BUOC)
+    gt = STATE.route_now()["gt"] if CTL is not None else {}
+    d["gia_toc"] = {"acc": gt.get("acc"), "dec": gt.get("dec"), "min": esp_ctl.GT_MIN, "max": esp_ctl.GT_MAX, "md": esp_ctl.GT_MD}
     d["thoat"] = thoat_info(khung)
+    d["xoay_tay"] = xoay_tay_info(khung)
     d["lo_trinh"] = None
     if CTL is not None:
         d.update(CTL.snapshot())
@@ -634,6 +638,28 @@ def thoat_info(khung):
     d.update(x_mm=round(x), y_mm=round(y), pose_s=None if tuoi is None else round(tuoi),
              khoa=_route().chi_mo_phong(khung) or _route().thoat_khoa())
     return d
+
+
+# ---------------------------------------------------------------- NÚT "XOAY TẠI CHỖ" (thử nghiệm, người dùng yêu cầu 2026-12-29)
+XOAY_TAY = xoay_tay.Xem()
+
+
+def xoay_tay_info(khung):
+    """Khoảng cách tới biên / vật cản và lý do vị trí này không quay được; None = điều khiển tắt. KHÔNG gửi gì tới xe.
+    Trang và /api/ctl/xoay_tay cùng dùng kết luận này, mỗi lần gọi đều đọc lại vật cản của bản đồ đang dùng."""
+    if CTL is None:
+        return None
+    s, cap = STATE.route_now(), STATE.cap("TURN_TAY")
+    them = {"max_do": xoay_tay.max_do(cap, STATE.cap("TURN_MAX")), "rad_s": round(xoay_tay.rad_s(s["v_dat"], s["tay_w"]), 3),
+            "quay": s["tay_w"] and dict(s["tay_w"], min=esp_ctl.QUAY_MIN, md=esp_ctl.QUAY_MD)}
+    if s["pose"] is None or not s["loc"] or STATE._clock() - s["pose"][2] > ctl_lotrinh.POSE_MOI_S:
+        return {"cach_mm": None, "vat_mm": None, "min_mm": xoay_tay.QUAY_MM if cap is None else cap, "tay": cap is not None,
+                "ly": "chưa rõ vị trí xe", **them}
+    try:
+        hinh = hinh_dang_dung()
+    except (OSError, ValueError, KeyError, TypeError):
+        hinh = None
+    return dict(XOAY_TAY.xem(khung, *s["pose"][:2], hinh, cap), **them)
 
 
 TD_FILE = td_luu.TEP
@@ -789,7 +815,7 @@ def ctl_route(fn):
 # Một thời điểm chỉ MỘT tab được ra lệnh / sửa. Kiểm ở ĐÂY cho MỌI yêu cầu ghi dưới /api/ (mặc định là cần quyền);
 # chỉ các đường sau không cần. PAUSE / STOP: trình duyệt nào cũng bấm được. Terminal / Agvterm không đi qua web.
 KHONG_CAN_QUYEN = ("/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat")
-DAT_CHU = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
+DAT_CHU = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/xoay_tay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
 
 
 def _ghi_quyen(cau, xau):
@@ -951,7 +977,7 @@ CHEDO_CHO_PHEP = ("/api/quyen/", "/api/quet/", "/api/ctl/stop", "/api/ctl/unlock
                   "/api/live/trail", "/api/track")
 CHEDO_LY_DO = "Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét"
 # Firmware QUÉT còn trên xe (không ở SCAN): chặn các đường chạy lộ trình thường.
-SCAN_CHAN_FW = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
+SCAN_CHAN_FW = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/xoay_tay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
 
 
 @app.before_request
@@ -1156,6 +1182,24 @@ def api_ctl_xoay(body, cid):
     return _chua_xac_nhan(body) or jsonify(_route().xoay_ngay(cid, goc))
 
 
+@app.route("/api/ctl/xoay_tay", methods=["POST"])
+@ctl_route
+def api_ctl_xoay_tay(body, cid):
+    """Nút "Xoay tại chỗ" (thử nghiệm): như /api/ctl/xoay, thêm kiểm biên / vật cản tại đây và cờ TAY nếu firmware hiểu."""
+    khung = khung_dung()
+    why = _route().chi_mo_phong(khung)
+    if why:
+        return _ctl_err("CHAN", why, 409)
+    goc = body.get("goc")
+    d = xoay_tay_info(khung)
+    if type(goc) is not int or not goc or abs(goc) > d["max_do"]:
+        cu = f" (firmware cũ, quá 180° cần bản {xoay_tay.BAN_VONG})" if d["max_do"] < xoay_tay.MAX_DO else ""
+        return _ctl_err("RANGE", f"góc phải là số nguyên khác 0, từ -{d['max_do']} đến {d['max_do']}{cu}", 400)
+    if d["ly"]:
+        return _ctl_err("CHAN", d["ly"], 409)
+    return _chua_xac_nhan(body) or jsonify(_route().xoay_ngay(cid, goc, tay=d["tay"], toi_da=d["max_do"]))
+
+
 @app.route("/api/ctl/thoat", methods=["POST"])
 @ctl_route
 def api_ctl_thoat(body, cid):
@@ -1197,19 +1241,50 @@ def api_ctl_pose(body, cid):
 @app.route("/api/ctl/toc_do", methods=["POST"])
 @ctl_route
 def api_ctl_toc_do(body, cid):
-    """Đổi tốc độ chạy: gửi dòng chữ `v <mm/s>` như Agvterm. Chỉ khi không có lượt chạy (RUN / PAUSE → 409)."""
-    v = body.get("mm_s")
-    if esp_ctl.v_line(v) is None:
-        return _ctl_err("RANGE", "tốc độ phải là bội 10, từ %d mm/s" % esp_ctl.V_MIN_MM_S, 400)
+    """Đổi tốc độ chạy: gửi dòng chữ `v <mm/s>` như Agvterm. Chỉ khi không có lượt chạy (RUN / PAUSE → 409).
+    Quá trần `vmax` của xe: đòi `nang_tran` = true (trang đã hỏi lại), gửi `vmax` trước. `ve_200` = true: `vmax def` rồi `v 200`."""
+    v, ve = body.get("mm_s"), body.get("ve_200") is True
+    if ve:
+        v = ctl_lotrinh.V_XE_MAX_MD
+    elif esp_ctl.v_line(v) is None:
+        return _ctl_err("RANGE", f"tốc độ phải là bội 10, từ {esp_ctl.V_MIN_MM_S} đến {esp_ctl.V_MAX_MM_S} mm/s", 400)
     cu = STATE.route_now()["v_dat"]
-    res = _route().dat_v(v)
+    res = _route().ve_200() if ve else _route().dat_v(v, body.get("nang_tran") is True)
     if not res["ok"]:
         STATE.note_event(f"Tốc độ: KHÔNG đổi sang {v} mm/s – {res['info']}", True)
-        ma = {"LO_TRINH": 409, "STATE": 409, "RANGE": 400}.get(res["ma_loi"], 200)
-        return jsonify(res), ma
-    STATE.note_event("Tốc độ: %s → %d mm/s (web)%s" % ("?" if cu is None else "%.0f" % cu, res["mm_s"],
-                     "" if res["mm_s"] == v else f", xe kẹp từ {v}"))
+        return jsonify(res), 409 if res["ma_loi"] in ("LO_TRINH", "STATE", "QUA_TRAN") else 200
+    STATE.note_event("Tốc độ: %s → %d mm/s (web)%s%s" % ("?" if cu is None else "%.0f" % cu, res["mm_s"],
+                     "" if res["mm_s"] == v else f", xe kẹp từ {v}", f", trần xe nay {res['tran']} mm/s" if "tran" in res else ""))
     return jsonify(res)
+
+
+@app.route("/api/ctl/gia_toc", methods=["POST"])
+@ctl_route
+def api_ctl_gia_toc(body, cid):
+    """Đổi gia tốc / giảm tốc: dòng chữ `acc <n>` / `dec <n>`, `mac_dinh` = true: `acc def` / `dec def`. Cùng luật khoá với ô Tốc độ."""
+    ten, so = body.get("ten"), body.get("so")
+    if body.get("mac_dinh") is True:
+        so = None
+    elif so is None:
+        ten = None                                     # thiếu số: không được hiểu thành "về mặc định"
+    if esp_ctl.gia_toc_line(ten, so) is None:
+        return _ctl_err("RANGE", f"acc / dec phải là số nguyên từ {esp_ctl.GT_MIN} đến {esp_ctl.GT_MAX} mm/s²", 400)
+    res = _route().dat_gia_toc(ten, so)
+    STATE.note_event(f"{ten}: " + (f"{res['so']} mm/s² (web)" + ("" if res["luu"] else ", xe KHÔNG lưu được vào Flash") if res["ok"]
+                                   else f"KHÔNG đổi – {res['info']}"), not (res["ok"] and res["luu"]))
+    return jsonify(res), 409 if res["ma_loi"] in ("LO_TRINH", "STATE") else 200
+
+
+@app.route("/api/ctl/toc_do_quay", methods=["POST"])
+@ctl_route
+def api_ctl_toc_do_quay(body, cid):
+    """Tốc độ quay của RIÊNG nút "Xoay tại chỗ": dòng chữ `wtay <°/s>`, `mac_dinh` = true: `wtay def`. Cùng luật khoá với ô Tốc độ."""
+    md, so = body.get("mac_dinh") is True, body.get("do_s")
+    if not md and (so is None or esp_ctl.quay_line(so) is None):
+        return _ctl_err("RANGE", f"tốc độ quay phải là số nguyên từ {esp_ctl.QUAY_MIN} đến {esp_ctl.QUAY_MAX} °/s", 400)
+    res = _route().dat_quay(None if md else so)
+    STATE.note_event("Tốc độ quay: " + (f"{res['so']} °/s (web), chạy thật {res['that']:.0f}" if res["ok"] else f"KHÔNG đổi – {res['info']}"), not res["ok"])
+    return jsonify(res), {"LO_TRINH": 409, "STATE": 409, "UNK": 409, "RANGE": 400}.get(res["ma_loi"], 200)
 
 
 @app.route("/api/ctl/cho_moc", methods=["POST"])

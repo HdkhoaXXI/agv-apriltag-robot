@@ -26,10 +26,13 @@ _LOG_POSE = re.compile(r"pose x (-?\d+) y (-?\d+) mm th (-?[\d.]+) do(?!.*loc 0)
 # mọi dòng firmware nói ra trần tốc độ đang dùng (t08_path.cpp cmdVmax / info / lệnh `v`, vmax.cpp); dấu phẩy đã thành ";"
 _LOG_VMAX = re.compile(r"(?:vmax|V_XE_MAX|vmax: nap tu NVS|vmax def: .*ve) (\d+) mm/s|\w+ \d+ > toi da (\d+) mm/s|dung: v .*tren (\d+) thi")
 _LOG_V = re.compile(r"v (\d+) mm/s")        # lệnh `v` gõ ở terminal: "v 140 mm/s (chi trong RAM)"
+# mọi dòng firmware nói ra acc / dec đang dùng (t08_path.cpp cmdAccDec / info, accel.cpp accInit)
+_LOG_GT = re.compile(r"(acc|dec)(?:: nap tu NVS| def: .*ve)? (\d+) mm/s2|(acc|dec): .*KHONG doi \(hien (\d+)\)")
+_LOG_GT2 = re.compile(r"acc (\d+) / dec (\d+) mm/s2")
 FIXES_MAX = 20             # chấm POSE_FIX / POSE_JUMP vẽ trên bản đồ
 NODES_MAX = 64             # node đã qua trong lượt chạy hiện tại
 LIMIT_GAP_S = 2.0          # $EVT,LIMIT cách $EVT,PAUSE,BUMP trong ngần này giây: cùng một lần chạm
-CAN_POSE_VI = ("BUMP", "LIMIT", "NOFIX", "STALL_L", "STALL_R")   # PAUSE vì các lý do này: vị trí không còn chắc -> đòi POSE mới
+CAN_POSE_VI = ("BUMP", "LIMIT", "NOFIX", "STALL_L", "STALL_R", "GYRO_SAT", "GYRO_BAD")   # PAUSE vì các lý do này: vị trí không còn chắc -> đòi POSE mới
 SCAN_CFG_TUOI_S = 20.0     # SCAN_CFG nhắc 5 s một lần: quá mức này không nghe -> xe không còn chạy firmware quét
 ODO_GAP_S = 0.3            # hai $ODO cách quá mức này ($ODO 20 Hz) -> đếm đứng yên lại
 
@@ -44,6 +47,9 @@ class LiveState:
         self._n_done = self._n_nak = self._n_boot = 0
         self._vmax = None                    # trần tốc độ `vmax` nghe được từ $LOG; None = chưa nghe
         self._v_dat, self._n_meta = None, 0  # tốc độ đặt của xe (CSV META mỗi lần RUN, hoặc $LOG của lệnh `v`)
+        self._gt = {}                        # {"acc" | "dec": mm/s²} nghe từ $LOG; thiếu = chưa nghe
+        self._tay_w = None                   # $EVT,TAY_W {dat, that, tran} °/s; None = chưa nghe (firmware cũ)
+        self._n_han, self._han_ev = 0, None  # $EVT,TURN_HAN: (lúc nhận, ms)
         self._n_wall = 0                    # NAK TURN WALL (đếm riêng: quét tag được phép bỏ qua)
         self._done_ev = None                # (lúc nhận, (x, y) | None) của PATH_DONE gần nhất
         self._n_turn = 0
@@ -82,6 +88,7 @@ class LiveState:
             self._phase = ""
             self._done = None               # $EVT,PATH_DONE
             self._boot = None
+            self._cap = {}                  # $EVT,CAP: {tên: giá trị} firmware 1.8.4-xoay trở lên
             self._room = None               # $EVT,ROOM của firmware 1.6.0 (phòng đang nạp trong ESP)
             self._scan_cfg = None           # $EVT,SCAN_CFG của firmware QUÉT TAG (1.9.0)
             self._scan_ev = None            # {state, vong, diem, huong, why, t}: sự kiện SCAN_* gần nhất
@@ -211,6 +218,15 @@ class LiveState:
         elif code == "TURN_DONE":
             self._n_turn += 1
             self._turn_ev = (now, (fr.get("req_mrad"), fr.get("act_mrad"), fr.get("err_mrad")))
+        elif code == "TAY_W":
+            if None not in (fr.get("dat"), fr.get("that10"), fr.get("tran")):
+                self._tay_w = {"dat": fr["dat"], "that": fr["that10"] / 10.0, "tran": fr["tran"]}
+            return
+        elif code == "TURN_HAN":
+            if fr.get("ms"):
+                self._n_han += 1
+                self._han_ev = (now, fr["ms"])
+            return
         elif code == "EXIT":
             self._exit = {"ket": fr.get("ket"), "mm": fr.get("mm"), "t": now}
             fr["bad"] = fr.get("ket") != "OK"
@@ -246,6 +262,10 @@ class LiveState:
                 ev = {"state": "CHAY"}
             ev["code"], ev["t"] = code, now
             self._scan_ev = ev
+        elif code == "CAP":
+            if fr.get("ten") and fr.get("gia_tri") is not None:
+                self._cap[fr["ten"]] = fr["gia_tri"]
+            return                                 # đi kèm mỗi lần hỏi ROOM: không ghi vào danh sách sự kiện
         elif code == "ROOM":                       # firmware 1.6.0: phòng đang nạp trong ESP
             moi = (fr.get("ten"), fr.get("ma"))
             cu = (self._room or {}).get("ten"), (self._room or {}).get("ma")
@@ -284,6 +304,9 @@ class LiveState:
         self._n_boot += 1
         self._v_dat = None      # tốc độ `v` chỉ nằm trong RAM của ESP
         self._vmax = None       # có số trong NVS thì ESP in lại ngay sau $BOOT; không in = số mặc định
+        self._gt = {}
+        self._tay_w = None
+        self._cap = {}
         self._room = None       # ESP vừa khởi động (có thể vừa nạp lại): chờ khung $EVT,ROOM mới
         self._boot = {"fw": fr.get("fw"), "board": fr.get("board"), "run_mode": fr.get("run_mode"), "t": now}
         self._scan_cfg = self._scan_ev = None      # firmware vừa khởi động: chờ SCAN_CFG mới
@@ -296,6 +319,14 @@ class LiveState:
         """Mất esp.sock (vd agv-link dừng để nạp): phòng đã nghe không còn tin được."""
         with self._lk:
             self._room = None
+            self._cap = {}
+            self._gt = {}
+            self._tay_w = None
+
+    def cap(self, ten):
+        """Giá trị firmware báo trong `$EVT,CAP,<tên>,<số>`; None = chưa nghe (firmware cũ, hoặc chưa nối được)."""
+        with self._lk:
+            return self._cap.get(ten)
 
     def _on_nak(self, fr, now):
         if fr.get("cmd") in ("GOTO", "GO", "STOP", "TURN"):     # POSE (định vị) và PAUSE (xe đã dừng) không tính
@@ -321,6 +352,12 @@ class LiveState:
         mx = _LOG_VMAX.match(txt)
         if mx:
             self._vmax = int(next(g for g in mx.groups() if g))
+        mg = _LOG_GT.match(txt)
+        if mg:
+            self._gt[mg[1] or mg[3]] = int(mg[2] or mg[4])
+        mg = _LOG_GT2.match(txt)
+        if mg:
+            self._gt.update(acc=int(mg[1]), dec=int(mg[2]))
         if m and self._pose_doi(now, int(m[1]), int(m[2]), float(m[3])):
             self.n_pose += 1
             self._t_pose = self._clock()
@@ -441,7 +478,8 @@ class LiveState:
                     "why": self._pause_why, "err": _hex(self._sta.get("err_hex")), "loc": self._sta.get("loc"),
                     "pose": (self._pose["x_mm"], self._pose["y_mm"], self._pose["t"]) if self._pose else None,
                     "th_mrad": self._pose["th_mrad"] if self._pose else None,
-                    "still_since": self._still_since, "v_dat": self._v_dat, "vmax": self._vmax, "meta_n": self._n_meta,
+                    "still_since": self._still_since, "v_dat": self._v_dat, "vmax": self._vmax, "gt": dict(self._gt), "tay_w": self._tay_w,
+                    "han_n": self._n_han, "han": self._han_ev, "meta_n": self._n_meta,
                     "fix_t": self._fix_last[0] if self._fix_last else None,
                     "fix_kind": self._fix_last[1] if self._fix_last else None,
                     "fix_seq": self._fix_last[2] if self._fix_last else None}

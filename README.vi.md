@@ -44,14 +44,16 @@ làm gì, hỏng thì kéo theo chỗ nào, và mở tệp mã nguồn.
 
 ## Phiên bản hiện tại
 
-Mã ở nhánh `main`: firmware **1.8.3-bien** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026). Đây là bản đang chạy trên xe và là
-bản ghi trong báo cáo đồ án. Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
+Mã ở nhánh `main`: firmware **1.8.5-quay** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026), bản trên xe từ 29/12/2026.
+Báo cáo đồ án ghi firmware **1.8.3-bien**: [xem mã tại commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
 Bản trước, firmware **1.8.1** · Pi **2.7.0**: [xem mã tại commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Thay đổi chính so với bản công khai đầu tiên:
 
 | Bản | Nội dung |
 |---|---|
+| Firmware 1.8.5-quay (thử nghiệm) | Nút "Xoay tại chỗ" trên bản đồ: góc tới 100 vòng, tốc độ quay riêng 30 đến 200 °/s (mặc định 86). Dùng được khi cách biên từ 200 mm; lộ trình vẫn cần 350 mm và giữ ±180°. Ngày 29/12/2026, đang quay nhiều vòng thì bấm STOP và chạm cản bằng tay đều làm xe dừng. ToF không dừng xe khi đang quay. Chưa thử: tốc độ quay cao, quay khi cách biên 200 đến 350 mm, quay trọn 100 vòng |
+| Trang bản đồ, 29/12/2026 | Ô gia tốc và giảm tốc (100 đến 600 mm/s²). Tốc độ đặt được tới 300 mm/s sau khi hỏi lại; trần mặc định vẫn 200, mức 300 chưa đo trên xe |
 | Firmware 1.8.3-bien (thử nghiệm) | Lệnh `$EXIT`: xe đang sát biên thì tiến thẳng ra, tối đa 300 mm ở 60 mm/s, tự kiểm luật mỗi 20 ms. Trên bản đồ là nút "Ra khỏi biên" |
 | AGV Live, 26–27/12/2026 (trang vẫn ghi v2.3.0) | Mục "Đo và hiệu chuẩn": hiệu chuẩn vị trí camera ba cách, đo xe bằng thước tới mọi tường, so với camera trước khi lưu. Cảnh báo pin yếu, pin cạn trên cả hai trang |
 | Cấu hình 28/12/2026 | Bảng 11 thẻ đo lại bằng thước, góc camera ước lượng lại từ 8 vị trí |

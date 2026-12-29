@@ -51,6 +51,9 @@ XOAY NGAY (nút "Xoay" ở danh sách mốc, người dùng yêu cầu 2026-12-2
 (``ngay`` + ``quay`` = góc, ``diem`` rỗng: không mốc, không CSV, không đụng danh sách và tiến độ đã lưu). Mọi điều kiện
 tạm dừng / huỷ như ``TURN`` của lộ trình; quay xong là hết lượt, không chờ POSE, không quét tag.
 
+Nút "Xoay tại chỗ" (29/12/2026, thử nghiệm) dùng chung lượt này, thêm cờ ``tay``: khung là ``TURN,<mrad>,TAY``, ESP cho quay khi cách
+biên ≥ 200 mm. Điều kiện vị trí (biên, vật cản trên bản đồ, firmware có hiểu không) ở ``xoay_tay.py``.
+
 TỰ NÉ (Pi 2.8.0, người dùng duyệt 2026-12-24; mặc định TẮT): PAUSE vì ToF giữa một chặng → xem ``tu_ne.py``.
 """
 from __future__ import annotations
@@ -81,6 +84,10 @@ STA_LAG_S = 0.3            # $STA nhận sau ACK ít nhất chừng này mới p
 NO_DONE_S = 2.0            # DONE chừng này mà không có PATH_DONE -> không rõ đã tới chưa
 XOAY_MAX = 180             # độ
 TURN_TIMEOUT_S = 40.0      # > NAV_PHASE_MAX_MS 30 s của firmware; không tính lúc PAUSE
+# TURN kèm TAY (1.8.5-quay): firmware báo hạn thật bằng $EVT,TURN_HAN mỗi lần quay; pi_map luôn chờ thêm TAY_THEM_S. Mất khung đó thì
+# góc > 180° chờ theo trần cứng của firmware, nên không lúc nào ngắn hơn hạn của nó.
+TAY_THEM_S = 10.0
+TAY_HAN_MAX_S = tuong_phong.hang_so_fw("TURN_TAY_HAN_MAX_MS") / 1000.0 + TAY_THEM_S
 DONE_TOL_MM = 250.0        # PATH_DONE xa đích hơn 1 ô -> không phải của chặng này
 LOG_MAX = 8
 NOTE_MAX = 10              # dòng "lý do huỷ / dừng" hiện ở thẻ Sự kiện
@@ -701,12 +708,15 @@ class LoTrinh(tu_ne.TuNe):
             return self.command("GOTO", owner, *self.cell_center(i, j))
         return self.start_route(owner, [{"i": i, "j": j}], 1, ban_do, ngay=True)
 
-    def xoay_ngay(self, owner, do):
-        """Nút "Xoay" ở danh sách mốc: quay tại chỗ `do` độ (+ = ngược chiều kim đồng hồ) từ hướng hiện tại."""
+    def xoay_ngay(self, owner, do, tay=False, toi_da=XOAY_MAX):
+        """Nút "Xoay" ở danh sách mốc: quay tại chỗ `do` độ (+ = ngược chiều kim đồng hồ) từ hướng hiện tại.
+        `tay` = nút "Xoay tại chỗ" và firmware hiểu ``TAY`` (xoay_tay.py): ESP xét biên ở 200 mm. Lộ trình không bao giờ đặt cờ này.
+        `toi_da` = góc lớn nhất firmware nhận khi có ``TAY`` (xoay_tay.max_do); không có ``TAY`` thì luôn ±180."""
         def tu_choi(ma, info):
             return {"ok": False, "ma_loi": ma, "info": info, "da_gui": False}
-        if type(do) is not int or not do or abs(do) > XOAY_MAX:
-            return tu_choi("RANGE", f"góc phải là số nguyên khác 0, từ -{XOAY_MAX} đến {XOAY_MAX}")
+        han = toi_da if tay else XOAY_MAX
+        if type(do) is not int or not do or abs(do) > han:
+            return tu_choi("RANGE", f"góc phải là số nguyên khác 0, từ -{han} đến {han}")
         why = self.chi_mo_phong()
         if why:
             return tu_choi("CHAN", why)
@@ -725,7 +735,7 @@ class LoTrinh(tu_ne.TuNe):
                 rid = self._n
                 self._r = {"id": rid, "owner": owner, "diem": [], "da_toi": 0, "chay": True, "tam_dung": False,
                            "xong": False, "ly_do": "", "last_hb": self._clock(), "leg": None, "vong": 1, "so_vong": 1,
-                           "pin_yeu": 0, "csv": "", "ngay": True, "quay": do, "vua_toi": None}
+                           "pin_yeu": 0, "csv": "", "ngay": True, "quay": do, "vua_toi": None, "tay": bool(tay)}
             self._doan = None                           # ESP bỏ đường cũ
         self.note(f"Xoay tại chỗ {ten_xoay(do)}: bắt đầu", False)
         res = self._send_turn(rid)
@@ -832,28 +842,73 @@ class LoTrinh(tu_ne.TuNe):
     def toc_do(self):
         """Ô "Tốc độ": số xe đang dùng, trần `vmax` (chưa nghe xe báo thì mặc định của firmware), đang khoá?"""
         s = self.state.route_now()
-        return {"mm_s": s["v_dat"], "max": s["vmax"] or V_XE_MAX_MD,
+        return {"mm_s": s["v_dat"], "tran": s["vmax"] or V_XE_MAX_MD, "tran_md": V_XE_MAX_MD, "ly": self._khoa_dat()[1],
                 "khoa": self.active() or s["mode"] in ("RUN", "PAUSE") or self.watch.snapshot()["theo_doi"]}
 
-    def dat_v(self, mm_s):
-        """Ô "Tốc độ" (người dùng duyệt 2026-12-24): chỉ khi KHÔNG có lượt chạy, để cả lượt giữ một tốc độ. Không xét khoá
-        "Mở khoá": lệnh `v` không làm xe chạy. Lệnh `v` gõ ở terminal không đi qua đây và không bị chặn."""
-        def tu_choi(ma, info):
-            return {"ok": False, "ma_loi": ma, "info": info, "da_gui": False}
+    def _khoa_dat(self):
+        """(mã, lý do) không đặt được tốc độ / acc / dec và không gõ được góc xoay; ("", "") = được. Lượt chạy gồm cả lúc PAUSE, đứng chờ ở
+        mốc, đếm ngược Tự né, nghỉ giữa hai vòng."""
+        with self._lk:
+            r = self._r if self._r and self._r["chay"] else None
+            leg = (r and r["leg"]) or {}
+            if r:
+                return "LO_TRINH", ("đang chờ Tự né" if r.get("ne") else "lượt chạy đang PAUSE" if r["tam_dung"]
+                                    else "đang chờ ở mốc" if leg.get("cho") else "đang nghỉ giữa hai vòng" if leg.get("nghi") is not None
+                                    else "xe đang xoay tại chỗ" if r.get("quay") else "đang có lượt chạy")
+        sta = self.watch.state.sta_now()
+        if sta["mode"] is None or sta["age_s"] > ctl_watch.STA_FRESH_S:
+            return "STATE", "mất liên kết với xe"
+        if sta["mode"] not in ("IDLE", "DONE", "READY"):
+            return "STATE", f"xe đang {sta['mode']}"
+        return ("STATE", "chờ xong lệnh trước") if self.watch.snapshot()["theo_doi"] else ("", "")
+
+    def _dat(self, nhat_ky, gui):
+        """Gửi một lệnh chữ đổi thông số khi xe không có lượt chạy. `gui(client)` -> kết quả của esp_ctl."""
         with self._gate:
-            sta = self.watch.state.sta_now()
-            if self.active():
-                return tu_choi("LO_TRINH", "đang có lượt chạy")
-            if sta["mode"] is None or sta["age_s"] > ctl_watch.STA_FRESH_S:
-                return tu_choi("STATE", "không rõ trạng thái xe")
-            if sta["mode"] not in ("IDLE", "DONE", "READY") or self.watch.snapshot()["theo_doi"]:
-                return tu_choi("STATE", f"xe đang {sta['mode']}, chưa hết lượt chạy")
-            tran = self.toc_do()["max"]
-            if mm_s > tran:
-                return tu_choi("RANGE", f"quá trần của xe ({tran} mm/s)")
-            res = self.watch.client.set_v(mm_s)
-        log.warning("web v %s -> %s", mm_s, "OK" if res["ok"] else res["ma_loi"])
+            ma, ly = self._khoa_dat()
+            res = {"ok": False, "ma_loi": ma, "info": ly, "da_gui": False} if ly else gui(self.watch.client)
+        log.warning("web %s -> %s", nhat_ky, "OK" if res["ok"] else res["ma_loi"])
         return res
+
+    def dat_gia_toc(self, ten, so):
+        """Ô acc / dec (người dùng yêu cầu 2026-12-29); `so` = None: về mặc định."""
+        return self._dat(f"{ten} {'def' if so is None else so}", lambda c: c.set_gia_toc(ten, so))
+
+    def dat_quay(self, do_s):
+        """Ô "Tốc độ quay" (°/s) của nút "Xoay tại chỗ", chỉ trong RAM của xe; None = về mặc định. Trần theo số xe báo."""
+        w = self.state.route_now()["tay_w"]
+        if w is None:
+            return {"ok": False, "ma_loi": "UNK", "info": "firmware cũ, cần bản 1.8.5-quay", "da_gui": False}
+        if do_s is not None and do_s > w["tran"]:
+            return {"ok": False, "ma_loi": "RANGE", "info": f"quá trần của xe ({w['tran']} °/s)", "da_gui": False}
+        return self._dat(f"wtay {'def' if do_s is None else do_s}", lambda c: c.set_quay(do_s))
+
+    def ve_200(self):
+        """Nút "Về 200": `vmax def`, xe xác nhận rồi mới `v 200`."""
+        return self._dat("vmax def, v %d" % V_XE_MAX_MD, lambda c: self._tran_roi_v(c, None, V_XE_MAX_MD))
+
+    @staticmethod
+    def _tran_roi_v(c, tran, v):
+        """Đổi trần trước. Trần chưa được xe xác nhận đúng số thì KHÔNG gửi `v`."""
+        t = c.set_vmax(tran)
+        if t["ok"] and t["so"] != v:
+            t = dict(t, ok=False, ma_loi="SAI_SO", info=f"xe báo trần {t['so']} mm/s")
+        if not t["ok"]:
+            return dict(t, info=f"xe chưa đổi trần ({t['info']}), KHÔNG gửi tốc độ")
+        res = dict(c.set_v(v), tran=t["so"], tran_luu=t["luu"])
+        return res if res["ok"] else dict(res, info=f"trần đã là {t['so']} mm/s nhưng tốc độ CHƯA đổi ({res['info']})")
+
+    def dat_v(self, mm_s, nang_tran=False):
+        """Ô "Tốc độ" (người dùng duyệt 2026-12-24): chỉ khi KHÔNG có lượt chạy, để cả lượt giữ một tốc độ. Không xét khoá
+        "Mở khoá": lệnh `v` không làm xe chạy. Quá trần `vmax` của xe thì đòi `nang_tran` (trang đã hỏi lại), đổi trần trước. Lệnh `v` gõ ở terminal không đi qua đây và không bị chặn."""
+        def gui(c):
+            tran = self.toc_do()["tran"]
+            if mm_s <= tran:
+                return c.set_v(mm_s)
+            if not nang_tran:
+                return {"ok": False, "ma_loi": "QUA_TRAN", "info": f"quá trần của xe ({tran} mm/s)", "da_gui": False}
+            return self._tran_roi_v(c, mm_s, mm_s)
+        return self._dat(f"v {mm_s}", gui)
 
     def command(self, name, owner, *args):
         """GOTO đơn / GO / PAUSE / STOP của người dùng."""
@@ -1185,14 +1240,16 @@ class LoTrinh(tu_ne.TuNe):
                 now = self.state.route_now()
                 r["leg"] = {"done0": now["turn_n"], "nak0": now["nak_n"], "boot0": now["boot_n"],
                             "t_ack": None, "t_nodone": None, "nghi": None, "turn": do, "han": None,
-                            "wall0": now["wall_n"]}
+                            "wall0": now["wall_n"], "han_n": now["han_n"],
+                            "han_s": TAY_HAN_MAX_S if r.get("quay") and abs(do) > XOAY_MAX else TURN_TIMEOUT_S}
                 r["tam_dung"] = False
                 leg = r["leg"]
             self._row(r, "GUI_TURN", k, xoay=(do, None, None))
-            res = self.watch.execute("TURN", owner, mrad(do), last_hb=last_hb)
+            them = ("TAY",) if r.get("quay") and r.get("tay") else ()
+            res = self.watch.execute("TURN", owner, mrad(do), *them, last_hb=last_hb)
         with self._lk:
             leg["t_ack"] = self._clock()
-            leg["han"] = leg["t_ack"] + TURN_TIMEOUT_S
+            leg["han"] = leg["t_ack"] + leg["han_s"]
             self._n_log += 1
             self._log = (self._log + [{"n": self._n_log, "ten": ten,
                                        "ok": res["ok"], "ma_loi": res["ma_loi"], "info": res["info"]}])[-LOG_MAX:]
@@ -1221,9 +1278,13 @@ class LoTrinh(tu_ne.TuNe):
             return
         if not leg or leg["t_ack"] is None:
             return
+        if r.get("tay") and leg.get("han_n") is not None and s["han_n"] > leg["han_n"]:
+            leg["han_n"] = s["han_n"]                        # firmware vừa (lại) bắt đầu quay với hạn này
+            leg["han_s"] = max(TURN_TIMEOUT_S, s["han"][1] / 1000.0 + TAY_THEM_S)
+            leg["han"] = max(s["han"][0], leg["t_ack"]) + leg["han_s"]
         if (leg["turn"] is not None and leg["nghi"] is None and not leg.get("cho") and not r["tam_dung"]
                 and now > leg["han"]):
-            self.cancel(f"TURN hết giờ ({TURN_TIMEOUT_S:.0f} s chưa thấy TURN_DONE) – xe CÓ THỂ còn đang quay")
+            self.cancel(f"TURN hết giờ ({leg.get('han_s', TURN_TIMEOUT_S):.0f} s chưa thấy TURN_DONE) – xe CÓ THỂ còn đang quay")
             return
         if s["boot_n"] > leg["boot0"]:
             self.cancel("ESP khởi động lại")
@@ -1267,7 +1328,7 @@ class LoTrinh(tu_ne.TuNe):
             if s["why"] == "TIMEOUT":
                 self.cancel("TURN hết giờ (ESP PAUSE vì TIMEOUT)")
                 return
-            leg["han"] = self._clock() + TURN_TIMEOUT_S     # lúc PAUSE không tính vào hạn
+            leg["han"] = self._clock() + leg.get("han_s", TURN_TIMEOUT_S)     # lúc PAUSE không tính vào hạn
         with self._lk:
             doi = r["tam_dung"] != dung
             r["tam_dung"] = dung

@@ -57,6 +57,7 @@ uint16_t safetyErrors() { return 0; }
 bool safetyClear() { return true; }
 bool safetyMapBoundsOk(float x, float y, const char**) { return mapBoundsWhy(x, y) == nullptr; }
 bool safetyMapTurnOk(float x, float y, const char**) { return mapTurnWhy(x, y) == nullptr; }
+bool safetyMapTurnTayOk(float x, float y, const char**) { return mapTurnTayWhy(x, y) == nullptr; }
 const char* safetyHardStopWhy() { return g_block; }
 bool vtestActive() { return g_vtest; }
 void buzzerBeep(uint32_t) {}
@@ -71,6 +72,7 @@ float wheelBaseMm() { return 159.0f; }
 float accMmS2() { return MOVE_ACC_MM_S2; }
 float decMmS2() { return MOVE_ACC_MM_S2; }
 float vXeMaxMmS() { return 200.0f; }
+OdomDiag odomDiag() { return OdomDiag{}; }
 float vXeMaxClamp(float v, const char*) { return v > 200.0f ? 200.0f : v; }
 
 // ---------------------------------------------------------------- tien ich
