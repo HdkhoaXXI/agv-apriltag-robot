@@ -45,6 +45,7 @@ class LiveState:
     def __init__(self, clock=time.monotonic):
         self._clock = clock
         self._lk = threading.Lock()
+        self._co_mau = threading.Condition(self._lk)            # báo cho các luồng SSE: vừa có mẫu $ODO khác vị trí
         # bộ đếm chỉ tăng (ctl_lotrinh so sánh) – reset_all không xoá
         self._n_done = self._n_nak = self._n_boot = 0
         self._vmax = None                    # trần tốc độ `vmax` nghe được từ $LOG; None = chưa nghe
@@ -54,6 +55,8 @@ class LiveState:
         self._n_han, self._han_ev = 0, None  # $EVT,TURN_HAN: (lúc nhận, ms)
         self._n_wall = 0                    # NAK TURN WALL (đếm riêng: quét tag được phép bỏ qua)
         self._n_mau, self._mau = 0, deque(maxlen=MAU_MAX)      # mẫu $ODO [t_ms, x, y, θ mrad, dut?] cho hình vẽ; đánh số từ 1, chỉ tăng
+        self._n_doi = 0                     # số thứ tự của mẫu gần nhất có vị trí KHÁC mẫu trước nó (hoặc có cờ)
+        self._phien = f"{time.time_ns():x}"  # đổi khi pi_map khởi động lại: trang biết số thứ tự đếm lại từ đầu
         self._mau_dut = 0                   # mẫu kế: 1 = vừa đặt lại pose, 2 = ESP vừa khởi động (trang nhảy thẳng, không nối)
         self._done_ev = None                # (lúc nhận, (x, y) | None) của PATH_DONE gần nhất
         self._n_turn = 0
@@ -162,6 +165,9 @@ class LiveState:
         if fr.get("t_ms") is not None:
             self._n_mau += 1
             m = [int(fr["t_ms"]), round(fr["x_mm"], 1), round(fr["y_mm"], 1), round(self._pose["th_mrad"], 1)]
+            if self._mau_dut or not self._mau or self._mau[-1][1:4] != m[1:]:
+                self._n_doi = self._n_mau
+                self._co_mau.notify_all()
             self._mau.append(m + [self._mau_dut] if self._mau_dut else m)
             self._mau_dut = 0
         cut = now - TRAIL_MAX_S
@@ -501,7 +507,15 @@ class LiveState:
     def _mau_tu(self, n):
         """{n: số thứ tự mẫu cuối, m: các mẫu sau số `n`} – mỗi tab tự nhớ số của mình nên không tab nào mất mẫu của tab khác."""
         thieu = MAU_DAU if n is None or n > self._n_mau else self._n_mau - n
-        return {"n": self._n_mau, "m": list(self._mau)[-thieu:] if thieu else []}
+        return {"n": self._n_mau, "p": self._phien, "m": list(self._mau)[-thieu:] if thieu else []}
+
+    def cho_mau(self, n, han_s):
+        """NGỦ tới khi có mẫu $ODO sau mẫu thứ `n` mà vị trí đã đổi, trả ngay {n, p, m, tuoi (ms) của mẫu cuối}; quá `han_s` -> None.
+        Xe đứng yên thì không trả: mẫu lúc đó đi theo gói đầy đủ, và đi kèm mẫu đầu tiên khi xe bắt đầu chạy."""
+        with self._co_mau:
+            if not self._co_mau.wait_for(lambda: self._n_doi > n, max(0.0, han_s)):
+                return None
+            return dict(self._mau_tu(n), tuoi=round((self._clock() - self._pose["t"]) * 1000, 1) if self._pose else 0)
 
     def snapshot(self, trail_s=20.0, link=None, mau=None):
         """Ảnh chụp JSON-hoá được. `mau` = số thứ tự mẫu $ODO tab này đã có (None = tab mới). `trail_s` = số giây vệt muốn lấy; `link` = dict của lớp đọc."""

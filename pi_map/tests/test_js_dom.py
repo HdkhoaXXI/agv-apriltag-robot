@@ -224,7 +224,7 @@ var document = {
 var window = { devicePixelRatio: 2, __lis: {},
   addEventListener: function (t, f) { (this.__lis[t] = this.__lis[t] || []).push(f); },
   fire: function (t, ev) { var r; (this.__lis[t] || []).forEach(function (f) { r = f(ev); }); return r; },
-  EventSource: function (u) { __fetched.push(u); this.close = function () {}; },
+  EventSource: function (u) { __fetched.push(u); this.close = function () {}; this.addEventListener = function () {}; },
   matchMedia: function (q) { return { matches: __SYS_DARK, addEventListener: function () {} }; } };
 var EventSource = window.EventSource;
 function setInterval(f, ms) { __timers.push(f); return __timers.length; }

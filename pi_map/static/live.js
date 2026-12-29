@@ -1,5 +1,5 @@
 "use strict";
-// ===== Xe chạy LIVE trên bản đồ (nguồn: /api/live/stream, SSE 5 Hz) =====
+// ===== Xe chạy LIVE trên bản đồ (nguồn: /api/live/stream, SSE: gói đầy đủ 5 Hz + sự kiện `mau` ~20 Hz) =====
 // Dữ liệu CHỈ đến từ các khung ESP tự phát ($ODO, $STA, $EVT, $CSV, $PWR) – file này không gửi gì tới ESP
 // (lệnh điều khiển nằm riêng ở ctl.js).
 // Phần không vẽ được vì khung tự phát không có: ĐƯỜNG ĐI đầy đủ ($PATH chỉ trả lời lệnh GET,PATH)
@@ -31,8 +31,11 @@ function openSse() {
     if (!window.EventSource) { startPoll(); return; }
     liveSrc = new EventSource(liveUrl("/api/live/stream"));
     liveSrc.onmessage = ev => { onLive(JSON.parse(ev.data)); };
+    // mẫu vị trí riêng: CHỈ vào bộ đệm hình vẽ, không đụng chữ, nút hay `live`
+    if (typeof muotOnMau === "function") liveSrc.addEventListener("mau", ev => { muotOnMau(JSON.parse(ev.data)); });
     liveSrc.onerror = () => {                 // SSE đứt: thử lại sau 2 s, đồng thời poll để không chết trang
         if (liveSrc) { liveSrc.close(); liveSrc = null; }
+        if (typeof muotMatMau === "function") muotMatMau(muotBo);
         startPoll();
         setTimeout(openSse, 2000);
     };

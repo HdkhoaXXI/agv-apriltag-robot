@@ -12,6 +12,7 @@ import argparse, functools, ipaddress, json, logging, math, os, subprocess, sys,
 from pathlib import Path
 
 from flask import Flask, Response, render_template, jsonify, request, send_from_directory
+from werkzeug.serving import WSGIRequestHandler
 
 import map_store
 import map_layers
@@ -509,9 +510,15 @@ def api_live_thay():
     return jsonify({"ok": kq is not None, **(kq or {})})
 
 
+class KetNoi(WSGIRequestHandler):
+    """Gửi ngay từng sự kiện nhỏ: thuật toán Nagle giữ sự kiện `mau` lại chờ ACK của gói trước (tới 40 ms)."""
+    disable_nagle_algorithm = True
+
+
 @app.route("/api/live/stream")
 def api_live_stream():
-    """SSE 5 Hz – đẩy cùng dữ liệu với /api/live (đọc socket ở luồng riêng, không chặn)."""
+    """SSE: gói đầy đủ 5 Hz như /api/live, xen giữa là sự kiện `mau` chỉ chứa mẫu $ODO mới (~20 Hz lúc xe chạy, cho hình vẽ).
+    Hai loại dùng chung số thứ tự mẫu `n` của tab này: mẫu nào đã đi theo loại này thì không đi theo loại kia."""
     trail_s = request.args.get("trail_s", 20.0, type=float)
     allowed = ctl_ip_ok(request.remote_addr)
     cid, trang = _tab_xem() if allowed else ("", "")
@@ -526,7 +533,12 @@ def api_live_stream():
                 n = d["mau"]["n"]
                 yield "data: " + json.dumps(dict(d,
                                                  quyen=QUYEN.xem(cid, allowed))) + "\n\n"
-                time.sleep(1.0 / LIVE_HZ)
+                han = time.monotonic() + 1.0 / LIVE_HZ
+                while (con := han - time.monotonic()) > 0:
+                    m = STATE.cho_mau(n, con)
+                    if m:
+                        n = m["n"]
+                        yield "event: mau\ndata: " + json.dumps(m) + "\n\n"
         finally:                                    # trình duyệt ngắt: máy chủ đóng generator này
             QUYEN.dong_sse(cid, trang)
 
@@ -2022,7 +2034,7 @@ def main():
     print("Nguồn xe LIVE: " + ("giả lập (--sim)" if SIM_MODE
                                else f"{esp_listen.SOCK_PATH} (đọc: chỉ nghe; điều khiển: GOTO/GO/PAUSE/STOP khi bấm nút)"))
     print(f"Bản đồ AGV: http://0.0.0.0:{args.port}")
-    app.run(host=args.host, port=args.port, debug=False, threaded=True)
+    app.run(host=args.host, port=args.port, debug=False, threaded=True, request_handler=KetNoi)
 
 
 if __name__ == "__main__":

@@ -1,44 +1,62 @@
 "use strict";
 // ===== Hình xe chạy MƯỢT trên bản đồ (29/12/2026) =====
-// Gói live đến 5 lần/giây, mỗi gói kèm các mẫu $ODO (~20 Hz) nhận từ gói trước: live.mau = {n, m: [[t_ms, x_mm, y_mm, th_mrad, dut?], …]}.
-// Trang phát lại các mẫu đó TRỄ khoảng 250 ms và nội suy giữa hai mẫu. Hết mẫu thì đứng ở mẫu cuối, KHÔNG đoán trước.
+// Mẫu $ODO (~20 Hz) tới bằng hai đường trong cùng luồng SSE, chung số thứ tự n: sự kiện `mau` (ngay khi có mẫu) và live.mau của gói đầy đủ (5 Hz):
+// {n, p = phiên máy chủ, m: [[t_ms, x_mm, y_mm, th_mrad, dut?], …]}.
+// Trang phát lại các mẫu đó TRỄ khoảng 100 ms (không có sự kiện `mau`: 250 ms) và nội suy giữa hai mẫu. Hết mẫu thì đứng ở mẫu cuối, KHÔNG đoán trước.
 // CHỈ hình vẽ dùng vị trí này (xeVeTai): thân xe, nón camera, đoạn nối tới đích, vòng quét, "Theo xe".
 // Chữ x, y, θ, luật khoá nút, cách biên, POSE và mọi lệnh vẫn đọc live.pose (số thật mới nhất).
 
 // ---------------------------------------------------------------- bộ đệm mẫu (thuần, không DOM; giờ tính bằng ms)
-const MUOT_TRE = 250, MUOT_TRE_MAX = 450;     // độ trễ phát; tự nới khi gói tới thưa hơn, rồi thu về
+const MUOT_TRE = 250, MUOT_TRE_MAU = 100, MUOT_TRE_MAX = 450;      // độ trễ phát: chỉ có gói 5 Hz / có sự kiện `mau`; tự nới khi mạng giật, rồi thu về
 const MUOT_HO_MS = 1000;                      // hai mẫu cách quá mức này: không nối
 const MUOT_PI2 = 2 * Math.PI;
 const muotGoc = a => a - MUOT_PI2 * Math.round(a / MUOT_PI2);            // về [-π, π]
 
-const muotTao = () => ({ m: [], n: null, lech: null, tre: MUOT_TRE, phat: -Infinity });
+const muotTao = () => ({ m: [], n: null, p: undefined, lech: null, tre: MUOT_TRE, phat: -Infinity, mau: false, thu: false, luc: -Infinity });
 
-// Nạp một gói. `tuoi` = tuổi (ms) của mẫu cuối lúc máy chủ gửi. -> số mẫu mới
-function muotThem(b, goi, now, tuoi) {
+function muotMatMau(b) {                      // hết sự kiện `mau`: nới một lần cho đủ nhịp gói 5 Hz
+    if (b.mau) { b.mau = false; b.tre = Math.max(b.tre, MUOT_TRE); }
+}
+
+// Nạp một gói. `tuoi` = tuổi (ms) của mẫu cuối lúc máy chủ gửi; `rieng` = từ sự kiện `mau`. -> số mẫu mới
+function muotThem(b, goi, now, tuoi, rieng) {
     if (!goi || !Array.isArray(goi.m)) return 0;
-    if (b.n !== null && goi.n < b.n) { b.m = []; b.n = null; }           // máy chủ vừa khởi động lại
+    if (b.n !== null && (goi.p !== b.p || goi.n < b.n)) {
+        if (goi.p !== undefined && goi.p === b.p) return 0;              // gói poll về muộn: mẫu của nó đã có đủ
+        b.m = []; b.n = null;                                            // máy chủ vừa khởi động lại
+    }
+    b.p = goi.p;
     const tu = goi.n - goi.m.length;                                     // số thứ tự ngay trước mẫu đầu của gói
     const moi = goi.m.filter((p, k) => b.n === null || tu + k + 1 > b.n); // nối lại SSE: bỏ mẫu đã có
     b.n = goi.n;
     if (!moi.length) return 0;
-    const cuoiCu = b.m.length ? b.m[b.m.length - 1].t : null;
-    let doi = false;
+    // gói tới muộn vì chính trang đang khựng (vòng vẽ cũng đứng, còn mẫu để vẽ) thì không phải mạng giật: tính tới khung vừa vẽ
+    const den = b.mau && b.m.length > 1 ? Math.min(now, b.luc + 20) : now;
+    let doi = false, cuoiCu = b.m.length ? b.m[b.m.length - 1].t : null, chay = 0;       // chay = số mẫu mới có vị trí đổi
+    if (rieng && !b.mau) { b.mau = b.thu = true; if (b.m.length < 2) b.tre = MUOT_TRE_MAU; }      // không phát gì: đổi ngay; đang phát: thu trong ~3 s
     for (const [t, x, y, thMrad, dut] of moi) {
         let c = b.m[b.m.length - 1];
         if (c && (dut === 2 || t < c.t)) { b.m = []; c = undefined; doi = true; }     // ESP khởi động lại: bỏ hết mẫu cũ
         if (c && t === c.t) continue;
+        // xe đứng yên thì hết mẫu cũng không thấy khựng: chỉ tính từ mẫu ngay trước lúc xe nhúc nhích
+        if (c && !chay && b.mau) cuoiCu = c.t;
+        if (!c || Math.hypot(x - c.x, y - c.y) > .01 || Math.abs(muotGoc(thMrad / 1000 - c.th)) > 1e-4) chay++;
         const goc = thMrad / 1000, dg = c ? muotGoc(goc - c.th) : 0, dt = c ? t - c.t : 0;
         // góc cộng dồn theo đường NGẮN NHẤT -> quay nhiều vòng, qua ±180° vẫn liền. Nhanh hơn xe chạy được = đặt lại pose
         const nhay = !c || !!dut || dt > MUOT_HO_MS || Math.hypot(x - c.x, y - c.y) > 50 + dt || Math.abs(dg) > .17 + dt * .008;
         b.m.push({ t, x, y, th: c ? c.th + dg : goc, nhay });
     }
     const cuoi = b.m[b.m.length - 1].t, lech = now - tuoi - cuoi;        // giờ trang ứng với t_ms = 0 của ESP
+    if (!rieng && chay > 2) muotMatMau(b);                               // gói 5 Hz phải chở mẫu lúc đang chạy = sự kiện `mau` không tới
+    const nen = b.mau ? MUOT_TRE_MAU : MUOT_TRE, nhip = b.mau ? .25 : 1; // `mau` tới dày gấp ~4: mỗi lần chỉnh bằng 1/4
     if (doi || b.lech === null || Math.abs(lech - b.lech) > 2000) {
-        b.lech = lech; b.tre = MUOT_TRE; b.phat = -Infinity;
+        b.lech = lech; b.tre = nen; b.phat = -Infinity;
     } else {
-        b.lech = lech < b.lech ? lech : b.lech + (lech - b.lech) * .05;  // gói tới sớm nhất cho số đúng nhất; trôi đồng hồ thì theo dần
-        const can = Math.max(MUOT_TRE, Math.min(MUOT_TRE_MAX, now - b.lech - cuoiCu + 10));      // đủ để không cạn mẫu trước gói này
-        b.tre += can > b.tre ? Math.min(20, can - b.tre) : Math.max(-2, can - b.tre);
+        b.lech = lech < b.lech ? lech : b.lech + (lech - b.lech) * .05 * nhip;     // gói tới sớm nhất cho số đúng nhất; trôi đồng hồ thì theo dần
+        if (cuoiCu === null || (b.mau && !chay)) return moi.length;                           // đứng yên: gói thưa là bình thường, không phải mạng giật
+        const can = Math.max(nen, Math.min(MUOT_TRE_MAX, den - b.lech - cuoiCu + 10));      // đủ để không cạn mẫu trước gói này
+        b.tre += can > b.tre ? Math.min(20, can - b.tre) : Math.max(b.mau && b.thu ? -2.5 : -2 * nhip, can - b.tre);
+        if (b.tre <= can) b.thu = false;
     }
     return moi.length;
 }
@@ -46,6 +64,7 @@ function muotThem(b, goi, now, tuoi) {
 // Vị trí cần vẽ lúc `now`; null = chưa có mẫu. Giờ phát không bao giờ lùi.
 function muotTai(b, now) {
     if (!b.m.length) return null;
+    b.luc = now;
     b.phat = Math.max(b.phat, now - b.lech - b.tre);
     while (b.m.length > 1 && b.m[1].t <= b.phat) b.m.shift();
     const a = b.m[0], c = b.m[1];
@@ -116,7 +135,15 @@ function muotKhung() {
     muotGhep();
 }
 
-// live.js gọi mỗi gói, thay cho followTick() + draw()
+// Sự kiện `mau`: chỉ nạp bộ đệm và đánh thức vòng vẽ. KHÔNG cập nhật chữ, nút, `live`.
+function muotOnMau(goi) {
+    const now = muotGio();
+    muotThem(muotBo, goi, now, goi.tuoi || 0, true);
+    if (muotAn()) { muotBo.m.splice(0, muotBo.m.length - 64); return; }
+    if (!muotRaf && mapData && live && muotCapNhat(now)) muotBatDau();
+}
+
+// live.js gọi mỗi gói đầy đủ, thay cho followTick() + draw()
 function muotOnLive(d) {
     const now = muotGio();
     muotThem(muotBo, d.mau, now, ((d.pose && d.pose.age_s) || 0) * 1000);

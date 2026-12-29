@@ -87,7 +87,7 @@ cd ~/codes_AGV/pi_map && python3 -m unittest discover -s tests -q
 | `test_lap_duong.py` | né chướng ngại: so wavefront với `pathfinder.h` (g++), ô / cạnh chặn, điểm rẽ, bộ điều phối, `GO` lệch đoạn |
 | `test_lotrinh_ve.py` | đường dự kiến khớp bộ lập đường, mô phỏng (hằng số khớp firmware), đường xe đã đi |
 | `test_ctl_js.py` | `static/ctl.js`: STOP hai trạng thái, danh sách điểm, "Đi ngay" phải xác nhận, "Chạy lộ trình" gửi ngay, lớp "Vị trí", máy chỉ xem bị khoá nút |
-| `test_muot.py` | hình xe mượt: mẫu `$ODO` theo từng tab, phát trễ + nội suy (±180°, nhiều vòng, đặt pose, ESP khởi động lại, mất gói), lớp lưu sẵn giống hệt vẽ thẳng. `do_muot.py` = công cụ đo khung/giây và CPU, không phải test |
+| `test_muot.py` | hình xe mượt: mẫu `$ODO` theo từng tab, sự kiện `mau` (gửi ngay, không mất / trùng khi nhiều tab và nối lại), phát trễ + nội suy (±180°, nhiều vòng, đặt pose, ESP khởi động lại, mất gói), lớp lưu sẵn giống hệt vẽ thẳng. `do_muot.py` = công cụ đo độ trễ hình, khung/giây và CPU, không phải test |
 | `test_live_api.py` | nguồn giả lập đủ loại khung + các API `/api/live*` + sim không im lặng quá 1 s |
 | `test_viewmath.py` | khung nhìn: zoom quanh con trỏ, zoom 40 lần không trôi, giới hạn zoom, H, ⌖, kéo, chặn mất bản đồ, băng liên kết theo tuổi khung (chạy JS thật nếu có V8, không thì bản chép Python) |
 | `test_js_dom.py` | **chạy THẬT các file JS trong V8 + DOM giả** (`devicePixelRatio = 2`): id nào không có trong `index.html` là FAIL; zoom / kéo / H / ⌖ / Theo xe / băng liên kết / ngăn kéo + localStorage (kể cả khi localStorage ném lỗi); **nút chuột 0 / 1 / 2** và trạng thái con trỏ; cảm ứng 1 ngón kéo / 2 ngón zoom |
@@ -274,8 +274,9 @@ tại đó, tắt cùng luật với ô vừa chọn. "Tag dự đoán" bật th
 
 | Đường | Việc |
 |---|---|
-| `GET /api/live/stream?trail_s=N` | **SSE 5 Hz** (trang dùng mặc định) |
-| tham số `&mau=n` (cả hai đường) | số thứ tự mẫu `$ODO` tab đã có; trả `mau: {n, m: [[t_ms, x_mm, y_mm, th_mrad, cờ?], …]}` cho hình xe mượt (`static/muot.js`) |
+| `GET /api/live/stream?trail_s=N` | **SSE** (trang dùng mặc định): gói đầy đủ 5 Hz, xen giữa là sự kiện `mau` |
+| sự kiện `mau` trong luồng trên | `{n, p, m, tuoi}`: chỉ mẫu `$ODO` mới, gửi ngay khi vị trí đổi (~20 Hz lúc xe chạy, đứng yên thì không gửi). Chỉ dùng cho hình vẽ; `tuoi` = tuổi mẫu cuối (ms) |
+| tham số `&mau=n` (cả hai đường) | số thứ tự mẫu `$ODO` tab đã có; trả `mau: {n, p, m: [[t_ms, x_mm, y_mm, th_mrad, cờ?], …]}` cho hình xe mượt (`static/muot.js`). `n` chung với sự kiện `mau`; `p` đổi khi pi_map khởi động lại |
 | `GET /api/live?trail_s=N` | poll (dự phòng khi không dùng được SSE) |
 | `GET /api/live/cam` | extrinsic + FOV của camera |
 | `GET /api/live/thay?x_mm=&y_mm=&th_deg=` | tag camera thấy được ở pose đang nhập (2.8.0, chỉ tính) |

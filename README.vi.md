@@ -53,7 +53,7 @@ Thay đổi chính so với bản công khai đầu tiên:
 | Bản | Nội dung |
 |---|---|
 | Firmware 1.8.5-quay (thử nghiệm) | Nút "Xoay tại chỗ" trên bản đồ: góc tới 100 vòng, tốc độ quay riêng 30 đến 200 °/s (mặc định 86). Dùng được khi cách biên từ 200 mm; lộ trình vẫn cần 350 mm và giữ ±180°. Ngày 29/12/2026, đang quay nhiều vòng thì bấm STOP và chạm cản bằng tay đều làm xe dừng. ToF không dừng xe khi đang quay. Quay nhiều vòng thì vị trí lệch dần: sau 20 s ở khoảng 136 °/s, lần sửa đầu tiên bằng AprilTag chỉnh khoảng 19 cm và 14°, nên phải để xe định vị lại rồi mới chạy. Chưa thử: tốc độ quay gần 200 °/s, quay khi cách biên 200 đến 350 mm, quay trọn 100 vòng |
-| Trang bản đồ, 29/12/2026 | Ô gia tốc và giảm tốc (100 đến 600 mm/s²). Tốc độ đặt được tới 300 mm/s sau khi hỏi lại; trần mặc định vẫn 200, mức 300 chưa đo trên xe. Hình xe chạy mượt, đi sau vị trí thật khoảng 0,25 s; chữ số và các luật an toàn vẫn dùng vị trí mới nhất |
+| Trang bản đồ, 29/12/2026 | Ô gia tốc và giảm tốc (100 đến 600 mm/s²). Tốc độ đặt được tới 300 mm/s sau khi hỏi lại; trần mặc định vẫn 200, mức 300 chưa đo trên xe. Hình xe chạy mượt, đi sau vị trí thật khoảng 0,1 s khi mạng tốt (đo bằng xe mô phỏng); chữ số và các luật an toàn vẫn dùng vị trí mới nhất |
 | Firmware 1.8.3-bien (thử nghiệm) | Lệnh `$EXIT`: xe đang sát biên thì tiến thẳng ra, tối đa 300 mm ở 60 mm/s, tự kiểm luật mỗi 20 ms. Trên bản đồ là nút "Ra khỏi biên" |
 | AGV Live, 26–27/12/2026 (trang vẫn ghi v2.3.0) | Mục "Đo và hiệu chuẩn": hiệu chuẩn vị trí camera ba cách, đo xe bằng thước tới mọi tường, so với camera trước khi lưu. Cảnh báo pin yếu, pin cạn trên cả hai trang |
 | Cấu hình 28/12/2026 | Bảng 11 thẻ đo lại bằng thước, góc camera ước lượng lại từ 8 vị trí |
