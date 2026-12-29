@@ -4,7 +4,7 @@
 // – THUẦN, test được. Mọi phép đổi mm <-> pixel ở đây dùng PIXEL CSS (xem chú thích trong viewmath.js).
 
 const canvas = document.getElementById("map-canvas");
-const ctx = canvas.getContext("2d");
+let ctx = canvas.getContext("2d");        // muot.js tạm trỏ sang lớp lưu sẵn trong lúc vẽ lớp đó
 const wrap = document.getElementById("canvas-wrap");
 
 // --- State ---
@@ -1243,8 +1243,10 @@ function centerOnOrigin() {
     setView(viewCenterOn(view, 0, 0));
 }
 
+const xeOday = () => (typeof xeVeTai === "function" ? xeVeTai() : typeof live !== "undefined" && live ? live.pose : null);     // chỗ đang VẼ xe
+
 function centerOnVehicle() {
-    const p = (typeof live !== "undefined" && live) ? live.pose : null;
+    const p = xeOday();
     if (!p) return false;
     setView(viewCenterOn(view, p.x_mm, p.y_mm));
     return true;
@@ -1260,22 +1262,46 @@ function setFollow(on) {
     if (typeof uiRemember === "function") uiRemember("follow", followVehicle ? "1" : "0");
 }
 
-// live.js gọi mỗi khung: bám xe khi bật "Theo xe"
+// gọi mỗi khung vẽ: bám xe khi bật "Theo xe"
 function followTick() {
     if (!followVehicle) return;
-    const p = (typeof live !== "undefined" && live) ? live.pose : null;
+    const p = xeOday();
     if (!p) return;
     view = viewClampPan(viewCenterOn(view, p.x_mm, p.y_mm), mapData ? mapData.bounds : null);
     scale = view.scale;
 }
 
 // ===== Draw =====
-function draw() {
-    ctx.clearRect(0, 0, view.w, view.h);
-    if (!mapData) return;
-    obAssign();
-    obRender();
+// Các bước vẽ, dưới trước: [nhóm, tên, hàm, có gì để vẽ không (chỉ phần động)].
+// Nhóm: "nen" = bản đồ, đổi khi có gì gọi draw() · "tren" = theo gói live · "dong" = đi theo hình xe, vẽ mỗi khung (muot.js).
+function veBuoc() {
+    const goi = (ten, f) => ["tren", ten, () => { if (typeof f() === "function") f()(); }];
+    return [
+        ["nen", "lop", drawLopBanDo],
+        ["dong", "quet", () => { if (typeof drawQuetVong === "function") drawQuetVong(); },     // vòng phạm vi quét tag: dưới tag (live.js)
+            () => !!quetVong()],
+        ["nen", "tag", drawLopTag],
+        // Lớp xe / nón camera / đường đi LUÔN nằm trên bản đồ (không nằm trong danh sách lớp).
+        goi("duong", () => typeof drawLiveDuoi !== "undefined" && drawLiveDuoi),                // node, đích (live.js)
+        ["dong", "noi", () => { if (typeof drawLiveNoi === "function") drawLiveNoi(); }, () => liveNoiCo()],
+        goi("sua", () => typeof drawLiveGiua !== "undefined" && drawLiveGiua),                  // POSE_FIX, tag dự đoán
+        ["dong", "xe", () => { if (typeof drawLiveXe === "function") drawLiveXe(); }],          // xe + nón camera
+        goi("non", () => typeof drawVttNon !== "undefined" && drawVttNon),                      // nón + khung xe tại pose đang nhập (vitri.js)
+        // ô / cạnh bị chướng ngại chặn: đi cùng lớp "Hình vẽ"
+        goi("chan", () => typeof drawCtlChan !== "undefined" && layerHien(mapData, LAYER_HINH) && drawCtlChan),
+        goi("thoat", () => typeof drawThoat !== "undefined" && drawThoat),                      // quạt hướng ra khỏi biên (thoat_bien.js)
+        goi("chon", () => typeof drawCtlPick !== "undefined" && drawCtlPick),                   // lớp chọn đích (ctl.js)
+        goi("lt", () => typeof drawLoTrinhVe !== "undefined" && drawLoTrinhVe),                 // lớp lộ trình, ô vừa chọn, xe ảo (lotrinh_ve.js)
+        goi("quetlo", () => typeof drawQuetLo !== "undefined" && drawQuetLo),                   // lớp "Lộ trình dò tag" (quet_sua.js)
+        goi("xeve", () => typeof drawXeVe !== "undefined" && drawXeVe),                         // neo + tay nắm hình xe đang sửa
+        goi("dangve", () => drawDrawing),
+        ["dong", "quetnhan", () => { if (typeof drawQuetNhan === "function") drawQuetNhan(); }, // "… m · chưa đặt" cạnh vòng quét (live.js)
+            () => !!quetVong() && !!ctlQuetRNhan()],
+        goi("onhan", () => typeof drawOSangNhan !== "undefined" && drawOSangNhan),
+    ];
+}
 
+function drawLopBanDo() {
     // LỚP BẢN ĐỒ: layers[0] nằm TRÊN CÙNG nên vẽ SAU CÙNG -> chạy ngược danh sách.
     const ls = mapData.layers || [];
     for (let i = ls.length - 1; i >= 0; i--) {
@@ -1287,24 +1313,31 @@ function draw() {
     }
     if (showLocZone) drawVungDinhVi();                 // vùng định vị được: trên các lớp diện tích, dưới tường
     drawTuong();                                       // khung tường nét liền, trên các lớp diện tích
-    // Lớp xe / tag / nón camera / đường đi LUÔN nằm trên cùng (không nằm trong danh sách lớp).
-    if (typeof drawQuetVong === "function") drawQuetVong();   // vòng phạm vi quét tag: dưới tag (live.js)
+}
+
+function drawLopTag() {
     if (showTags) drawTags();
     if (showTags && typeof drawTagSel === "function") drawTagSel();   // tag đang chọn ở thẻ Tag (tags.js)
     if (typeof drawTagPick === "function") drawTagPick();             // thanh tag đang đặt, bám chuột (tags.js)
     if (showGrid) drawOrigin();                        // gốc (0,0) đi cùng ô "Lưới"
-    if (typeof drawLive === "function") drawLive();   // xe LIVE + nón camera + đường đi (live.js)
-    if (typeof drawVttNon === "function") drawVttNon();               // nón + khung xe tại pose đang nhập (vitri.js)
-    // ô / cạnh bị chướng ngại chặn: đi cùng lớp "Hình vẽ"
-    if (typeof drawCtlChan === "function" && layerHien(mapData, LAYER_HINH)) drawCtlChan();
-    if (typeof drawThoat === "function") drawThoat();       // quạt hướng ra khỏi biên (thoat_bien.js)
-    if (typeof drawCtlPick === "function") drawCtlPick();   // lớp chọn đích (ctl.js)
-    if (typeof drawLoTrinhVe === "function") drawLoTrinhVe();   // lớp lộ trình, ô vừa chọn, xe ảo (lotrinh_ve.js)
-    if (typeof drawQuetLo === "function") drawQuetLo();         // lớp "Lộ trình dò tag" (quet_sua.js)
-    if (typeof drawXeVe === "function") drawXeVe();             // neo + tay nắm hình xe đang sửa
-    if (drawing) drawDrawing();
-    if (typeof drawQuetNhan === "function") drawQuetNhan();     // "… m · chưa đặt" cạnh vòng quét (live.js)
-    if (typeof drawOSangNhan === "function") drawOSangNhan();
+}
+
+// Gọi khi có gì đổi. Vòng vẽ của muot.js đang chạy (xe di chuyển) thì khung kế vẽ thay, không vẽ hai lần.
+function draw() {
+    if (mapData) {
+        obAssign();
+        obRender();
+        if (typeof muotNhanVe === "function" && muotNhanVe()) return;
+    }
+    veHet();
+}
+
+// vẽ thẳng mọi thứ lên bản đồ
+function veHet() {
+    if (typeof muotCu !== "undefined") muotCu = null;
+    ctx.clearRect(0, 0, view.w, view.h);
+    if (!mapData) return;
+    for (const b of veBuoc()) b[2]();
 }
 
 // Màu của một lớp: `nen` / `khung` để trống = THEO TOKEN THEME (sáng / tối).

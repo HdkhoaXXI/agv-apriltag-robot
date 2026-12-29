@@ -46,8 +46,9 @@ class QuyenGia(quyen_lai.QuyenLai):
 
 
 @contextlib.contextmanager
-def ung_dung(quyen=None, xe=(-1500, -1577, -3141)):
-    """`quyen`: bộ giữ quyền dùng cho trang (mặc định: trang đang mở là người lái). `xe` = x mm, y mm, θ mrad."""
+def ung_dung(quyen=None, xe=(-1500, -1577, -3141), nhip_xe=True):
+    """`quyen`: bộ giữ quyền dùng cho trang (mặc định: trang đang mở là người lái). `xe` = x mm, y mm, θ mrad.
+    `nhip_xe=False`: người gọi tự phát khung $ODO."""
     t = pathlib.Path(tempfile.mkdtemp(prefix="uimap_"))
     luu = []
 
@@ -79,7 +80,8 @@ def ung_dung(quyen=None, xe=(-1500, -1577, -3141)):
         while not dung.wait(0.2):
             state.apply({"kind": "ODO", "x_mm": xe[0], "y_mm": xe[1], "th_mrad": xe[2], "v_mm_s": 0, "w_mrad_s": 0})
             state.apply({"kind": "STA", "mode": "PAUSE", "loc": 2})
-    threading.Thread(target=nhip, daemon=True).start()
+    if nhip_xe:
+        threading.Thread(target=nhip, daemon=True).start()
     gan(webapp, "V4L2", v4l2_cfg.make_monitor(sim=True, folder=str(t / "v4l2")))
     gan(webapp, "V4L2_NAP", None)
     gan(webapp, "ctl_ip_ok", lambda ip: True)

@@ -75,28 +75,30 @@ function vttCao() {
     return vttCach !== "cam" ? "" : vttBuoc === 3 && !vttTkChu ? " d3" : " d5";
 }
 
+const vttLop = (e, lop) => { if (e.className !== lop) e.className = lop; };      // ghi lại y hệt cũng làm trình duyệt tính lại kiểu
+
 function vttRender() {
     const why = ctlPoseWhy();
     if (why && vttMo) { vttDong(); return; }              // xe chạy, mất quyền, khoá web, mất liên kết: huỷ
     if (vttHetHan()) return;
     const b = $("ctl-pose");
     b.disabled = !!why;
-    b.className = why ? "" : ctlCanPose() ? "trang" : "xanh";
+    vttLop(b, why ? "" : ctlCanPose() ? "trang" : "xanh");
     b.title = why || (vttMo ? "Bấm để huỷ, không gửi gì" : "Đặt pose cho xe");
     $("ctl-pose-hai").hidden = !vttMo;
     $("ctl-pose-o").hidden = vttBuoc !== 3;
     const du = vttBuoc === 3 && !vttKiem().loi;
     for (const c in VTT_NUT) {
         const n = $(VTT_NUT[c][0]), chon = vttCach === c;
-        n.className = !chon ? "trang" : du ? "cam" : "chon";
-        n.textContent = VTT_NUT[c][1] + (chon && du ? " ?" : "");
+        vttLop(n, !chon ? "trang" : du ? "cam" : "chon");
+        ctlChuDoi(VTT_NUT[c][0], VTT_NUT[c][1] + (chon && du ? " ?" : ""));
         n.setAttribute("aria-pressed", String(chon));
     }
     $("ctl-pose-do").disabled = !!why || (!vttDo && vttCach !== "do");
     const [chu, vang] = vttChu(why), e = $("ctl-pose-note");
     if (e.textContent !== chu) e.textContent = e.title = chu;
-    e.className = "ctl-pose-chu" + vttCao() + (vang ? " canh" : "");
-    $("ctl-pose-do-chu").textContent = vttCach === "do" ? chu : "";
+    vttLop(e, "ctl-pose-chu" + vttCao() + (vang ? " canh" : ""));
+    ctlChuDoi("ctl-pose-do-chu", vttCach === "do" ? chu : "");
     $("ctl-pose-do-chu").hidden = vttCach !== "do";
 }
 

@@ -54,8 +54,9 @@ function quyenNut(chu, title, lam, cls) {
 
 function quyenVe() {
     const t = quyenTT, chu = quyenBao || quyenChu();
-    $("quyen-chu").textContent = $("quyen-chu").title = chu;
-    $("quyen-thanh").className = quyenBao ? "loi" : t && t.la_toi ? "lai" : "xem";
+    const el = $("quyen-chu"), lop = quyenBao ? "loi" : t && t.la_toi ? "lai" : "xem";
+    if (el.textContent !== chu) el.textContent = el.title = chu;                  // gọi 5 lần/giây: ghi lại y hệt là tô lại cả thanh
+    if ($("quyen-thanh").className !== lop) $("quyen-thanh").className = lop;
     const cho = !!t && t.toi === "cho", lai = quyenLai();
     $("quyen-xin").hidden = !t || lai || cho || !t.duoc_phep;
     $("quyen-thoi").hidden = !cho;

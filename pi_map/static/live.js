@@ -15,6 +15,7 @@ let liveSrc = null, livePollTimer = null, liveStarted = false;
 // kèm mã của tab: máy chủ biết luồng này của ai (quyền điều khiển, quyen_id.js)
 function liveUrl(base) {
     return base + "?trail_s=" + encodeURIComponent(trailS)
+        + (typeof muotBo !== "undefined" && muotBo.n !== null ? "&mau=" + muotBo.n : "")       // chỉ lấy mẫu $ODO chưa có
         + (typeof quyenTrang === "string" ? `&cid=${encodeURIComponent(ctlCid)}&trang=${quyenTrang}` : "");
 }
 
@@ -55,11 +56,18 @@ function onLive(d) {
     if (typeof tkOnLive === "function") tkOnLive(d);     // mục Thiết kế: khoá "Cập nhật map" (map.js)
     if (typeof vatOnLive === "function") vatOnLive(d);   // ô vật cản tự phát hiện (shapes.js)
     if (typeof tagOnLive === "function") tagOnLive(d);   // thẻ Tag: khoá khi xe đang chạy (tags.js)
-    if (typeof followTick === "function") followTick();   // nút "Theo xe": bám xe khi chạy
+    if (typeof muotOnLive === "function") { muotOnLive(d); return; }     // vẽ + "Theo xe" theo vị trí nội suy (muot.js)
+    if (typeof followTick === "function") followTick();
     draw();
 }
 
 // ===== Thanh trạng thái + danh sách sự kiện =====
+// Ghi chữ / lớp CHỈ KHI KHÁC: gói live tới 5 lần/giây, ghi lại y hệt vẫn bắt trình duyệt tô lại cả trang làm hình xe khựng.
+function liveGhi(el, chu, lop) {
+    if (el.textContent !== chu) el.textContent = chu;
+    if (lop !== undefined && el.className !== lop) el.className = lop;
+}
+
 function updateLiveUi() {
     if (!live) return;
     const sta = live.sta || {}, link = live.link || {}, al = live.agv_link || {};
@@ -70,8 +78,7 @@ function updateLiveUi() {
     const set = (id, txt, cls) => {
         const el = document.getElementById(id);
         if (!el) return;
-        el.textContent = txt;
-        el.className = cls || "";
+        liveGhi(el, txt, cls || "");
     };
     set("live-mode", (sta.mode || "—") + (live.pause_why ? " (" + live.pause_why + ")" : "")
         + (live.phase && sta.mode === "RUN" ? " · " + live.phase : ""),
@@ -90,28 +97,27 @@ function updateLiveUi() {
 
     const lost = document.getElementById("live-lost");
     if (lost) {
-        lost.textContent = ls.mat ? ("MẤT LIÊN KẾT: " + ls.text + (link.loi ? " – " + link.loi : "")) : "";
-        lost.className = ls.mat ? "" : "hidden";
+        liveGhi(lost, ls.mat ? ("MẤT LIÊN KẾT: " + ls.text + (link.loi ? " – " + link.loi : "")) : "", ls.mat ? "" : "hidden");
     }
     const pill = document.getElementById("top-link");
     if (pill) {
-        pill.textContent = ls.text + (SIM_MODE || link.mode === "sim" ? "" : " · " + (link.n_lines || 0) + " dòng");
-        pill.className = "pill " + ls.cls;
+        liveGhi(pill, ls.text + (SIM_MODE || link.mode === "sim" ? "" : " · " + (link.n_lines || 0) + " dòng"), "pill " + ls.cls);
     }
     const tm = document.getElementById("top-mode");
     if (tm) {
         const md = sta.mode || "—";
-        tm.textContent = md + (live.pause_why ? " (" + live.pause_why + ")" : "");
-        tm.className = "mode" + ({ RUN: " m-run", PAUSE: " m-pause", FAULT: " m-fault",
-                                   DONE: " m-done" }[md] || "");
+        liveGhi(tm, md + (live.pause_why ? " (" + live.pause_why + ")" : ""),
+                "mode" + ({ RUN: " m-run", PAUSE: " m-pause", FAULT: " m-fault", DONE: " m-done" }[md] || ""));
     }
     // CAUTION: xe sát ô vật cản tự động (máy chủ xét). Mất khung thì không biết xe ở đâu: ẩn.
     const ca = document.getElementById("top-caution");
     if (ca) {
         const o = ls.mat ? null : live.caution;
-        ca.hidden = !o;
-        ca.title = o ? `Xe đang sát ô vật cản tự động (${o[0]}, ${o[1]})` : "";
-        document.getElementById("topbar").className = o ? "co-caution" : "";
+        const chu = o ? `Xe đang sát ô vật cản tự động (${o[0]}, ${o[1]})` : "";
+        if (ca.hidden !== !o) ca.hidden = !o;
+        if (ca.title !== chu) ca.title = chu;
+        const tb = document.getElementById("topbar"), lop = o ? "co-caution" : "";
+        if (tb.className !== lop) tb.className = lop;
     }
 
     renderEvents();
@@ -143,13 +149,14 @@ function cellCenterMm(i, j) {
     return [KHUNG_FW.x_min_mm + i * c + c / 2, KHUNG_FW.y_min_mm + j * c + c / 2];
 }
 
-function drawLive() {
-    if (!live || !mapData) return;
-    if (showPath) drawLivePath();
-    if (showFix) drawLiveFixes();
-    if (showPredict) drawPredictedTags();
-    if (showVehicle && live.pose) drawLiveVehicle();
+// Ba phần tĩnh theo gói live + hai phần đi theo hình xe (thứ tự: veBuoc của map.js)
+const liveCo = () => !!live && !!mapData;
+function drawLiveDuoi() { if (liveCo() && showPath) drawLivePath(); }
+function drawLiveGiua() {
+    if (liveCo() && showFix) drawLiveFixes();
+    if (liveCo() && showPredict) drawPredictedTags();
 }
+function drawLiveXe() { if (liveCo() && showVehicle && live.pose) drawLiveVehicle(); }
 
 // Hình xe (menu của ô "Xe"): hệ xe, gốc = tâm trục, +x = mũi xe, mm. "tron" = hình tròn bán kính 80 mm như cũ.
 const XE_DIEM_MD = [[143, 100], [143, -100], [-80, -100], [-80, 100]];   // đa giác mặc định (nút "Về mặc định")
@@ -183,8 +190,15 @@ function xeDuong() {
     } else ctx.arc(0, 0, Math.max(6, 80 * scale), 0, Math.PI * 2);
 }
 
+// bán kính (px) hình tròn quanh tâm trục phủ hết thân xe + nét viền
+function xeBanKinh() {
+    const mm = XE.hinh === "da_giac" ? Math.max(...XE.diem.map(p => Math.hypot(p[0], p[1])))
+        : XE.hinh === "chu_nhat" ? Math.hypot(Math.max(XE.truoc, XE.sau), XE.rong / 2) : 80;
+    return Math.max(6, mm * scale) + 2;
+}
+
 function drawLiveVehicle() {
-    const p = live.pose;
+    const p = xeOday();
     const th = p.th_mrad / 1000.0;
     const [cx, cy] = mmToCanvas(p.x_mm, p.y_mm);
     const cu = (live.frame_age_s !== null && live.frame_age_s <= 1.0);
@@ -225,15 +239,20 @@ const nonVien = k => (NON[k].mau ? themeHex(NON[k].mau) : nonLaQuat(k) ? TH.ok :
 const nonAlphaMd = k => NON_QUAT_ALPHA[k] || (themeParseColor(nonNen(k)) || [0, 0, 0, 1])[3];
 const nonAlpha = k => (NON[k].alpha === null ? nonAlphaMd(k) : NON[k].alpha);
 
-function drawCamCone(p, k) {
-    k = k || "that";
+// đường bao nón của camera khi xe ở pose `p` (mm); null = chưa biết camera, hoặc camera ngoài khung phòng
+function nonDaGiac(p) {
     const cam = liveCam;
-    if (!cam || !(cam.fov_x_deg > 0)) return;
+    if (!cam || !(cam.fov_x_deg > 0)) return null;
     const th = p.th_mrad / 1000.0, c = Math.cos(th), s = Math.sin(th);
     const mx = (cam.x_m || 0) * 1000, my = (cam.y_m || 0) * 1000;
-    const poly = geomCone([p.x_mm + mx * c - my * s, p.y_mm + mx * s + my * c],
+    return geomCone([p.x_mm + mx * c - my * s, p.y_mm + mx * s + my * c],
         th + (cam.yaw_deg || 0) * Math.PI / 180, cam.fov_x_deg / 2 * Math.PI / 180, wallBox());
-    if (!poly) return;                        // camera ngoài khung phòng
+}
+
+function drawCamCone(p, k) {
+    k = k || "that";
+    const poly = nonDaGiac(p);
+    if (!poly) return;
     ctx.save();
     ctx.beginPath();
     poly.forEach((q, n) => {
@@ -280,7 +299,8 @@ function quetVong() {
         quetCoBo();                           // vòng đang ẩn: lần hiện sau vẽ ngay đúng cỡ
         return null;
     }
-    return { x_mm: live.pose.x_mm, y_mm: live.pose.y_mm, r_mm: quetCoToi(r * 1000) };
+    const p = xeOday();
+    return { x_mm: p.x_mm, y_mm: p.y_mm, r_mm: quetCoToi(r * 1000) };
 }
 
 // Co giãn vòng: chỉ vẽ lại khi bán kính còn đổi, tới nơi thì dừng hẳn.
@@ -405,13 +425,18 @@ function drawLivePath() {
         ctx.strokeStyle = TH.target; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(cx - s, cy); ctx.lineTo(cx + s, cy);
         ctx.moveTo(cx, cy - s); ctx.lineTo(cx, cy + s); ctx.stroke();
-        if (live.pose) {                       // đoạn nối xe → đích node hiện tại
-            const [px, py] = mmToCanvas(live.pose.x_mm, live.pose.y_mm);
-            ctx.setLineDash([6, 5]); ctx.strokeStyle = TH.target; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
-            ctx.setLineDash([]); ctx.globalAlpha = 1;
-        }
     }
+    ctx.restore();
+}
+
+// đoạn nối xe → đích node hiện tại
+const liveNoiCo = () => liveCo() && showPath && !!live.target && !!live.pose;
+function drawLiveNoi() {
+    if (!liveNoiCo()) return;
+    const p = xeOday(), [px, py] = mmToCanvas(p.x_mm, p.y_mm), [cx, cy] = mmToCanvas(live.target.x_mm, live.target.y_mm);
+    ctx.save();
+    ctx.setLineDash([6, 5]); ctx.strokeStyle = TH.target; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
     ctx.restore();
 }
 
@@ -452,7 +477,7 @@ function drawLiveFixes() {
         const K = Math.hypot(f.dx_mm || 0, f.dy_mm || 0) < FIX_ZOOM_BELOW_MM ? FIX_ZOOM : 1;
         const [ex, ey] = mmToCanvas(f.x_mm + (f.dx_mm || 0) * K, f.y_mm + (f.dy_mm || 0) * K);
         ctx.save();
-        ctx.globalAlpha = Math.max(0.25, 1 - f.age_s / 60);
+        ctx.globalAlpha = Math.max(0.25, 1 - Math.round(f.age_s / 3) / 20);        // mờ dần từng nấc 3 s: ảnh lớp giữ được giữa hai nấc
         ctx.fillStyle = col;
         ctx.beginPath(); ctx.arc(cx, cy, sanPx(32) / 2, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = col; ctx.lineWidth = 1.5;

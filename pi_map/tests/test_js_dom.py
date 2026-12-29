@@ -335,7 +335,7 @@ class TestTrangTrongV8(unittest.TestCase):
             c.eval("__LS[%s] = %s;" % (json.dumps(k), json.dumps(v)))
         # 2.5.3: trang không nạp `v4l2panel.js` nữa (thẻ V4L2 đã bỏ) nên bộ dựng cũng không nạp.
         for f in ("quyen_id.js", "icons.js", "viewmath.js", "theme.js", "geom.js", "layers.js", "shapes.js",
-                  "map.js", "o_sang.js", "bang_dinh.js", "live.js", "ui.js"):
+                  "map.js", "o_sang.js", "bang_dinh.js", "live.js", "muot.js", "ui.js"):
             c.eval(_doc("static", f))
         c.eval(SETUP_SUFFIX)
         return c
@@ -1021,7 +1021,7 @@ class TestTrangTrongV8(unittest.TestCase):
         self.assertAlmostEqual(arcs[0][0], j("sanPx(2000) / 2"), places=6)
         c.eval("ctlInfo.quet_r.r_m = 1.5; __ctx.__ops = []; drawQuetVong();")
         self.assertTrue(j("__ctx.__ops.some(function (o) { return o[0] === 'stroke' && o[1] === TH.scan; })"))
-        self.assertLess(j("draw.toString().indexOf('drawQuetVong')"), j("draw.toString().indexOf('drawTags()')"))
+        self.assertEqual(j("veBuoc().map(b => b[1]).slice(0, 4)"), ["lop", "quet", "tag", "duong"])
 
     # ---- xem trước "Phạm vi quét (m)": đồng hồ, khung hình, hẹn giờ và POST giả
     XEM_TRUOC = r"""

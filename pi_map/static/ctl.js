@@ -180,7 +180,7 @@ function ctlRenderLoop() {
     $("ctl-vong").disabled = !!$("ctl-lientuc").checked;
     let t = why ? "Khoá: " + ctlLoopNgan(why) : bat ? "Chạy lặp: STOP / Huỷ để dừng" : "";
     if (r && r.chay && ctlLap(r)) t = `Đang chạy lặp${r.so_vong === CTL_LIEN_TUC ? " liên tục" : ""}: vòng ${ctlVong(r)}.`;
-    $("ctl-loop-note").textContent = t;
+    ctlChuDoi("ctl-loop-note", t);
     $("ctl-loop-note").title = why ? "Khoá: " + why : t;
     b.title = why ? "Khoá: " + why
         : bat ? "Đang bật: \"Chạy lộ trình\" sẽ chạy lặp" : "Đang tắt: \"Chạy lộ trình\" chạy 1 lần. Bấm để chạy lặp.";
@@ -468,7 +468,7 @@ function ctlQuetRender() {
     }
     if (r && !ctlQuetRSua && o.value !== r.r_m.toFixed(1)) o.value = r.r_m.toFixed(1);
     const t = why || ctlQuetMsg || "—";
-    $("ctl-quet-note").textContent = t;
+    ctlChuDoi("ctl-quet-note", t);
     $("ctl-quet-note").title = t;
 }
 
@@ -514,12 +514,14 @@ function ctlNeRender() {
     const dem = r && r.chay && r.ne ? `Tự né sau ${r.ne.con_s.toFixed(1)} s` : "";
     const dung = r && r.chay && r.ne_ly ? `Không tự né: ${r.ne_ly}` : "";
     const t = dem || dung || why || ctlNeMsg || "—";
-    $("ctl-ne-note").textContent = t;
+    ctlChuDoi("ctl-ne-note", t);
     $("ctl-ne-note").title = t;
 }
 
 // ---------------- "Tốc độ", acc / dec (gia_toc.js), góc "Xoay tại chỗ" (xoay_tay.js): cùng một luật khoá
 let ctlDatGui = false;                           // đang chờ xe trả lời một lệnh đặt thông số
+// gọi 5 lần/giây: chỉ ghi khi chữ KHÁC, ghi lại y hệt vẫn bắt trình duyệt tô lại cả thẻ (hình xe khựng)
+function ctlChuDoi(id, t) { const e = $(id); if (e.textContent !== t) e.textContent = t; }
 const ctlChu = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = e.title = t; };
 
 // lý do khoá; "" = đặt được. Không xét "Mở khoá": các lệnh này không làm xe chạy
@@ -540,7 +542,7 @@ let ctlVMsg = "", ctlVSua = false;               // ctlVSua: đang gõ số mớ
 
 function ctlVRender() {
     const why = ctlDatWhy(), v = ctlInfo && ctlInfo.toc_do, o = $("ctl-v-o"), cao = !!v && v.tran > v.tran_md;
-    $("ctl-v").textContent = v && v.mm_s ? String(Math.round(v.mm_s)) : "chưa rõ";
+    ctlChuDoi("ctl-v", v && v.mm_s ? String(Math.round(v.mm_s)) : "chưa rõ");
     $("ctl-v-khoa").hidden = !why;
     if (why) ctlVSua = false;
     o.disabled = $("ctl-v-dat").disabled = $("ctl-v-200").disabled = !!why;
@@ -616,12 +618,12 @@ function ctlChoWhy() {
 
 function ctlChoRender() {
     const why = ctlChoWhy(), c = ctlInfo && ctlInfo.cho_moc;
-    $("ctl-cho-dang").textContent = !c ? "—"
-        : `· đang dùng ${c.t_max_ms === null ? "lỗi đọc" : c.t_max_ms} (${c.da_chinh ? "đã chỉnh trên web" : "mặc định"}) · ${c.min}…${c.max}`;
+    ctlChuDoi("ctl-cho-dang", !c ? "—"
+        : `· đang dùng ${c.t_max_ms === null ? "lỗi đọc" : c.t_max_ms} (${c.da_chinh ? "đã chỉnh trên web" : "mặc định"}) · ${c.min}…${c.max}`);
     $("ctl-cho-dat").disabled = !!why || !c;
     $("ctl-cho-md").disabled = !!why || !c;
     const t = why || ctlChoMsg || "—";
-    $("ctl-cho-note").textContent = t;
+    ctlChuDoi("ctl-cho-note", t);
     $("ctl-cho-note").title = t;
 }
 
@@ -651,22 +653,22 @@ function ctlRender() {
             : "Điều khiển BẬT: gửi được GOTO, GO, PAUSE, STOP (nút Xoay, lộ trình có góc xoay hoặc quét tag: thêm TURN)."
               + (ctlInfo.theo_doi ? " Đang canh nhịp sống (mất > 3 s khi RUN thì tự PAUSE)." : "");
     }
-    $("ctl-st").textContent = st;
+    ctlChuDoi("ctl-st", st);
     $("ctl-st").title = day;
 
     const s = $("ctl-stop");
     s.disabled = !ready;
-    s.className = ctlLocked ? "khoa" : "mo";
+    if (s.className !== (ctlLocked ? "khoa" : "mo")) s.className = ctlLocked ? "khoa" : "mo";
     iconSet(s, ctlLocked ? "i-lock" : "i-unlock");
-    $("ctl-stop-text").textContent = ctlLocked ? "Mở khoá" : "Khoá lại";
+    ctlChuDoi("ctl-stop-text", ctlLocked ? "Mở khoá" : "Khoá lại");
     s.title = ctlLocked ? "Web đã khoá lệnh – bấm để cho chạy, không gửi gì tới xe" : "Gửi STOP tới xe và khoá lệnh của web";
     if (s.setAttribute) s.setAttribute("aria-label", s.title);
-    $("ctl-lock").textContent = !ready ? "" : ctlLocked ? "Web khoá; terminal vẫn gửi được" : "Web mở; bấm để khoá";
+    ctlChuDoi("ctl-lock", !ready ? "" : ctlLocked ? "Web khoá; terminal vẫn gửi được" : "Web mở; bấm để khoá");
     const tiep = ctlTiepWhy();
     $("ctl-tiep").disabled = !!tiep;
     $("ctl-tiep").title = tiep || (ctlPaused ? ctlGoNote() : "Chạy từ mốc đang dở tới hết");
-    $("ctl-tiep-ly").textContent = $("ctl-tiep-ly").title = tiep || "Sẵn sàng";
-    $("ctl-td").textContent = $("ctl-td").title = ctlTdText() || "Còn lại: –";
+    ctlChu("ctl-tiep-ly", tiep || "Sẵn sàng");
+    ctlChu("ctl-td", ctlTdText() || "Còn lại: –");
     ctlPoseRender();
     ctlChoRender();
     ctlQuetRender();
@@ -678,8 +680,8 @@ function ctlRender() {
     const ban = ctlBanWhy();
     $("ctl-ban").hidden = !ban;
     $("ctl-moc-goi").hidden = !!ban;                              // hai câu dùng chung một dòng
-    $("ctl-ban").textContent = $("ctl-ban").title = ban
-        ? (ctlRoute && ctlRoute.chay && ctlRoute.quay ? "Đang xoay" : "Đang chạy") + " – khoá chỉnh lộ trình (PAUSE/STOP/Huỷ vẫn dùng được)" : "";
+    ctlChu("ctl-ban", ban
+        ? (ctlRoute && ctlRoute.chay && ctlRoute.quay ? "Đang xoay" : "Đang chạy") + " – khoá chỉnh lộ trình (PAUSE/STOP/Huỷ vẫn dùng được)" : "");
     $("ctl-pick").disabled = !ready || ctlLocked || !!ban;
     $("ctl-pick").title = ban ? `Khoá: ${ban}` : "Bật rồi bấm ô để thêm mốc";
     $("noi-pause").disabled = !ready;
@@ -688,12 +690,12 @@ function ctlRender() {
     const run = ctlRunWhy();
     $("ctl-run").disabled = !!run;
     $("ctl-run").title = run || "Chạy cả lộ trình từ mốc đầu";
-    $("ctl-run-ly").textContent = $("ctl-run-ly").title = run || "Sẵn sàng";
+    ctlChu("ctl-run-ly", run || "Sẵn sàng");
     $("ctl-khung").hidden = !ctlChiMoPhong();
-    if (ctlChiMoPhong()) $("ctl-khung").textContent = ctlChiMoLy();
+    if (ctlChiMoPhong()) ctlChuDoi("ctl-khung", ctlChiMoLy());
     const xoay = ctlXoayWhy();
     $("ctl-xoay-ly").hidden = !ctlList.length;
-    $("ctl-xoay-ly").textContent = $("ctl-xoay-ly").title = "Nút Xoay: " + (xoay ? "khoá, " + xoay : "quay tại chỗ ngay theo góc");
+    ctlChu("ctl-xoay-ly", "Nút Xoay: " + (xoay ? "khoá, " + xoay : "quay tại chỗ ngay theo góc"));
     $("ctl-clear").disabled = !ready || !!ban || !ctlList.length;
     $("ctl-clear").title = ban ? `Khoá: ${ban}` : "";
     $("ctl-cancel").hidden = !ctlRunning();
@@ -701,7 +703,7 @@ function ctlRender() {
     ctlRenderList();
     ctlRenderLoop();
     ctlRenderNotes();
-    $("ctl-route-st").textContent = ctlRouteText();
+    ctlChuDoi("ctl-route-st", ctlRouteText());
 
     const w = $("ctl-warn"), cb = ctlInfo && ctlInfo.canh_bao;
     w.hidden = !cb;
@@ -1290,7 +1292,7 @@ function drawCtlPick() {
         // mờ TOÀN BỘ trừ các ô lập đường (đa giác vuông): một path, tô kiểu "evenodd"
         ctx.fillStyle = TH.pickDim;
         ctx.beginPath();
-        ctx.rect(0, 0, view.w, view.h);
+        ctx.rect(-view.w, -view.h, 3 * view.w, 3 * view.h);      // dư ra ngoài: lớp lưu sẵn có lề (muot.js)
         for (const [i, j] of ((o && o.o_lap) || [])) {
             const [ax, ay] = canh(i, j + 1), [bx, by] = canh(i + 1, j);
             ctx.rect(ax, ay, bx - ax, by - ay);

@@ -463,14 +463,14 @@ function simRender() {
     $("sim-buoc").disabled = !!why;
     $("sim-dung").disabled = !!why || !SIM.che;
     simDanhSach(why ? null : mp);
-    if (why || !mp) { $("sim-chang").textContent = ""; $("sim-tong").textContent = ""; return; }
+    if (why || !mp) { liveGhi($("sim-chang"), ""); liveGhi($("sim-tong"), ""); return; }
     const soVong = SIM.mp ? SIM.soVong : simSoVong();
     const k = SIM.mp ? simBuoc()[SIM.k].moc : 0;
     const tu = k ? ctlNhan(k - 1) : SIM.vong > 1 ? ctlNhan(mp.diem.length - 1) : "xuất phát";
     const vong = soVong === 1 ? "" : ` (vòng ${SIM.vong}/${soVong === CTL_LIEN_TUC ? "∞" : soVong})`;
-    $("sim-chang").textContent = (SIM.het ? "Đã hết lộ trình." : `Chặng mô phỏng: ${tu} → ${ctlNhan(k)}${vong}.`)
-        + ` Xuất phát: ${mp.xuat_phat}.`;
-    $("sim-tong").textContent = simTongText(mp, soVong) + " Mô phỏng, thời gian chỉ ước lượng.";
+    liveGhi($("sim-chang"), (SIM.het ? "Đã hết lộ trình." : `Chặng mô phỏng: ${tu} → ${ctlNhan(k)}${vong}.`)
+        + ` Xuất phát: ${mp.xuat_phat}.`);
+    liveGhi($("sim-tong"), simTongText(mp, soVong) + " Mô phỏng, thời gian chỉ ước lượng.");
 }
 
 // xe ảo: màu riêng, nửa trong suốt; CHỈ vẽ khi đang mở thẻ Mô phỏng (1.8.5)

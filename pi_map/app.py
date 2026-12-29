@@ -438,9 +438,9 @@ def api_state():
     return jsonify(agv_state.get_lock_state())
 
 
-def live_payload(trail_s=20.0, predict=True, ctl_allowed=False):
+def live_payload(trail_s=20.0, predict=True, ctl_allowed=False, mau=None):
     """Ảnh chụp LIVE: trạng thái từ khung ESP + tag dự đoán + số client của agv-link."""
-    snap = STATE.snapshot(trail_s, link=LISTENER.link() if LISTENER else {})
+    snap = STATE.snapshot(trail_s, link=LISTENER.link() if LISTENER else {}, mau=mau)
     status = agv_state.read_status()
     snap["agv_link"] = {"clients": status.get("clients"), "mode": status.get("mode"),
                         "state": status.get("state"), "phien": agv_state.read_phien()["state"]}
@@ -488,7 +488,8 @@ def api_vitri():
 def api_live():
     """Poll (dự phòng khi trình duyệt không dùng được SSE)."""
     allowed = ctl_ip_ok(request.remote_addr)
-    return jsonify(dict(live_payload(request.args.get("trail_s", 20.0, type=float), ctl_allowed=allowed),
+    return jsonify(dict(live_payload(request.args.get("trail_s", 20.0, type=float), ctl_allowed=allowed,
+                                     mau=request.args.get("mau", type=int)),
                         quyen=QUYEN.xem(_tab_xem()[0] if allowed else "", allowed)))
 
 
@@ -514,12 +515,16 @@ def api_live_stream():
     trail_s = request.args.get("trail_s", 20.0, type=float)
     allowed = ctl_ip_ok(request.remote_addr)
     cid, trang = _tab_xem() if allowed else ("", "")
+    mau = request.args.get("mau", type=int)
 
     def gen():
+        n = mau                                     # mẫu $ODO tab NÀY đã nhận
         QUYEN.mo_sse(cid, trang)
         try:
             while True:
-                yield "data: " + json.dumps(dict(live_payload(trail_s, ctl_allowed=allowed),
+                d = live_payload(trail_s, ctl_allowed=allowed, mau=n)
+                n = d["mau"]["n"]
+                yield "data: " + json.dumps(dict(d,
                                                  quyen=QUYEN.xem(cid, allowed))) + "\n\n"
                 time.sleep(1.0 / LIVE_HZ)
         finally:                                    # trình duyệt ngắt: máy chủ đóng generator này

@@ -20,6 +20,8 @@ import vat_tu_dong                           # chỉ dùng bảng suy góc cản
 from lap_duong import tuong_phong        # CHỈ dùng hằng số gốc lưới (không ghi gì)
 
 TRAIL_MAX_S = 300.0        # vệt giữ tối đa (trang chọn N giây trong khoảng này)
+MAU_MAX = 64               # mẫu $ODO giữ cho hình vẽ mượt (~3 s ở 20 Hz); MAU_DAU mẫu cho tab vừa nối
+MAU_DAU = 8
 TRAIL_JUMP_MM = 300.0      # hai $ODO liên tiếp cách quá mức này -> ngắt vệt
 EVENTS_MAX = 10            # danh sách sự kiện gần nhất (yêu cầu 2026-12-03: 10)
 _LOG_POSE = re.compile(r"pose x (-?\d+) y (-?\d+) mm th (-?[\d.]+) do(?!.*loc 0)")
@@ -51,6 +53,8 @@ class LiveState:
         self._tay_w = None                   # $EVT,TAY_W {dat, that, tran} °/s; None = chưa nghe (firmware cũ)
         self._n_han, self._han_ev = 0, None  # $EVT,TURN_HAN: (lúc nhận, ms)
         self._n_wall = 0                    # NAK TURN WALL (đếm riêng: quét tag được phép bỏ qua)
+        self._n_mau, self._mau = 0, deque(maxlen=MAU_MAX)      # mẫu $ODO [t_ms, x, y, θ mrad, dut?] cho hình vẽ; đánh số từ 1, chỉ tăng
+        self._mau_dut = 0                   # mẫu kế: 1 = vừa đặt lại pose, 2 = ESP vừa khởi động (trang nhảy thẳng, không nối)
         self._done_ev = None                # (lúc nhận, (x, y) | None) của PATH_DONE gần nhất
         self._n_turn = 0
         self._turn_ev = None                # (lúc nhận, (yêu cầu, thực, sai) mrad) của TURN_DONE gần nhất
@@ -70,6 +74,7 @@ class LiveState:
             self._fix_last = None           # (lúc nhận, "SET"|"BLEND", seq | None)
             self._pose = None               # {x_mm, y_mm, th_mrad, v_mm_s, w_mrad_s, t}
             self._trail = deque()           # (t, x_mm, y_mm, mới) – mới = bắt đầu đoạn mới
+            self._mau.clear()
             self._trail_break = False       # vừa POSE_FIX SET
             self._events = deque(maxlen=EVENTS_MAX)
             self._fixes = deque(maxlen=FIXES_MAX)
@@ -154,6 +159,11 @@ class LiveState:
                       "v_mm_s": fr.get("v_mm_s") or 0.0, "w_mrad_s": fr.get("w_mrad_s") or 0.0,
                       "t_ms": fr.get("t_ms"), "t": now}
         self._trail.append((now, fr["x_mm"], fr["y_mm"], moi))
+        if fr.get("t_ms") is not None:
+            self._n_mau += 1
+            m = [int(fr["t_ms"]), round(fr["x_mm"], 1), round(fr["y_mm"], 1), round(self._pose["th_mrad"], 1)]
+            self._mau.append(m + [self._mau_dut] if self._mau_dut else m)
+            self._mau_dut = 0
         cut = now - TRAIL_MAX_S
         while self._trail and self._trail[0][0] < cut:
             self._trail.popleft()
@@ -233,6 +243,7 @@ class LiveState:
         elif code in ("POSE_FIX", "POSE_JUMP"):
             if code == "POSE_FIX" and fr.get("fix_kind") == "SET":
                 self._trail_break = True    # $ODO sau khung này là tư thế đã đặt lại
+                self._mau_dut = self._mau_dut or 1
             p = self._pose
             if code == "POSE_FIX" and fr.get("fix_kind") in ("SET", "BLEND"):     # HOLD: KHÔNG được áp
                 self._fix_last = (now, fr["fix_kind"], self._ack_fix)
@@ -302,6 +313,8 @@ class LiveState:
 
     def _on_boot(self, fr, now):
         self._n_boot += 1
+        self._mau.clear()
+        self._mau_dut = 2
         self._v_dat = None      # tốc độ `v` chỉ nằm trong RAM của ESP
         self._vmax = None       # có số trong NVS thì ESP in lại ngay sau $BOOT; không in = số mặc định
         self._gt = {}
@@ -359,6 +372,7 @@ class LiveState:
         if mg:
             self._gt.update(acc=int(mg[1]), dec=int(mg[2]))
         if m and self._pose_doi(now, int(m[1]), int(m[2]), float(m[3])):
+            self._mau_dut = self._mau_dut or 1
             self.n_pose += 1
             self._t_pose = self._clock()
         if txt:
@@ -484,8 +498,13 @@ class LiveState:
                     "fix_kind": self._fix_last[1] if self._fix_last else None,
                     "fix_seq": self._fix_last[2] if self._fix_last else None}
 
-    def snapshot(self, trail_s=20.0, link=None):
-        """Ảnh chụp JSON-hoá được. `trail_s` = số giây vệt muốn lấy; `link` = dict của lớp đọc."""
+    def _mau_tu(self, n):
+        """{n: số thứ tự mẫu cuối, m: các mẫu sau số `n`} – mỗi tab tự nhớ số của mình nên không tab nào mất mẫu của tab khác."""
+        thieu = MAU_DAU if n is None or n > self._n_mau else self._n_mau - n
+        return {"n": self._n_mau, "m": list(self._mau)[-thieu:] if thieu else []}
+
+    def snapshot(self, trail_s=20.0, link=None, mau=None):
+        """Ảnh chụp JSON-hoá được. `mau` = số thứ tự mẫu $ODO tab này đã có (None = tab mới). `trail_s` = số giây vệt muốn lấy; `link` = dict của lớp đọc."""
         now = self._clock()
         trail_s = max(0.0, min(float(trail_s), TRAIL_MAX_S))
         with self._lk:
@@ -503,6 +522,7 @@ class LiveState:
             return {
                 "t_wall": time.time(),
                 "pose": pose,
+                "mau": self._mau_tu(mau),
                 "trail": trail,
                 "trail_s": trail_s,
                 "sta": sta,
