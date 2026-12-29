@@ -53,7 +53,7 @@ Main additions since the first public copy:
 | Version | What changed |
 |---|---|
 | Firmware 1.8.3-bien (experimental) | `$EXIT` command: when the robot sits too close to the boundary it drives straight out, up to 300 mm at 60 mm/s, checking its rules every 20 ms. On the map it is the "Ra khỏi biên" (leave the boundary) button |
-| AGV Live 2.3.0 | "Measure and calibrate" section: three-way camera extrinsic calibration, tape measurement of the robot to any wall, comparison with the camera before saving. Low and empty battery warnings on both pages |
+| AGV Live, 26–27 December 2026 (the page still shows v2.3.0) | "Measure and calibrate" section: three-way camera extrinsic calibration, tape measurement of the robot to any wall, comparison with the camera before saving. Low and empty battery warnings on both pages |
 | Configuration, 28 December 2026 | Map of 11 tags re-measured with a tape, camera angles re-estimated from 8 positions |
 | Pi 2.8.0 | Obstacle auto-avoidance after a ToF stop (experimental, off by default), speed setting, CAUTION label near obstacles, PAUSE / STOP messages that match the real robot state |
 | AGV Live (experimental) | Searches V4L2 camera settings for AprilTag detection and proposes them; the user applies them. Two-step POSE button |

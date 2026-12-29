@@ -52,7 +52,7 @@ Thay đổi chính so với bản công khai đầu tiên:
 | Bản | Nội dung |
 |---|---|
 | Firmware 1.8.3-bien (thử nghiệm) | Lệnh `$EXIT`: xe đang sát biên thì tiến thẳng ra, tối đa 300 mm ở 60 mm/s, tự kiểm luật mỗi 20 ms. Trên bản đồ là nút "Ra khỏi biên" |
-| AGV Live 2.3.0 | Mục "Đo và hiệu chuẩn": hiệu chuẩn vị trí camera ba cách, đo xe bằng thước tới mọi tường, so với camera trước khi lưu. Cảnh báo pin yếu, pin cạn trên cả hai trang |
+| AGV Live, 26–27/12/2026 (trang vẫn ghi v2.3.0) | Mục "Đo và hiệu chuẩn": hiệu chuẩn vị trí camera ba cách, đo xe bằng thước tới mọi tường, so với camera trước khi lưu. Cảnh báo pin yếu, pin cạn trên cả hai trang |
 | Cấu hình 28/12/2026 | Bảng 11 thẻ đo lại bằng thước, góc camera ước lượng lại từ 8 vị trí |
 | Pi 2.8.0 | Tự né vật cản khi ToF dừng xe (thử nghiệm, mặc định tắt), ô đặt tốc độ, nhãn CAUTION khi sát vật, thông báo PAUSE / STOP theo đúng trạng thái xe |
 | AGV Live (thử nghiệm) | Tự dò bộ thông số camera V4L2 cho AprilTag rồi đề xuất, người dùng bấm mới áp dụng. Nút đặt POSE hai bước |
