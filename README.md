@@ -23,11 +23,12 @@ ahead, an empty battery, a lost link or leaving the map.
 ## Interactive system map
 
 <p align="center">
-  <a href="https://hdkhoaxxi.github.io/agv-apriltag-robot/"><img src="media/agv_wiki.gif" width="85%" alt="Rotating 3D map of the AGV system"></a>
+  <a href="https://hdkhoaxxi.github.io/agv-apriltag-robot/"><img src="media/ban_do_tau_dien.gif" width="95%" alt="Metro map of the AGV system, with emoji trains carrying data along seven lines"></a>
 </p>
 
-**[Open the 3D map](https://hdkhoaxxi.github.io/agv-apriltag-robot/)** (in Vietnamese). It runs in any browser, on a phone or a computer. Each of the eight faces is
-one part of the system. Drag to rotate, tap a node to read what it does and open its source file, or play a step-by-step flow.
+**[Open the metro map](https://hdkhoaxxi.github.io/agv-apriltag-robot/)** (in Vietnamese). It runs in any browser, on a phone or a computer. Each line is one
+job of the robot, each station is one part of the system, and the moving icons are what the line carries: images, tags, poses, commands, power.
+Tap a line to ride it station by station. Tap a station to read what it does, see what fails with it, and open its source files.
 
 ## What I worked on
 

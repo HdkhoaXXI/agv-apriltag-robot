@@ -22,8 +22,8 @@ Tag `v1.0.0`–`v1.3.0` đã có (`docs/LICH_SU_PHIEN_BAN.md`).
 **17/12: xe chạy 1.7.0** (nạp 17:27; phòng tới 12 × 12 m, còi ToF 3 mức) – `docs/releases/fw-v1.7.0.md`.
 1.8.0 (`ROOM` hỏi – đáp): đã build + vào kho, chưa thấy bằng chứng đã nạp – `docs/releases/fw-v1.8.0.md`.
 **Trên xe (từ 26/12/2026): 1.8.3-bien.** Thêm lệnh `$EXIT`: tiến thẳng ra khỏi vùng sát biên, tối đa 300 mm ở 60 mm/s,
-kiểm luật mỗi 20 ms (`include/exit_core.h`, test `test_exit`). Đã chạy trên xe 2 lần, cả hai tới `DONE`; các bài thử dừng giữa
-chừng chưa đủ nên còn là bản thử nghiệm.
+kiểm luật mỗi 20 ms (`include/exit_core.h`, test `test_exit`). Nhật ký ngày 26 và 28/12 ghi 5 lần tới `DONE`
+và 5 lần dừng giữa chừng (`PAUSE` 2, `STOP` 1, chạm cản 1, ToF 1). Vẫn là bản thử nghiệm.
 Trước đó: **1.8.2** (nạp 24/12) thêm trường cuối `<tof_mm>` cho `$EVT,PAUSE,TOF`; **1.8.1** (nạp 20/12) cho khung xe 4 cản, gồm cả 1.8.0.
 Các mục "bản 1.3.0" bên dưới mô tả bản 1.3.0 (bản trước).
 (sửa 03/12/2026, căn cứ: sổ bàn giao mục 29/11 và CHANGELOG hạng mục E ghi lượt nạp 22:00 ngày 28/11; `$BOOT,71,1.3.0` ngày 02/12 14:47:17 xác nhận xe chạy 1.3.0)

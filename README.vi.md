@@ -22,11 +22,12 @@ hoặc ra ngoài bản đồ.
 ## Bản đồ hệ thống tương tác
 
 <p align="center">
-  <a href="https://hdkhoaxxi.github.io/agv-apriltag-robot/"><img src="media/agv_wiki.gif" width="85%" alt="Bản đồ 3D xoay của hệ thống AGV"></a>
+  <a href="https://hdkhoaxxi.github.io/agv-apriltag-robot/"><img src="media/ban_do_tau_dien.gif" width="95%" alt="Bản đồ tàu điện của hệ thống AGV, tàu mang hình thứ đang được chở trên bảy tuyến"></a>
 </p>
 
-**[Mở bản đồ 3D](https://hdkhoaxxi.github.io/agv-apriltag-robot/)**. Chạy trên mọi trình duyệt, cả điện thoại lẫn máy tính. Mỗi mặt trong tám mặt là một phần của hệ
-thống. Kéo để xoay, bấm một nút để xem nó làm gì và mở tệp mã nguồn, hoặc chạy từng bước một luồng hoạt động.
+**[Mở bản đồ tàu điện](https://hdkhoaxxi.github.io/agv-apriltag-robot/)**. Chạy trên mọi trình duyệt, cả điện thoại lẫn máy tính. Mỗi tuyến là một việc xe làm, mỗi ga là một
+bộ phận, hình đang chạy là thứ được chở trên tuyến: ảnh, thẻ, vị trí, lệnh, điện. Bấm một tuyến để đi từng ga. Bấm một ga để xem nó
+làm gì, hỏng thì kéo theo chỗ nào, và mở tệp mã nguồn.
 
 ## Phần việc đã làm
 
