@@ -4,7 +4,17 @@
   --o-so: 84px;          /* ô số: đủ "-1577", "-180.0" */
   --o-so-gon: 76px;      /* ô số trong menu gọn: đủ "1000" */
   --tip-rong: 320px;
+  --dau-cao: 34px;       /* thanh đầu hai trang */
 }
+/* nút chuyển trang AGV Map <-> AGV Live: màn hẹp thì chỗ bấm 44 px (khung nhìn thấy vẫn gọn, vẽ bằng ::before), thanh đầu
+   cao theo; hẹp quá chỉ còn biểu tượng. Màu --ct-nen / --ct-vien do từng trang khai. */
+@media (max-width: 1024px) {
+  :root { --dau-cao: 48px; }
+  header #chuyen-trang { height: 44px; min-width: 44px; position: relative; isolation: isolate; background: none; border-color: transparent; }
+  header #chuyen-trang::before { content: ""; position: absolute; inset: 7px 5px; z-index: -1; border-radius: 7px;
+    background: var(--ct-nen); border: 1px solid var(--ct-vien); }
+}
+@media (max-width: 600px) { #chuyen-trang span { display: none; } }
 .tip-noi {
   position: fixed; z-index: 1000; left: 0; top: 0; box-sizing: border-box; pointer-events: none;
   width: max-content; max-width: min(var(--tip-rong), calc(100vw - 8px));
@@ -13,10 +23,35 @@
   color: var(--fg); background: var(--card, var(--panel)); border: 1px solid var(--line); border-radius: 6px;
 }
 .tip-noi[hidden] { display: none !important; }
-/* dòng cảnh báo / trạng thái một dòng: giữ chỗ cả khi trống để không đẩy nút bên dưới */
-.giu-cho { height: 1.35em; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.giu-cho[hidden] { display: block !important; visibility: hidden; }
+/* dòng trạng thái một dòng: LUÔN có chữ (thiếu số liệu thì "–"), dài hơn thì "…", nên không cần chừa chỗ trống */
+.mot-dong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* thông báo nổi (noi_bao.js): không chiếm chỗ trong trang. AGV Live: mép trên, đè lên ảnh; AGV Map: ngay trên PAUSE / STOP */
+#noi-bao { position: fixed; z-index: 120; left: 8px; bottom: var(--nb-day, 8px); width: min(420px, calc(100vw - 16px)); display: grid; gap: 6px; pointer-events: none; }
+#noi-bao.nb-tren, #noi-bao.doi { bottom: auto; top: calc(var(--dau-cao) + var(--pin-hang-cao) + 8px); }
+#noi-bao.nb-tren.doi { top: auto; bottom: 8px; }
+.nb-o { display: flex; align-items: flex-start; gap: 8px; pointer-events: auto; padding: 8px 8px 8px 12px; font-size: 13px; line-height: 1.4; color: var(--fg);
+  background: var(--card, var(--panel)); border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
+.nb-o[hidden] { display: none; }
+.nb-o.nb-loi { border-left-color: var(--err, var(--bad)); }
+.nb-o > div { flex: 1 1 0; min-width: 0; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.nb-dong { flex: 0 0 auto; width: 28px; height: 28px; min-height: 0; padding: 0; font-size: 18px; line-height: 1; justify-content: center; }
 /* Ngoại lệ cuộn ngang (docs/UI_GUIDE.md): khung đã khai `data-cuon-ngang="1"` thì phải CUỘN trong lòng thẻ, không
    tràn ra ngoài. Trước 20/12/2026 chỉ có thuộc tính (để bộ đo UI bỏ qua) mà KHÔNG có luật CSS nào, nên bảng kết quả
    khảo sát 14 cột (`.quet-bang`, `white-space: nowrap`) trong hộp SCAN tràn ngang ở màn 360 px. */
 [data-cuon-ngang] { overflow-x: auto; max-width: 100%; }
+/* ===== Cảnh báo pin (pin.js): thường = chữ xám nhỏ; yếu = nhãn cam cỡ nhãn PAUSE; cạn = nhãn đỏ + dải đỏ #pin-dai. Không nhấp nháy.
+   Màu giống nhau ở nền sáng và tối. */
+:root { --pin-cam: #ffb340; --on-pin-cam: #2a1800; --pin-do: #c62828; --on-pin-do: #ffffff; --pin-dai-cao: 30px; --pin-hang-cao: 0px; }
+.pin-hang { flex: 0 0 auto; white-space: pre; font-size: 12px; color: var(--mut, var(--dim)); font-variant-numeric: tabular-nums; }
+.pin-hang .pin-yeu, .pin-hang .pin-can { display: inline-block; padding: 0 6px; border-radius: 5px; font-weight: 700; }
+.pin-hang .pin-yeu { color: var(--on-pin-cam); background: var(--pin-cam); }
+.pin-hang .pin-can { color: var(--on-pin-do); background: var(--pin-do); }
+header .pin-hang .pin-yeu, header .pin-hang .pin-can { font-size: 14px; line-height: 24px; border-radius: 7px; }
+#pin-dai { box-sizing: border-box; height: var(--pin-dai-cao); line-height: var(--pin-dai-cao); padding: 0 4px; text-align: center;
+  white-space: nowrap; overflow: hidden; font-size: 15px; font-weight: 700; color: var(--on-pin-do); background: var(--pin-do); }
+/* màn hẹp: pin ở hàng thứ hai của thanh đầu, hàng này LUÔN có nên không có gì nhảy khi pin đổi mức */
+@media (max-width: 899px) {
+  :root { --pin-hang-cao: 26px; }
+  header > .pin-hang { position: absolute; left: 0; right: 0; bottom: 0; height: var(--pin-hang-cao); line-height: 24px; text-align: center; }
+}
+@media (max-width: 600px) { #pin-dai { font-size: 13px; } header .pin-hang .pin-can { font-size: 12px; } }

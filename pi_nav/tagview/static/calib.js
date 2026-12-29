@@ -1,13 +1,13 @@
-// Panel "Hiệu chuẩn extrinsic" – hướng dẫn ĐẶT XE theo bảng tag (1 điểm / tag của apriltag.yaml) + sơ đồ phòng,
-// lấy lại từ plan_calib_poses.py (--html) qua /api/calib/plan (CHỈ ĐỌC). Không thư viện ngoài.
+// Vị trí đo thước: mục 3 luôn là Tự do (kèm dòng nhắc nên đo gì tiếp); mục 4 có hàng nút Tag, mốc. Sơ đồ phòng vẽ theo vị trí đang chọn;
+// điểm Tag lấy lại từ plan_calib_poses.py (--html) qua /api/calib/plan (CHỈ ĐỌC). Không thư viện ngoài.
 // Phiên 6 điểm / --fit trên web đã BỎ 2026-11-22 (check_pose.py --fit vẫn chạy từ terminal).
 "use strict";
 (function () {
   const $c = (id) => document.getElementById(id);
   const escC = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const f0 = (v) => (v === null || v === undefined ? "–" : Number(v).toFixed(0));
-  let D = null, selected = -1, PTS = [];       // PTS: điểm Tag rồi tới mốc lộ trình
-  const ten = (p) => (p.moc ? `Mốc ${p.moc}` : `Tag ${p.tag_id}`);
+  const f0 = (v) => (v === null || v === undefined ? "–" : Number(v).toFixed(0).replace(/^-0$/, "0").replace("-", "−"));
+  let D = null, dangChon = null, PTS = [];      // PTS: điểm Tag rồi tới mốc lộ trình
+  const ten = (p) => (p.tu_do ? "Tự do" : p.moc ? `Mốc ${p.moc}` : `Tag ${p.tag_id}`);
 
   async function api(url, body) {
     const opt = body === undefined ? { cache: "no-store" } :
@@ -55,11 +55,14 @@
                               [room.x_min, room.y_max]];
     el("polygon", { points: walls.map((p) => P(p[0], p[1]).join(",")).join(" "), fill: "none",
       stroke: "var(--wall)", "stroke-width": 2, ...NSS });
-    // vùng chạy: cả hai biên y là giới hạn phần mềm (y_min, y_max) -> nét đứt
-    const c = [P(run.x_max, run.y_max), P(run.x_max, run.y_min), P(run.x_min, run.y_min), P(run.x_min, run.y_max)];
+    // vùng chạy (đa giác vuông của bản đồ đang dùng): cạnh dọc ở mép ngoài nét liền, còn lại nét đứt
+    const rp = D.run_poly || [[run.x_min, run.y_min], [run.x_max, run.y_min], [run.x_max, run.y_max], [run.x_min, run.y_max]];
     const seg = (a, b, dash) => el("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: "var(--wall)", "stroke-width": 1.5,
       ...NSS, ...(dash ? { "stroke-dasharray": "6,3" } : {}) });
-    seg(c[0], c[1], false); seg(c[1], c[2], true); seg(c[2], c[3], false); seg(c[3], c[0], true);
+    rp.forEach((p, i) => {
+      const q = rp[(i + 1) % rp.length];
+      seg(P(p[0], p[1]), P(q[0], q[1]), !(p[0] === q[0] && (p[0] === run.x_min || p[0] === run.x_max)));
+    });
     // tag: mặt tag + mũi tên pháp tuyến vào phòng (nhãn ID ở lớp phủ)
     D.tags.forEach((t) => {
       const ctr = P(t.x_mm, t.y_mm), half = 110;                  // nửa bề rộng vạch mặt tag (mm, như bản gốc)
@@ -75,10 +78,13 @@
     schedule();
   }
 
-  function drawPoint(idx) {
+  function drawPoint(pt) {
     if (!dyn) return;
     clear(dyn);
-    const pt = PTS[idx], S = MV.SCALE;
+    scene.car = scene.cam = null;
+    $c("calmap-sel").textContent = `– ${ten(pt)}`;
+    if (pt.x_mm === undefined) { schedule(); return; }            // không có chỗ đặt xe định trước
+    const S = MV.SCALE;
     const tag = D.tags.find((t) => t.id === pt.tag_id);
     const yaw = (pt.yaw_deg * Math.PI) / 180, cs = Math.cos(yaw), sn = Math.sin(yaw);
     const carMm = (fwd, left) => [pt.x_mm + fwd * cs - left * sn, pt.y_mm + fwd * sn + left * cs];
@@ -99,13 +105,10 @@
       const tp = P(tag.x_mm, tag.y_mm);
       el("line", { x1: cam[0], y1: cam[1], x2: tp[0], y2: tp[1], stroke: "var(--accent2)", "stroke-width": 1, ...NSS, "stroke-dasharray": "4,3", "marker-end": "url(#c-arrow-cam)" }, dyn);
     }
-    // chấm + nhãn ở lớp phủ: nhãn dài nếu có chỗ, không thì nhãn ngắn (đầy đủ ở dòng tiêu đề sơ đồ)
-    const full = `(${f0(pt.x_mm)}, ${f0(pt.y_mm)}) mm, ${Number(pt.yaw_deg).toFixed(0)}°`;
-    const nhan = pt.moc ? ten(pt) : `Điểm ${idx + 1}`;
-    scene.car = { x: pt.x_mm, y: pt.y_mm, labels: [`${nhan}: ${full}`, nhan] };
+    // chấm + nhãn ở lớp phủ; toạ độ ghi ở dòng "đặt tâm xe" phía trên sơ đồ
+    scene.car = { x: pt.x_mm, y: pt.y_mm, labels: [ten(pt)] };
     const cm = carMm(cx, cy);
     scene.cam = { x: cm[0], y: cm[1] };
-    $c("calmap-sel").textContent = `– đang xem ${pt.moc ? `mốc ${pt.moc}` : `điểm ${idx + 1}: Tag ${pt.tag_id}`}, kế hoạch ${full}`;
     schedule();
   }
 
@@ -219,29 +222,12 @@
     else window.addEventListener("resize", schedule);
   }
 
-  // ------------------------------------------------------------------ hướng dẫn + bảng tầm nhìn
-  function updateInfo(idx) {
-    const pt = PTS[idx];
-    const xDir = pt.x_mm >= 0 ? "phía +x (trước gốc)" : "phía −x (sau gốc)";
-    const yDir = pt.y_mm >= 0 ? "phía +y (sang trái)" : "phía −y (sang phải)";
-    $c("cal-info").innerHTML = `<b>${pt.moc ? `${ten(pt)}: ô (${pt.i},${pt.j})` : `Điểm ${idx + 1}: Tag ${pt.tag_id}`}</b>
-      <div>Toạ độ tâm xe kế hoạch: x = ${f0(pt.x_mm)} mm, y = ${f0(pt.y_mm)} mm, yaw = ${Number(pt.yaw_deg).toFixed(1)}°</div>
-      <div><b>Đo từ gốc (0,0) bằng thước:</b></div>
-      <ul><li>Theo trục x: ${f0(Math.abs(pt.x_mm))} mm ${xDir}</li>
-        <li>Theo trục y: ${f0(Math.abs(pt.y_mm))} mm ${yDir}</li>
-        ${pt.direction ? `<li>${escC(pt.direction)}</li>` : ""}</ul>`;
-    const vis = D.visibility[idx];
-    if (!vis) { $c("cal-vis").innerHTML = "<p class='dim'>Chỉ tính cho điểm Tag.</p>"; return; }
-    let h = `<table><thead><tr><th>Tag</th><th>Khoảng cách sàn</th><th>Chênh cao</th>
-      <th>pitch ${D.cam_ext.pitch_deg}° (yaml)</th><th>pitch −4.24° (fit cũ)</th></tr></thead><tbody>`;
-    vis.forEach((v) => {
-      const a = v.do_tay, b = v.fit_cu;
-      h += `<tr><td><b>ID${v.tag_id}</b>${v.is_target ? " ★" : ""}</td><td>${f0(a.dist_floor_mm)} mm</td>
-        <td>${a.dz_mm >= 0 ? "+" : ""}${f0(a.dz_mm)} mm</td>
-        <td class="${a.visible ? "ok" : "ng"}">${escC(a.reason)}${a.visible ? ` (lề ${f0(a.margin_px)} px)` : ""}</td>
-        <td class="${b.visible ? "ok" : "ng"}">${escC(b.reason)}${b.visible ? ` (lề ${f0(b.margin_px)} px)` : ""}</td></tr>`;
-    });
-    $c("cal-vis").innerHTML = h + "</tbody></table>";
+  // ------------------------------------------------------------------ hướng dẫn đặt xe (một dòng)
+  function updateInfo(pt) {
+    const phu = pt.moc ? ` · ô (${pt.i}, ${pt.j})` : "";
+    $c("cal-info").innerHTML = pt.tu_do ? "Chọn Tag hoặc mốc để đo ở điểm định trước."
+      : `<b>${ten(pt)}:</b> `
+        + `đặt tâm xe ở x ${f0(pt.x_mm)}, y ${f0(pt.y_mm)} mm, hướng ${f0(pt.yaw_deg)}°${phu}`;
   }
 
   // ------------------------------------------------------------------ cảnh báo (chỉ đổi lời; số liệu từ máy chủ)
@@ -249,6 +235,7 @@
   function loiDiem(w) {
     let m = /^NGOAI BIEN (\w+)$/.exec(w);
     if (m) return `điểm đặt xe nằm ngoài vùng chạy theo trục ${m[1]}.`;
+    if (w === "NGOAI VUNG CHAY") return "điểm đặt xe nằm ngoài vùng chạy của bản đồ.";
     m = /^SAT TUONG ?(.*) \(le (-?\d+) mm < (\d+)\)$/.exec(w);
     if (m) return `điểm đặt xe quá sát tường${m[1] ? " " + m[1] : ""} (cách ${soVN(m[2])} mm, cần ít nhất ${m[3]} mm).`;
     return w;
@@ -274,50 +261,61 @@
     nut.appendChild(d);
   }
 
-  function select(idx) {
-    selected = idx;
-    [...$c("cal-tags").children].forEach((b, i) => b.classList.toggle("active", i === idx));
-    drawPoint(idx);
-    updateInfo(idx);
-    if (window.PlaceBox) window.PlaceBox.chon(PTS[idx], () => drawPoint(idx));    // sửa hướng mốc -> vẽ lại xe
+  function ve(p) { if (D) drawPoint(p); updateInfo(p); }
+  function select(p, nut) {
+    dangChon = p;
+    [...$c("cal-tags").children].forEach((b) => b.classList.toggle("active", b === nut));
+    ve(p);
+    if (window.PlaceBox) window.PlaceBox.chon(p, () => ve(p));            // sửa hướng mốc -> vẽ lại xe
+  }
+  const tuDo = () => select({ tu_do: true, yaw_deg: 0 }, null);
+  // một dòng nhắc, không bắt đặt đúng toạ độ; hieuchuan.js báo khi gợi ý đổi (vừa có trạng thái, vừa ghi / xoá mẫu)
+  function goiYDoi() {
+    const H = window.HieuChuan, g = H && H.goiY(), t = g && window.PlaceBox && window.PlaceBox.tuongMui(g);
+    $c("do-goi").textContent = t ? `Nên đo tiếp: mũi hướng về ${t}.` : H && H.daHet() ? "Đã đo đủ các hướng gợi ý." : "Chưa có gợi ý đo tiếp.";
+  }
+  window.DiemDo = { goiYDoi };
+
+  function themNut(chu, lop, title, lay) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = chu; b.className = lop;
+    if (title) b.title = title;
+    b.onclick = () => select(lay(), b);
+    $c("cal-tags").appendChild(b);
+    return b;
   }
 
   // ------------------------------------------------------------------ khởi tạo
   async function init() {
-    D = await api("/api/calib/plan");
-    if (!D || !D.points) {
-      $c("calib").insertAdjacentHTML("beforeend", "<p class='err'>Không lập được kế hoạch điểm đo.</p>");
-      if (window.NhatKy) window.NhatKy.them("canh", "Không lập được kế hoạch điểm đo.");
-      return;
+    const k = await api("/api/calib/plan");
+    if (k && k.points) D = k;
+    else {
+      const loi = `Không lập được kế hoạch điểm đo: ${(k && k.error) || "máy chủ không nêu lý do"}.`;
+      $c("cal-info").insertAdjacentHTML("afterend", `<p class='err'>${escC(loi)}</p>`);
+      if (window.NhatKy) window.NhatKy.them("canh", loi);
+    }
+    if (D && D.loi_lap_lai && window.NhatKy) {
+      window.NhatKy.them("canh", `Đang dùng kế hoạch điểm đo cũ, lập lại bị lỗi: ${D.loi_lap_lai}.`);
     }
     const m = await api("/api/place/marks");
-    PTS = D.points.concat((m && m.marks) || []);
+    PTS = (D ? D.points : []).concat((m && m.marks) || []);
     if (window.PlaceBox) window.PlaceBox.nap(m);
-    PTS.forEach((p, i2) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.textContent = p.moc || ten(p); b.onclick = () => select(i2);
-      if (p.moc) { b.className = "moc"; b.title = `Mốc lộ trình ${p.moc} (AGV Map)`; }
-      const cb = canhBao(p, i2);
+    goiYDoi();
+    PTS.forEach((p, i) => {
+      const b = themNut(p.moc || ten(p), p.moc ? "moc" : "", p.moc ? `Mốc lộ trình ${p.moc} (AGV Map)` : p.direction, () => p);
+      const cb = canhBao(p, i);
       if (cb.length) danhDau(b, cb);
-      $c("cal-tags").appendChild(b);
     });
-    const td = document.createElement("button");               // "Tự do": đo thước không cần điểm kế hoạch
-    td.type = "button"; td.textContent = "Tự do"; td.className = "moc"; td.title = "Đo thước tâm + hướng xe ở chỗ bất kỳ";
-    td.onclick = () => {
-      selected = -1;
-      [...$c("cal-tags").children].forEach((b) => b.classList.toggle("active", b === td));
-      $c("cal-info").innerHTML = "<b>Tự do</b><div>Đặt xe ở chỗ bất kỳ, chọn hướng mũi, nhập Lx, Ly, Rx, Ry.</div>";
-      if (window.PlaceBox) window.PlaceBox.chonTuDo();
-    };
-    $c("cal-tags").appendChild(td);
     // mới nhất ở trên: ghi ngược để điểm đầu danh sách nằm đầu nhật ký
     if (window.NhatKy) PTS.flatMap(canhBao).reverse().forEach((c) => window.NhatKy.them("canh", c));
-    drawStatic();
-    setupMapControls();
-    // mục gập: lúc đóng sơ đồ không có kích thước -> mở ra thì vẽ lại
-    const gap = $c("gap-map");
-    if (gap && gap.addEventListener) gap.addEventListener("toggle", schedule);
-    select(0);
+    if (D) {
+      drawStatic();
+      setupMapControls();
+      // mục gập: lúc đóng sơ đồ không có kích thước -> mở ra thì vẽ lại
+      for (const i of ["gap-map", "hc-c3", "hc-c4", "dat-box"]) if ($c(i).addEventListener) $c(i).addEventListener("toggle", schedule);
+    }
+    if (!dangChon) tuDo();                                         // có thể đã bấm một nút trong lúc chờ
   }
+  if ($c("hc-c3").addEventListener) $c("hc-c3").addEventListener("toggle", () => { if ($c("hc-c3").open && dangChon && !dangChon.tu_do) tuDo(); });
   init();
 })();

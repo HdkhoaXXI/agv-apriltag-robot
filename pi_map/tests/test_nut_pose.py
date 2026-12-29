@@ -133,7 +133,7 @@ class TestBonBuoc(PoseBase):
         self.v("__qua(5000);")
         self.assertEqual(self.cap(), [1005, 692, -157.4])
         self.assertIn("Tham khảo: ID2 2,49 m, có thể lệch nhiều", self.chu())
-        self.assertEqual((self.j("$('ctl-pose-note').className"), self.gui()), ("ctl-pose-chu dat canh", []))
+        self.assertEqual((self.j("$('ctl-pose-note').className"), self.gui()), ("ctl-pose-chu d5 canh", []))
         self.bam("cam")
         self.assertEqual([p["nguon"] for p in self.gui()], ["camera tham khảo"])
 

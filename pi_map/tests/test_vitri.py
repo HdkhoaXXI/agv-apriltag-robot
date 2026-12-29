@@ -282,7 +282,7 @@ class TestJs(cj.CtlBase):
 
     def test_lien_ket_sang_agv_live_lay_host_tu_location(self):
         self.v("globalThis.location = { protocol: 'http:', hostname: 'pi.local' }; vttLien();")
-        self.assertEqual(self.j('document.getElementById("vtt-lien").href'), "http://pi.local:8083/#hc")
+        self.assertEqual(self.j('document.getElementById("vtt-lien").href'), "http://pi.local:8083/#do-thuoc")
 
     def test_canh_bao_ngoai_vung(self):
         self.v("ctlOnLive({ ctl: CTL_ON, canh_vung: 'Pose (0, -815) ngoài vùng ESP cho chạy' });")

@@ -69,6 +69,12 @@ function vttChu(why) {
     return [dong.join("\n"), vttCach === "cam" && !!vttTkChu];
 }
 
+// số dòng giữ chỗ của dòng chú thích (style.css .d3 / .d5; rỗng = 2). Không đổi trong suốt lúc ba ô x, y, θ đang hiện
+function vttCao() {
+    if (vttCach === "do") return " d3";
+    return vttCach !== "cam" ? "" : vttBuoc === 3 && !vttTkChu ? " d3" : " d5";
+}
+
 function vttRender() {
     const why = ctlPoseWhy();
     if (why && vttMo) { vttDong(); return; }              // xe chạy, mất quyền, khoá web, mất liên kết: huỷ
@@ -89,7 +95,7 @@ function vttRender() {
     $("ctl-pose-do").disabled = !!why || (!vttDo && vttCach !== "do");
     const [chu, vang] = vttChu(why), e = $("ctl-pose-note");
     if (e.textContent !== chu) e.textContent = e.title = chu;
-    e.className = "ctl-pose-chu" + (vttMo ? " dat" : "") + (vang ? " canh" : "");
+    e.className = "ctl-pose-chu" + vttCao() + (vang ? " canh" : "");
     $("ctl-pose-do-chu").textContent = vttCach === "do" ? chu : "";
     $("ctl-pose-do-chu").hidden = vttCach !== "do";
 }
@@ -275,7 +281,7 @@ function vttNonTat(quen) {
     ctlDraw();
 }
 
-function vttTagChu(chu) { $("ctl-pose-thay").textContent = $("ctl-pose-thay").title = chu; }
+function vttTagChu(chu) { $("ctl-pose-thay").textContent = $("ctl-pose-thay").title = chu || "Pose này thấy: –"; }
 
 function vttTagHoi() {
     const p = vttNon ? vttPose() : null, lan = ++vttTagLan;
@@ -300,7 +306,7 @@ function drawVttNon() {
     const p = vttNon ? vttPose() : null;
     if (!p) return;
     drawNonPose(p);
-    if (showPredict && vttTag) veVongTag(vttTag.ids, 3, nonVien("pose"), .25);     // ngoài vòng tag dự đoán của xe thật
+    if (showPredict && vttTag) veVongTag(vttTag.ids, TAG_VONG_POSE, nonVien("pose"), .25);     // ngoài khung tag dự đoán của xe thật
 }
 
 // ô chứa x, y đang nhập; null khi còn trống / chưa thành số
@@ -338,7 +344,7 @@ async function vttTai() {
 // liên kết sang AGV Live (cổng 8083): host lấy từ địa chỉ đang mở, không ghi cứng IP
 function vttLien() {
     const lien = $("vtt-lien");
-    if (lien && typeof location !== "undefined") lien.href = `${location.protocol}//${location.hostname}:8083/#hc`;
+    if (lien && typeof location !== "undefined") lien.href = `${location.protocol}//${location.hostname}:8083/#do-thuoc`;
 }
 
 // ctl.js gọi ngay khi có $ODO mới, trước khi vẽ lại nút: xe có đang / vừa di chuyển không

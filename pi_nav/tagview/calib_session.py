@@ -53,15 +53,27 @@ def build_plan(cfg, K, dist_m=1.0):
     Kd = {"fx": float(K[0, 0]), "fy": float(K[1, 1]), "cx": float(K[0, 2]), "cy": float(K[1, 2]),
           "w": w, "h": h, "npz": cfg.calibration_npz}
     tuong = pcp.tuong_phong.tuong_dang_dung()
-    points = pcp.make_points(tags, dist_m, cam_x_m, tuong)
+    khung = pcp.tuong_phong.khung_dang_dung()
+    points = pcp.make_points(tags, dist_m, cam_x_m, tuong, khung)
     vis = pcp.compute_all_visibility(points, tags, cam_ext, Kd)
-    data = pcp.plan_data(points, tags, cam_ext, Kd, dist_m, vis, pcp.target_warnings(points, vis, cam_ext), tuong)
-    return data
+    return pcp.plan_data(points, tags, cam_ext, Kd, dist_m, vis, pcp.target_warnings(points, vis, cam_ext),
+                         tuong, khung)
+
+
+def ly_do(e):
+    """Lý do ngắn (một dòng) khi lập kế hoạch lỗi, để hiện trên trang."""
+    if isinstance(e, KeyError):
+        return f"cấu hình thiếu trường {e.args[0] if e.args else '?'}"
+    if isinstance(e, OSError):
+        return f"không đọc được {os.path.basename(str(e.filename or 'tệp'))}"
+    chu = " ".join(str(e).split()) or type(e).__name__
+    return chu if len(chu) <= 160 else chu[:159] + "…"
 
 
 def plan_cu(plan):
-    """True: tường của bản đồ đang dùng đã đổi so với kế hoạch đang giữ."""
-    return bool(plan) and plan.get("walls") != pcp.tuong_phong.tuong_dang_dung()
+    """True: tường hoặc vùng chạy của bản đồ đang dùng đã đổi so với kế hoạch đang giữ."""
+    return bool(plan) and (plan.get("walls") != pcp.tuong_phong.tuong_dang_dung()
+                           or plan.get("run_poly") != pcp.tuong_phong.khung_dang_dung())
 
 
 def truth_text(x_mm, y_mm, yaw_deg):

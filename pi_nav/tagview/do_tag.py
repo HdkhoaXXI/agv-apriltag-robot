@@ -80,14 +80,14 @@ def _gio_s(ngay, gio):
 
 
 def pose_thuoc(rows, now=None):
-    """Dòng thước MỚI NHẤT của tab (`place_log.lich_su`) còn trong 10 phút -> dict tư thế xe, hoặc {"loi": ...}."""
+    """Dòng thước MỚI NHẤT của vị trí (`place_log.lich_su`) còn trong 10 phút -> dict tư thế xe, hoặc {"loi": ...}."""
     if not rows:
-        return {"loi": "chưa có lượt thước nào ở tab này"}
+        return {"loi": "chưa có lượt đo thước nào"}
     r = rows[-1]
     t = _gio_s(r.get("ngay", ""), r.get("gio", ""))
     now = time.time() if now is None else now
     if t is None or now - t > THUOC_MOI_S:
-        return {"loi": "lượt thước cuối ở tab này đã quá 10 phút: đo lại hoặc chọn nguồn web"}
+        return {"loi": "lượt đo thước cuối đã quá 10 phút: đo lại hoặc chọn nguồn web"}
     if r.get("moc"):
         x, y, th = r.get("x_thuoc_mm"), r.get("y_thuoc_mm"), r.get("huong_thuoc_deg")
     else:

@@ -342,7 +342,7 @@ class TestNoSessionApi(unittest.TestCase):
             self.assertEqual(c.get(url).status_code, 404, url)
         self.assertEqual(c.get("/api/calib/state").status_code, 404)
         self.assertEqual(c.get("/api/calib/plan").status_code, 200)       # hướng dẫn đặt xe vẫn còn
-        self.assertEqual(c.get("/api/center/state").status_code, 200)     # mẫu tâm tag vẫn còn
+        self.assertEqual(c.get("/api/center/state").status_code, 404)     # thay bằng /api/ext/*
 
     def test_app_has_no_session_state(self):
         try:
@@ -361,9 +361,9 @@ class TestNoSessionApi(unittest.TestCase):
                      "cal-prog", "cal-fit", "cal-sess", "cal-msg", "cal-form", "v4l2-refresh", "v4l2-cmp",
                      "Toạ độ THỰC tâm xe", "Tiến độ phiên", "Tính extrinsic"):
             self.assertNotIn(gone, html, gone)
-        for keep in ("cal-tags", "cal-info", "cal-vis", "cal-map", "ctr-sample", "ctr-frames", "ctr-out",
-                     "verify", "v4l2-save", "v4l2-load", "v4l2-note", "robot-form",
-                     "Hiệu chuẩn extrinsic – mẫu tâm tag ở điểm chính"):
+        for keep in ("cal-tags", "cal-info", "do-thay", "cal-map", "hc-mau1", "hc-mau2", "pl-luu",
+                     "so-ghi", "v4l2-save", "v4l2-load", "v4l2-note", "robot-form",
+                     "<b>Đo và hiệu chuẩn</b>"):
             self.assertIn(keep, html, keep)
         js = open(os.path.join(PI_NAV, "tagview", "static", "calib.js"), encoding="utf-8").read()
         for gone in ("/api/calib/start", "/api/calib/fit", "/api/calib/cancel", "cal-x", "cal-prog"):

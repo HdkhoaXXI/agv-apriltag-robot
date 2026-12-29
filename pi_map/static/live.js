@@ -76,11 +76,7 @@ function updateLiveUi() {
     set("live-mode", (sta.mode || "—") + (live.pause_why ? " (" + live.pause_why + ")" : "")
         + (live.phase && sta.mode === "RUN" ? " · " + live.phase : ""),
         sta.mode === "RUN" ? "ok" : (sta.mode === "PAUSE" || sta.mode === "FAULT" ? "bad" : ""));
-    // mv = pin 1S của Pi; mv3s = pin 3S của motor (trường 5 của $PWR, firmware bản 5.22).
-    // Không có số đo thì hiện "—", KHÔNG hiện 0 (rỗng không có nghĩa là pin kiệt).
-    const bt = live.batt || {};
-    set("live-batt", (bt.mv ? bt.mv + " mV" : "—") + (bt.mv3s ? " · 3S " + (bt.mv3s / 1000).toFixed(2) + " V" : ""),
-        bt.mv && bt.mv <= 3500 ? "bad" : "");
+    if (typeof pinVe === "function") pinVe(live);       // pin ở thanh trên, thanh dưới, dải đỏ (pin.js)
     set("live-tof", "ToF —", "mo");           // không có trong khung tự phát
     set("live-age", age === null ? "chưa có khung" : "khung " + age.toFixed(1) + " s",
         age === null || age > 1.0 ? "bad" : "ok");
@@ -216,12 +212,18 @@ function wallBox() {
 
 // Nón tầm nhìn camera: từ tâm camera (extrinsic x_m, y_m trong hệ xe, yaw) mở đúng FOV ngang của file
 // hiệu chuẩn, hai tia biên kéo tới tường (geomCone). Chưa có /api/live/cam thì không vẽ.
-// Kiểu (menu của ô "Nón cam", lotrinh_ve.js lưu): that = tại pose xe thật · pose = tại pose đang nhập (vitri.js).
-// mau "" / alpha null = theo giao diện.
-const NON = { that: { hien: true, mau: "", alpha: null, net: "lien" }, pose: { hien: true, mau: "", alpha: null, net: "dut" } };
-const nonNen = k => (k === "pose" ? TH.conePose : TH.cone);
-const nonVien = k => (NON[k].mau ? themeHex(NON[k].mau) : k === "pose" ? TH.conePoseEdge : TH.coneEdge);
-const nonAlpha = k => (NON[k].alpha === null ? (themeParseColor(nonNen(k)) || [0, 0, 0, 1])[3] : NON[k].alpha);
+// Kiểu (menu của ô "Nón xe", lotrinh_ve.js lưu): that = tại pose xe thật · pose = tại pose đang nhập (vitri.js).
+// dam / nhat = quạt thoát được / không phạm luật, mui = mũi tên hướng thoát (thoat_bien.js vẽ).
+// mau "" / alpha null = theo giao diện. Dòng nào không có một thuộc tính thì menu cũng không có ô đó.
+const NON = { that: { hien: true, mau: "", alpha: null, net: "lien" }, pose: { hien: true, mau: "", alpha: null, net: "dut" },
+    dam: { hien: true, mau: "", alpha: null, net: "khong" }, nhat: { hien: true, mau: "", alpha: null, net: "khong" },
+    mui: { hien: true, mau: "", net: "lien" } };
+const NON_QUAT_ALPHA = { dam: .35, nhat: .15 };
+const nonLaQuat = k => k !== "that" && k !== "pose";
+const nonNen = k => (nonLaQuat(k) ? TH.ok : k === "pose" ? TH.conePose : TH.cone);
+const nonVien = k => (NON[k].mau ? themeHex(NON[k].mau) : nonLaQuat(k) ? TH.ok : k === "pose" ? TH.conePoseEdge : TH.coneEdge);
+const nonAlphaMd = k => NON_QUAT_ALPHA[k] || (themeParseColor(nonNen(k)) || [0, 0, 0, 1])[3];
+const nonAlpha = k => (NON[k].alpha === null ? nonAlphaMd(k) : NON[k].alpha);
 
 function drawCamCone(p, k) {
     k = k || "that";
@@ -269,13 +271,54 @@ function drawNonPose(p) {
 
 // Tag DỰ ĐOÁN thấy được tại pose hiện tại (tái dùng localize.predict qua /api/live).
 // Vòng "Phạm vi quét tag": tâm = tâm xe đang hiện (lớp Xe), bán kính = ô "Phạm vi quét" của thẻ Điều khiển do máy chủ
-// báo (live.ctl.quet_r.r_m, không viết cứng). Vẽ TRƯỚC tag (map.js draw) nên nằm dưới tag và nhãn tag.
+// báo (live.ctl.quet_r.r_m, không viết cứng), hoặc số đang gõ dở trong ô (chỉ xem trước, ctlQuetRXem của ctl.js).
+// Vẽ TRƯỚC tag (map.js draw) nên nằm dưới tag và nhãn tag.
 function quetVong() {
-    if (!showScanR || !showVehicle || !live || !live.pose) return null;
     const q = typeof ctlInfo !== "undefined" && ctlInfo ? ctlInfo.quet_r : null;
-    const r = q ? Number(q.r_m) : NaN;
-    if (!(r > 0)) return null;
-    return { x_mm: live.pose.x_mm, y_mm: live.pose.y_mm, r_mm: r * 1000 };
+    const r = q ? Number(ctlQuetRXem()) : NaN;
+    if (!showScanR || !showVehicle || !live || !live.pose || !(r > 0)) {
+        quetCoBo();                           // vòng đang ẩn: lần hiện sau vẽ ngay đúng cỡ
+        return null;
+    }
+    return { x_mm: live.pose.x_mm, y_mm: live.pose.y_mm, r_mm: quetCoToi(r * 1000) };
+}
+
+// Co giãn vòng: chỉ vẽ lại khi bán kính còn đổi, tới nơi thì dừng hẳn.
+const QUET_CO_MS = 250;
+let quetCo = null;                            // { r, tu, dich (mm), t0, raf }; raf = 0: đang đứng yên
+
+function quetCoNgay() {
+    if (typeof requestAnimationFrame !== "function") return true;
+    try { return !!window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; }
+}
+
+function quetCoBo() {
+    if (quetCo && quetCo.raf) cancelAnimationFrame(quetCo.raf);
+    quetCo = null;
+}
+
+// đặt đích mới (mm), trả bán kính cần vẽ LÚC NÀY; đổi đích giữa chừng thì đi tiếp từ bán kính đang hiện
+function quetCoToi(dich) {
+    if (quetCo && quetCo.dich === dich) return quetCo.r;
+    if (!quetCo || quetCoNgay()) {
+        quetCoBo();
+        quetCo = { r: dich, tu: dich, dich, t0: 0, raf: 0 };
+        return dich;
+    }
+    quetCo.tu = quetCo.r;
+    quetCo.dich = dich;
+    quetCo.t0 = performance.now();
+    if (!quetCo.raf) quetCo.raf = requestAnimationFrame(quetCoBuoc);
+    return quetCo.r;
+}
+
+function quetCoBuoc() {
+    const q = quetCo;
+    if (!q) return;
+    const k = Math.min(1, Math.max(0, (performance.now() - q.t0) / QUET_CO_MS));
+    q.r = k >= 1 ? q.dich : q.tu + (q.dich - q.tu) * (1 - Math.pow(1 - k, 3));      // chậm dần ở cuối
+    q.raf = k >= 1 ? 0 : requestAnimationFrame(quetCoBuoc);
+    draw();
 }
 
 function drawQuetVong() {
@@ -289,6 +332,24 @@ function drawQuetVong() {
     ctx.restore();
 }
 
+// nhãn "1,2 m · chưa đặt" cạnh vòng khi số trong ô khác số đang dùng; không ra ngoài khung bản đồ
+function drawQuetNhan() {
+    const v = quetVong(), chu = v ? ctlQuetRNhan() : "";
+    if (!chu) return;
+    const [cx, cy] = mmToCanvas(v.x_mm, v.y_mm), r = sanPx(v.r_mm * 2) / 2, cao = 20;
+    ctx.save();
+    ctx.font = "bold 12px system-ui, sans-serif";
+    const rong = Math.ceil(ctx.measureText(chu).width) + 12;
+    const x = Math.max(2, Math.min(view.w - rong - 2, cx + r * Math.SQRT1_2 + 6));
+    const y = Math.max(2, Math.min(view.h - cao - 2, cy - r * Math.SQRT1_2 - cao));
+    ctx.fillStyle = TH.scan;
+    ctx.fillRect(x, y, rong, cao);
+    ctx.fillStyle = themeTextOn(TH.scan);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(chu, x + rong / 2, y + cao / 2);
+    ctx.restore();
+}
+
 // tag có tâm (mm sàn) nằm trong vòng quét -> drawTags viền đậm hơn
 function quetTrong(x_mm, y_mm) {
     const v = quetVong();
@@ -297,18 +358,22 @@ function quetTrong(x_mm, y_mm) {
 
 function drawPredictedTags() {
     const t = live.tags_du_doan;
-    if (t) veVongTag(t.ids, 2.2, t.du_tin_cay ? TH.predOk : TH.pred, 0);
+    if (t) veVongTag(t.ids, TAG_VONG_DOAN, t.du_tin_cay ? TH.predOk : TH.pred, 0);
 }
 
-// vòng nét đứt quanh các tag `ids`, đường kính = `lan` lần cỡ tag; `nen` > 0 = tô thêm nền
-function veVongTag(ids, lan, mau, nen) {
+// Khung quanh thanh tag, cách thanh [phần cạnh ô, px tối thiểu]: đang chọn < dự đoán < pose đang nhập
+const TAG_VONG_CHON = [0.10, 3], TAG_VONG_DOAN = [0.20, 6], TAG_VONG_POSE = [0.36, 10];
+const tagVongLe = v => Math.max(v[1], v[0] * tagOMm() * scale);
+
+// khung nét đứt quanh thanh của các tag `ids`; `nen` > 0 = tô thêm nền
+function veVongTag(ids, vong, mau, nen) {
     if (!ids || !ids.length || !mapData.tags) return;
     for (const tg of mapData.tags) {
         if (ids.indexOf(tg.id) < 0) continue;
-        const [cx, cy] = mmToCanvas(tg.x_mm, tg.y_mm);
-        const r = sanPx((tg.size_mm || 169) * lan) / 2, net = Math.max(1, Math.min(2.5, r / 6));
+        const le = tagVongLe(vong), net = Math.max(1, Math.min(2.5, le / 3));
         ctx.save();
-        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.lineJoin = "round";
+        tagDuongVien(tagHinh(tg), le);
         ctx.strokeStyle = ctx.fillStyle = mau;
         if (nen) { ctx.globalAlpha = nen; ctx.fill(); ctx.globalAlpha = 1; }
         ctx.lineWidth = net; ctx.setLineDash([2 * net, 1.6 * net]); ctx.stroke();

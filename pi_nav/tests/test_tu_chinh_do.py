@@ -63,6 +63,16 @@ class TestDoKhung(unittest.TestCase):
         self.assertGreater(m["fps"], 5)
         self.assertGreaterEqual(len(dem), 10)                            # kiểm điều kiện xe giữa các khung
 
+    def test_do_sang_vung_tag_gom_ca_vien_trang(self):
+        a = np.full((200, 200), 100, np.uint8)
+        a[50:150, 50:150] = 250                                          # ô trắng quanh tag
+        a[60:140, 60:140] = 0                                            # viền đen trở vào: 80 px
+        goc = [(60, 60), (140, 60), (140, 140), (60, 140)]
+        self.assertAlmostEqual(self.tv.tagdiag.sang_vung_tag(a, [goc]), 250 * 0.36, delta=4)
+        self.assertIsNone(self.tv.tagdiag.sang_vung_tag(a, []))
+        self.tv.S.reader = DocGia(self.khong, self.co)
+        self.assertGreater(self.tv._tc_do(3, lambda: None)["sang_tag"], 60)
+
     def test_dung_som_va_tach_thoi_gian_tung_khau(self):
         self.tv.S.reader = DocGia(self.khong, self.co)
         goc = self.loc.detector

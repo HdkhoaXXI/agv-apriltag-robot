@@ -24,10 +24,11 @@ let ctlWhy = "";             // lý do của $EVT,PAUSE gần nhất
 
 const CTL_LY_DO = {
     USER: "người dùng bấm PAUSE, hoặc pi_map tự PAUSE khi mất nhịp sống", TOF: "ToF thấy vật cản",
-    BUMP: "chạm cản va chạm", BATT: "pin 1S kiệt", BAT3S: "pin 3S kiệt", NOFIX: "thiếu POSE định vị",
+    BUMP: "chạm cản va chạm", BATT: "pin 1S cạn", BAT3S: "pin 3S cạn", NOFIX: "thiếu POSE định vị",
     LINK: "mất liên lạc với Pi", BOUNDS: "ra ngoài biên bản đồ", TIMEOUT: "quá thời gian",
     TURN: "chỗ này không được quay tại chỗ", POSE_JUMP: "tư thế định vị nhảy xa",
-    STALL_L: "bánh trái bị kẹt", STALL_R: "bánh phải bị kẹt"
+    STALL_L: "bánh trái bị kẹt", STALL_R: "bánh phải bị kẹt",
+    EXIT_LAW: "Ra khỏi biên: tới quá gần biên", EXIT_DIST: "Ra khỏi biên: quá 300 mm chưa ra", EXIT_YAW: "Ra khỏi biên: lệch hướng quá 10°"
 };
 
 function ctlGoNote() {
@@ -323,7 +324,9 @@ const CTL_MA = {
     TAT: "điều khiển đang tắt", MANG: "không gọi được máy chủ pi_map",
     KHOA: "web đang khoá lệnh (bấm Mở khoá)", LO_TRINH: "đang có lộ trình chạy", HUY: "lộ trình đã bị huỷ",
     NOLOC: "xe chưa định vị", WALL: "quá sát biên để quay tại chỗ (< 350 mm)", BUMP: "đang chạm cản",
-    BATT: "pin kiệt", TOF: "ToF còn thấy vật cản",
+    BATT: "pin cạn", TOF: "ToF còn thấy vật cản",
+    UNK: "firmware trên xe không hiểu lệnh – cần nạp bản mới", ROOM: "xe ngoài khung phòng", CLEAR: "xe không ở vùng sát biên",
+    NARROW: "khe hẹp hoặc ngõ cụt",
     CHAN: "chướng ngại: không chạy", LECH: "không gửi GO",
     DAY: "đã đủ 26 điểm", TRUNG: "trùng điểm liền trước", CU: "danh sách vừa đổi ở nơi khác"
 };
@@ -370,6 +373,76 @@ function ctlPoseRender() { if (typeof vttRender === "function") vttRender(); }
 // ---------------- ô "Quét tag khi dừng": công tắc quet_tag trên Pi (không gửi gì tới ESP)
 let ctlQuetMsg = "";
 let ctlQuetRSua = false;                     // đang gõ dở: không ghi đè ô bằng giá trị máy chủ
+const CTL_QUET_R_BO_MS = 5000;               // rời ô mà không Đặt: sau chừng này ô và vòng về số đang dùng
+let ctlQuetRHen = null, ctlQuetRLan = 0;     // hẹn giờ trên; quãng lăn chuột cộng dồn
+
+// Bán kính (m) vòng trên bản đồ phải vẽ: số trong ô khi đang sửa dở (kẹp, làm tròn như máy chủ), không thì số đang dùng
+function ctlQuetRXem() {
+    const r = ctlInfo && ctlInfo.quet_r;
+    if (!r) return NaN;
+    const v = ctlQuetRSua ? vttSo("ctl-quet-r") : NaN;
+    return Number.isFinite(v) ? ctlQuetRKep(v) : r.r_m;
+}
+
+function ctlQuetRKep(v) {
+    const r = ctlInfo.quet_r;
+    return Math.round(Math.min(r.max, Math.max(r.min, v)) * 10) / 10;
+}
+
+function ctlQuetRNhan() {
+    const v = ctlQuetRXem();
+    return ctlQuetRSua && v !== ctlInfo.quet_r.r_m ? `${v.toFixed(1).replace(".", ",")} m · chưa đặt` : "";
+}
+
+function ctlQuetRHuyHen() {
+    if (ctlQuetRHen !== null) clearTimeout(ctlQuetRHen);
+    ctlQuetRHen = null;
+}
+
+function ctlQuetRHenBo() {
+    ctlQuetRHuyHen();
+    if (ctlQuetRSua) ctlQuetRHen = setTimeout(() => {
+        ctlQuetRHen = null;
+        if (document.activeElement !== $("ctl-quet-r")) ctlQuetRBo();      // đã quay lại ô: chờ lần rời sau
+    }, CTL_QUET_R_BO_MS);
+}
+
+// bỏ số gõ dở: ô và vòng về số đang dùng
+function ctlQuetRBo() {
+    ctlQuetRHuyHen();
+    ctlQuetRSua = false;
+    ctlQuetRender();
+    ctlDraw();
+}
+
+// gõ, mũi tên, lăn chuột: CHỈ xem trước trên bản đồ, không gửi gì
+function ctlQuetRDoi() {
+    ctlQuetRSua = true;
+    ctlQuetMsg = "";
+    if (document.activeElement === $("ctl-quet-r")) ctlQuetRHuyHen(); else ctlQuetRHenBo();
+    ctlQuetRender();
+    ctlDraw();
+}
+
+// chỉ khi con trỏ đang ở trong ô, để cuộn ngăn kéo ngang qua không làm đổi số
+function ctlQuetRCuon(e) {
+    const o = $("ctl-quet-r");
+    if (o.disabled || document.activeElement !== o || !e.deltaY) return;
+    e.preventDefault();
+    ctlQuetRLan += e.deltaMode ? Math.sign(e.deltaY) * 100 : e.deltaY;
+    if (Math.abs(ctlQuetRLan) < 50) return;      // bàn di chuột gửi nhiều quãng nhỏ
+    const buoc = ctlQuetRLan < 0 ? 0.1 : -0.1;
+    ctlQuetRLan = 0;
+    o.value = ctlQuetRKep(ctlQuetRXem() + buoc).toFixed(1);
+    ctlQuetRDoi();
+}
+
+// ô số của trình duyệt có thể không nhận dấu phẩy: đổi thành dấu chấm ngay lúc gõ / dán
+function ctlQuetRPhay(e) {
+    if (!e.data || e.data.indexOf(",") < 0) return;
+    e.preventDefault();
+    document.execCommand("insertText", false, e.data.replace(",", "."));
+}
 
 function ctlQuetWhy() {
     if (!ctlInfo) return "Khoá: chờ trạng thái máy chủ";
@@ -385,7 +458,11 @@ function ctlQuetRender() {
     $("ctl-quet").checked = !!(ctlInfo && ctlInfo.quet_tag);
     const r = ctlInfo && ctlInfo.quet_r, o = $("ctl-quet-r");
     for (const id of ["ctl-quet-r", "ctl-quet-r-dat", "ctl-quet-r-md"]) $(id).disabled = !!why || !r;
-    if (r && !ctlQuetRSua && document.activeElement !== o) o.value = r.r_m.toFixed(1);
+    if (r && why && ctlQuetRSua) {                // vừa bị khoá: không còn Đặt được nên bỏ số gõ dở
+        ctlQuetRHuyHen();
+        ctlQuetRSua = false;
+    }
+    if (r && !ctlQuetRSua && o.value !== r.r_m.toFixed(1)) o.value = r.r_m.toFixed(1);
     const t = why || ctlQuetMsg || "—";
     $("ctl-quet-note").textContent = t;
     $("ctl-quet-note").title = t;
@@ -406,10 +483,13 @@ async function ctlQuetRGui(r) {
         ctlQuetMsg = "Lỗi: nhập số";
         return ctlQuetRender();
     }
+    ctlQuetRHuyHen();
     const j = await ctlPost("quet_tag", r === null ? { mac_dinh: true } : { r_m: r });
     if (j.ok) { ctlInfo.quet_r.r_m = j.r_m; ctlQuetRSua = false; $("ctl-quet-r").value = j.r_m.toFixed(1); }
+    else ctlQuetRHenBo();
     ctlQuetMsg = j.ok ? `Phạm vi ${j.r_m.toFixed(1)} m, từ lần dừng kế` : `Lỗi: ${j.info || j.ma_loi}`;
     ctlQuetRender();
+    ctlDraw();
 }
 
 // ---------------- "Tự né" + "Chờ (s)": lưu theo bản đồ đang dùng; đổi được cả khi xe chạy, chỉ người giữ quyền
@@ -552,15 +632,17 @@ function ctlRender() {
     const tiep = ctlTiepWhy();
     $("ctl-tiep").disabled = !!tiep;
     $("ctl-tiep").title = tiep || (ctlPaused ? ctlGoNote() : "Chạy từ mốc đang dở tới hết");
-    $("ctl-tiep-ly").textContent = $("ctl-tiep-ly").title = tiep;
-    $("ctl-td").textContent = $("ctl-td").title = ctlTdText();
+    $("ctl-tiep-ly").textContent = $("ctl-tiep-ly").title = tiep || "Sẵn sàng";
+    $("ctl-td").textContent = $("ctl-td").title = ctlTdText() || "Còn lại: –";
     ctlPoseRender();
     ctlChoRender();
     ctlQuetRender();
     ctlNeRender();
     ctlVRender();
+    if (typeof tbRender === "function") tbRender();
     const ban = ctlBanWhy();
     $("ctl-ban").hidden = !ban;
+    $("ctl-moc-goi").hidden = !!ban;                              // hai câu dùng chung một dòng
     $("ctl-ban").textContent = $("ctl-ban").title = ban
         ? "Đang chạy – khoá chỉnh lộ trình (PAUSE/STOP/Huỷ vẫn dùng được)" : "";
     $("ctl-pick").disabled = !ready || ctlLocked || !!ban;
@@ -571,7 +653,7 @@ function ctlRender() {
     const run = ctlRunWhy();
     $("ctl-run").disabled = !!run;
     $("ctl-run").title = run || "Chạy cả lộ trình từ mốc đầu";
-    $("ctl-run-ly").textContent = $("ctl-run-ly").title = run;
+    $("ctl-run-ly").textContent = $("ctl-run-ly").title = run || "Sẵn sàng";
     $("ctl-khung").hidden = !ctlChiMoPhong();
     if (ctlChiMoPhong()) $("ctl-khung").textContent = ctlChiMoLy();
     $("ctl-clear").disabled = !ready || !!ban || !ctlList.length;
@@ -1161,7 +1243,11 @@ $("ctl-lientuc").addEventListener("change", () => ctlRender());
 $("ctl-quet").addEventListener("change", () => ctlQuetGui($("ctl-quet").checked));
 $("ctl-quet-r-dat").addEventListener("click", () => ctlQuetRGui(vttSo("ctl-quet-r")));
 $("ctl-quet-r-md").addEventListener("click", () => ctlQuetRGui(null));
-$("ctl-quet-r").addEventListener("input", () => { ctlQuetRSua = true; ctlQuetMsg = ""; ctlQuetRender(); });
+$("ctl-quet-r").addEventListener("input", ctlQuetRDoi);
+$("ctl-quet-r").addEventListener("focus", ctlQuetRHuyHen);
+$("ctl-quet-r").addEventListener("blur", ctlQuetRHenBo);
+$("ctl-quet-r").addEventListener("wheel", ctlQuetRCuon, { passive: false });
+$("ctl-quet-r").addEventListener("beforeinput", ctlQuetRPhay);
 $("ctl-ne").addEventListener("change", () => ctlNeGui({ bat: $("ctl-ne").checked }));
 $("ctl-ne-cho").addEventListener("change", () => ctlNeGui({ cho_s: vttSo("ctl-ne-cho") }));
 $("ctl-v-dat").addEventListener("click", () => ctlVGui(vttSo("ctl-v-o")));

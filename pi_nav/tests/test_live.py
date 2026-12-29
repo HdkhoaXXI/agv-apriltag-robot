@@ -30,7 +30,7 @@ class TestLive(unittest.TestCase):
         self.assertFalse(self.S.reader_active())
         self.c.get("/")
         self.c.get("/api/diag")
-        self.c.get("/api/center/state")
+        self.c.get("/api/ext/trang_thai")
         self.assertFalse(self.S.active(), "mở trang / hỏi số liệu không được bật xử lý ảnh")
         self.assertFalse(self.c.get("/api/diag").get_json()["live"])
 

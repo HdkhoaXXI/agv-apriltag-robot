@@ -48,7 +48,7 @@ LENH_THU = frozenset("zero enc cal cpr lech report done ms n y pwm db pid spd st
                      "gb gk gw sq stat lap pin scan".split())
 # Ten khung giao thuc (protocol.cpp CMDS): `raw <TEN,...>` cua cac ten nay duoc them seq + CS.
 KHUNG = frozenset("PING STOP CLR MAPCLR OBS PATHCLR WP PLAN GO PAUSE SPD VEL WHL PWM PID POSE GOTO TURN CAL TLM "
-                  "GET BEEP PIOFF SCAN".split())
+                  "GET BEEP PIOFF SCAN EXIT".split())
 
 MAU = {"$ACK": "32", "$NAK": "31", "$EVT": "33"}     # xanh / do / vang; loai khac de nguyen
 

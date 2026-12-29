@@ -192,7 +192,7 @@ CHAN_TOF = """(function () {
     if (!w) return null;
     const a = w.getBoundingClientRect(), b = g.getBoundingClientRect(), t = l.children[0].getBoundingClientRect(),
           r = l.getBoundingClientRect(), c = l.querySelector('.ctl-canh').getBoundingClientRect();
-    w.focus();
+    UiTip.show(w);                                  // chờ 5 s: test_tip.py
     const hop = document.getElementById('tip-noi'), h = hop && hop.getBoundingClientRect();
     const n = w.nextSibling.getBoundingClientRect();
     return { truoc: a.right <= n.left + 1 && Math.abs(a.top + a.height / 2 - n.top - n.height / 2) < 5, cam: getComputedStyle(w).color === mau, icon: a.width >= 12 && a.left >= t.left - 1 && a.right <= t.right + 1,
@@ -243,7 +243,8 @@ CAUTION = """(function () {
     const du = e => e.scrollWidth <= e.clientWidth + 1;
     ra[ten] = { hien: c.getClientRects().length > 0, chu: c.textContent, du: du(c) && du(m),
                 mau: getComputedStyle(c).backgroundColor === 'rgb(255, 179, 64)',
-                trong: h.every(r => r.left >= 0 && r.right <= innerWidth + .5), de: h.some((r, k) => k && r.left < h[k - 1].right - .5),
+                trong: h.every(r => r.left >= 0 && r.right <= innerWidth + .5), // đè = giao nhau cả ngang lẫn dọc (màn hẹp: hàng pin nằm dưới)
+                de: h.some((r, k) => h.some((q, n) => n < k && r.left < q.right - .5 && q.left < r.right - .5 && r.top < q.bottom - .5 && q.top < r.bottom - .5)),
                 cao: Math.abs(document.getElementById('topbar').getBoundingClientRect().height - cao) < 1,
                 nut: ['btn-drawer', 'btn-theme'].every(i => document.getElementById(i).getClientRects().length), loi: UiDo.kiem('#topbar') };
   };
@@ -269,6 +270,21 @@ class TestNhanCaution(unittest.TestCase):
                 for ten in ("run", "pause"):
                     self.assertEqual(d[ten], {"hien": True, "chu": "CAUTION (sát vật cản)", "du": True, "mau": True, "trong": True,
                                               "de": False, "cao": True, "nut": True, "loi": []}, (rong, gd, ten))
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestNutChuyenTrang(unittest.TestCase):
+    def test_nut_sang_agv_live_360_1440(self):
+        from tests.test_chuyen_trang import DO_NUT, muon
+        b = [{"ten": "nap", "js": DO_JS}, {"ten": "dong", "js": "setPanel('', false); 'ok'", "cho_ms": 300}]
+        for gd in bocuc.GIAO_DIEN:
+            b += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                  {"ten": gd, "js": DO_NUT, "cho_ms": 200, "anh": bocuc.anh("chuyen_map_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, b)
+        for rong in (360, 1440):
+            for gd in bocuc.GIAO_DIEN:
+                self.assertEqual(kq[rong, gd], muon(rong, "agv-map", "agv-live", "AGV Live"), (rong, gd))
 
 
 # Ô vừa chọn (o_sang.js): đọc ĐIỂM ẢNH của khung + nhãn trên canvas thật, ở góc bản đồ (nhãn dễ ra ngoài nhất) và ở giữa
@@ -319,6 +335,50 @@ class TestOVuaChon(unittest.TestCase):
                 for o, r in d.items():
                     self.assertEqual(r, {"o": [int(v) for v in o.split(",")], "khung": True, "nen": True, "nhan": True,
                                          "trong": True, "de": False}, (rong, gd, o))
+
+
+# Hình tag (thanh 1 ô x 1/4 ô): vẽ thật ở mức xem vừa phòng, đọc điểm ảnh và bề rộng chữ thật
+TAG_THANH = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); drawer.style.transition = 'none'; setPanel('', false);
+  apTheme(document.documentElement.getAttribute('data-theme'));
+  const t = (id, x, y, yaw) => ({ id, x_mm: x, y_mm: y, z_mm: 450, size_mm: 168.5, yaw_deg: yaw, ghi_chu: '' });
+  mapData.tags = [t(1, -1515, 1000, 0), t(4, 1353, -553, 180), t(3, -120, -1575, 90), t(586, -370, 1800, -90), t(20, 500, 1150, 30),
+    t(11, -1515, 500, 0), t(12, -1515, 500, 0), t(13, -1515, 500, 0)];
+  shapes = []; LT.dk.hien = LT.moc.hien = false; TIN = null; live.tags_du_doan = null; fitView();
+  const tl = canvas.width / view.w, ra = {};
+  const mau = (x, y) => {                             // canvas trong suốt ngoài lớp diện tích: ghép lên nền trang
+    const d = ctx.getImageData(Math.round(x * tl), Math.round(y * tl), 1, 1).data;
+    return themeBlendOver(`rgba(${d[0]},${d[1]},${d[2]},${d[3] / 255})`, TH.bg).slice(0, 3); };
+  for (const c of tagChum(mapData.tags)) {
+    const h = tagChumHinh(c), chu = tagChumChu(c), k = tagNhanHop(h, chu), nen = themeParseColor(nenVungChay());
+    ctx.font = `bold ${k.co}px monospace`;
+    const d = ctx.getImageData(Math.floor((k.x - k.rong / 2) * tl), Math.floor((k.y - k.cao / 2) * tl), Math.ceil(k.rong * tl), Math.ceil(k.cao * tl)).data;
+    let tp = 0;
+    for (let i = 0; i < d.length; i += 4) tp = Math.max(tp, themeContrast([d[i], d[i + 1], d[i + 2]], nen));
+    const vang = themeBlendOver(TH.tag, nenVungChay()), giua = mau(...h.tam);
+    ra[chu] = { rong: ctx.measureText(chu).width <= k.rong, co: k.co >= 10, doc: tp >= 4.5,
+                thanh: Math.max(...giua.map((v, i) => Math.abs(v - vang[i]))) < 40, tran: Math.max(...tagTran()) <= 0.5 };
+  }
+  return JSON.stringify(ra);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – GIAO DIEN CHUA KIEM")
+class TestTagThanh(unittest.TestCase):
+    def test_thanh_va_chu_390_1280(self):
+        buoc = []
+        for gd in bocuc.GIAO_DIEN:
+            buoc += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); 'ok'"},
+                     {"ten": gd, "js": TAG_THANH, "cho_ms": 300, "anh": bocuc.anh("map_tag_thanh_" + gd)}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, buoc, khung=[[390, 844], [1280, 800]])
+        for rong in (390, 1280):
+            for gd in bocuc.GIAO_DIEN:
+                d = kq[rong, gd]
+                self.assertEqual(sorted(d), ["1", "20", "3", "3 Tag", "4", "586"], (rong, gd, d))
+                for chu, r in d.items():
+                    self.assertEqual([k for k, v in r.items() if not v], [], (rong, gd, chu))
 
 
 # Ba lớp mới của "Lớp lộ trình" (2.8.0): mở menu, chỉnh từng lớp, đọc ĐIỂM ẢNH của mẫu xem trước; đóng ngăn thì mẫu mất
@@ -376,7 +436,7 @@ class TestMauLop(unittest.TestCase):
                 self.assertEqual(d["mau"], {k: {"md": True, "dam": True, "tat": True} for k in ("chon", "vat", "vien")}, (rong, gd))
 
 
-# Nón của pose đang nhập + menu "Nón cam" (2.8.0): dòng "Pose này thấy N tag" không xô lệch, nón thật sự lên canvas
+# Nón của pose đang nhập + menu "Nón xe" (2.8.0): dòng "Pose này thấy N tag" không xô lệch, nón thật sự lên canvas
 NON_POSE = """(function () {
   if (liveSrc) { liveSrc.close(); liveSrc = null; }
   stopPoll(); hoiHuy('thu'); ctlConfirmClose(); ctlPoseWhy = () => ''; shapes = [];
@@ -460,7 +520,7 @@ NUT_POSE = """(function () {
   el('ctl-pose-cam').click(); vttCamLy = 'ID11, ID12 chưa có trong bảng; ID2 bị cắt ở mép ảnh'; vttRender(); chup('cam2');
   vttCamDen({ tham_khao: { x_mm: -1005, y_mm: -692, yaw_deg: -157.4, chu: 'ID2 2,49 m, ID11 2,39 m, ID12 2,61 m' } });
   const n4 = chup('cam3'); ra.vang = getComputedStyle(el('ctl-pose-note')).color === T.cam;
-  ra.yen = [n2, n3, n4].every(r => r.tren === n1.tren && r.cao === n1.cao);
+  ra.yen = [n2, n3].every(r => r.tren === n1.tren && r.cao === n1.cao) && n4.tren === n1.tren;
   el('ctl-pose').scrollIntoView({ block: 'start' }); draw();
   vttT0 = 0; ra.truoc = gui.length; el('ctl-pose-cam').click(); ra.gui = gui.map(g => [g[0], g[1].nguon]);
     vttDangGui = false; vttRender();
@@ -487,6 +547,76 @@ class TestNutPose(unittest.TestCase):
                 self.assertEqual({k: v for k, v in d["chu"].items() if not v}, {}, (rong, gd, "chu bi cat"))
                 self.assertEqual((d["loi"], d["canh"], d["yen"], d["vang"], d["dup"], d["truoc"], d["gui"]),
                                  ([], True, True, True, 0, 0, [["pose", "camera tham khảo"]]), (rong, gd))
+
+
+# Chú thích dưới nút POSE: cao vừa đủ theo từng cách, mọi cảnh báo có thật không bị cắt và không đẩy ba ô x, y, θ
+CAO_POSE = """(function () {
+  if (liveSrc) { liveSrc.close(); liveSrc = null; }
+  stopPoll(); hoiHuy('thu'); ctlConfirmClose(); shapes = []; window.fetch = () => new Promise(() => {});
+  ctlPoseWhy = () => ''; vttXeDi = () => false; setPanel('ctl', false);
+  const el = i => document.getElementById(i), n = el('ctl-pose-note'), loi = [], cao = {};
+  const LOI = [''].concat(['TIMEOUT', 'LOI_SOCKET', 'KHONG_NOI'].map(k => CTL_MA[k]), ['x, y (mm, số nguyên) / θ (−180…180) không hợp lệ',
+    'web đang khoá – bấm Mở khoá', 'không rõ trạng thái xe']);
+  const em = parseFloat(getComputedStyle(n).lineHeight);
+  const thu = (ten, cach, tk) => { vttDong(); vttMo = true; vttCach = cach; vttBuoc = 2; vttTkChu = tk || ''; vttTLay = Date.now();
+    vttDo = { x_mm: 0, y_mm: 0, th_deg: 0, gio: '14:25:36', tep: 'kiem_tag_6diem.csv' };
+    vttDien(-1005, -692, -157.4, 'ô'); const top0 = el('ctl-px').getBoundingClientRect().top; let nhieu = 0;
+    const xet = k => { vttRender(); if (Math.abs(el('ctl-px').getBoundingClientRect().top - top0) > .5) loi.push(ten + ' nhay ' + k);
+      if (n.scrollHeight > n.clientHeight + 1) loi.push(ten + ' cat: ' + n.textContent);
+      n.style.height = 'auto'; nhieu = Math.max(nhieu, Math.round(n.getBoundingClientRect().height / em)); n.style.height = ''; };
+    for (const l of LOI) { vttLoi = l; xet('loi ' + l); } vttLoi = '';
+    for (const [x, t] of [['99999', '0'], ['', '0'], ['0', '999']]) { el('ctl-px').value = x; el('ctl-pth').value = t; xet('o ' + x); }
+    cao[ten] = [Math.round(n.getBoundingClientRect().height / em), nhieu]; };
+  thu('map', 'map'); thu('cam', 'cam'); thu('do', 'do');
+  thu('tk3', 'cam', 'ID2 2,49 m, ID11 2,39 m, ID12 2,61 m'); thu('tk5', 'cam', 'ID2 2,49 m, ID9 2,70 m, ID10 2,55 m, ID11 2,39 m, ID12 2,61 m');
+  thu('map', 'map'); el('ctl-pose').scrollIntoView({ block: 'start' });
+  return JSON.stringify({ loi, cao, bo_cuc: UiDo.kiem('#drawer') });
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestCaoChuThichPose(unittest.TestCase):
+    def test_vua_du_va_ba_o_khong_nhay(self):
+        khung = [[360, 740], [412, 800], [900, 800], [1000, 800], [1440, 900], [1920, 1000]]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, [{"ten": "nap", "js": DO_JS}, {"ten": "cao", "js": CAO_POSE, "cho_ms": 200, "anh": bocuc.anh("map_cao_pose")}],
+                            khung=khung)
+        nhieu = {}
+        for rong, _ in khung:
+            d = kq[rong, "cao"]
+            self.assertIsInstance(d, dict, (rong, d))
+            self.assertEqual((d["loi"], d["bo_cuc"]), ([], []), rong)
+            self.assertEqual({k: v[0] for k, v in d["cao"].items()}, {"map": 2, "cam": 3, "do": 3, "tk3": 5, "tk5": 5}, rong)
+            for k, v in d["cao"].items():
+                nhieu[k] = max(nhieu.get(k, 0), v[1])
+        self.assertEqual(nhieu, {"map": 2, "cam": 3, "do": 3, "tk3": 5, "tk5": 5})       # chỗ giữ = trường hợp nhiều dòng nhất
+
+
+# Chú thích nổi trên trang THẬT: đồng hồ giả chỉ cho hẹn giờ 5 s của tip.js (chi tiết: pi_nav/tests/test_tip.py)
+TIP_CHO = """(function () {
+  setPanel('', false); UiTip.hide();
+  const g0 = window.setTimeout, c0 = window.clearTimeout; let gio = 0, h = null;
+  window.setTimeout = (f, ms) => { if (ms !== TIP_CHO_MS) return g0(f, ms); h = [gio + ms, f]; return -7; };
+  window.clearTimeout = n => { if (n === -7) h = null; else c0(n); };
+  const qua = ms => { gio += ms; if (h && h[0] <= gio) { const f = h[1]; h = null; f(); } };
+  const b = document.getElementById('btn-home'), k = document.getElementById('btn-center'), ra = [];
+  const hien = () => { const t = document.getElementById('tip-noi'); ra.push(t && !t.hidden ? t.textContent : null); };
+  const p = (e, t, r, o) => e.dispatchEvent(new PointerEvent(t, Object.assign({ bubbles: true, relatedTarget: r, pointerType: 'mouse' }, o)));
+  p(b, 'pointerover', null); qua(4900); hien(); qua(200); hien(); p(b, 'pointerout', k); hien();
+  p(b, 'pointerover', k); qua(4900); p(b, 'pointerout', k); p(k, 'pointerover', b); qua(4900); hien(); qua(200); hien();
+  p(k, 'pointerdown', null); hien(); k.focus(); qua(9000); hien(); k.blur(); p(k, 'pointerout', b);
+  p(b, 'pointerover', k); qua(4900); b.style.display = 'none'; qua(200); hien(); b.style.display = '';
+  window.setTimeout = g0; window.clearTimeout = c0; UiTip.hide();
+  return JSON.stringify([ra, document.querySelectorAll('body *:not(svg *)[title]').length]);
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestTipCho(unittest.TestCase):
+    def test_trang_that(self):
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, [{"ten": "nap", "js": DO_JS}, {"ten": "tip", "js": TIP_CHO}], khung=[[1440, 900]])
+        self.assertEqual(kq[1440, "tip"], [[None, "Vừa cả phòng (H)", None, None, "Căn giữa gốc O", None, None, None], 0])
 
 
 # Băng kết quả PAUSE / STOP (2.8.0): mọi câu <= 2 dòng, ✕ và PAUSE / STOP vẫn bấm được
@@ -917,6 +1047,82 @@ class TestNutBat(unittest.TestCase):
         for khoa, ds in kq.items():
             self.assertIn("btn-follow", [d["nut"] for d in ds], khoa)
             self.assertEqual([d for d in ds if d["tp"] < 4.5 or not d["khac"] or not d["co"]], [], khoa)
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK - GIAO DIEN CHUA KIEM")
+class TestThoatBien(unittest.TestCase):
+    """"Ra khỏi biên": khối nút trong thẻ Điều khiển, quạt trên bản đồ, hộp hỏi (xe cách biên +x 179 mm)."""
+
+    def test_nut_quat_hop_hoi_360_1440(self):
+        b = [{"ten": "nap", "js": DO_JS}, {"ten": "cho", "js": "'ok'", "cho_ms": 1500}]
+        for gd in bocuc.GIAO_DIEN:
+            b.append({"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); draw(); 'ok'"})
+            b.append({"ten": "mo", "js": "ctlConfirmClose(); setPanel('ctl', false); 'ok'", "cho_ms": 400})
+            b.append({"ten": f"{gd} the", "js": "JSON.stringify(UiDo.kiem('#drawer'))", "anh": bocuc.anh(f"thoat_{gd}_the")})
+            b.append({"ten": f"{gd} nut", "js": "JSON.stringify([$('ctl-thoat').hidden, $('ctl-thoat-ly').textContent])"})
+            b.append({"ten": f"{gd} vat", "js": "(() => { const p = $('ctl-thoat-ly'); ctlInfo.thoat.di = 'VAT'; tbRender();"
+                      " return JSON.stringify([p.textContent, p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight + 1,"
+                      " $('ctl-thoat-nut').disabled, UiDo.kiem('#drawer')]); })()"})
+            b.append({"ten": "hoi", "js": "setPanel('', false); ctlInfo.thoat.di = 'OK'; ctlLocked = false; ctlInfo.khoa = false; ctlInfo.thoat.khoa = '';"
+                                          " view.scale = scale = .3; view.panX = 1000; view.panY = 115; tbHoi(); draw(); 'ok'"})
+            b.append({"ten": f"{gd} hoi", "js": "JSON.stringify([$('ctl-confirm').hidden, UiDo.kiem()])",
+                      "anh": bocuc.anh(f"thoat_{gd}_hoi")})
+            b.append({"ten": "menu", "js": "ctlConfirmClose(); setPanel('show', false); $('non-kieu').hidden = true; $('non-gear').click();"
+                                           " $('non-kieu').scrollIntoView({ block: 'center' }); 'ok'", "cho_ms": 300})
+            b.append({"ten": f"{gd} menu", "js": "JSON.stringify(UiDo.kiem('#drawer'))", "anh": bocuc.anh(f"thoat_{gd}_menu")})
+        with ui_trang.ung_dung(xe=(1176, 115, -2579)) as app:
+            webapp = ui_trang.webapp
+            cu, webapp.CTL.khoa = webapp.CTL.khoa, False
+            try:
+                kq = bocuc.chay(app, b)
+            finally:
+                webapp.CTL.khoa = cu
+        for (rong, ten), v in kq.items():
+            if ten.endswith((" the", " menu")):
+                self.assertEqual(v, [], (rong, ten))
+            elif ten.endswith(" nut"):
+                self.assertFalse(v[0], (rong, v))
+                self.assertIn("Đi thẳng khoảng", v[1])
+            elif ten.endswith(" vat"):                                            # có vật cản phía trước: câu dài nhất
+                self.assertRegex(v[0], r"^Khoá: có vật cản phía trước · xoay tay mũi xe về -?\d+°$", rong)
+                self.assertEqual(v[1:], [True, True, []], (rong, ten))
+            elif ten.endswith(" hoi"):
+                self.assertEqual(v, [False, []], (rong, ten))
+
+
+# Không vùng trống ở 390 / 1280 (thẻ gập như lúc mở và bung hết); thông báo nổi không đẩy gì, không che PAUSE / STOP
+THANH_DUOI = """(function (chu) { if (liveSrc) { liveSrc.close(); liveSrc = null; } stopPoll();
+  document.querySelectorAll('#status-bar > span:not(.sep)').forEach(e => { e.textContent = chu; });
+  return JSON.stringify(document.getElementById('noi-stop').getBoundingClientRect().top); })(%s)"""
+NOI_BAO_DO = """(function () {
+  const o = [...document.querySelectorAll('#noi-bao .nb-o')].filter(e => e.getClientRects().length);
+  const r = document.getElementById('noi-bao').getBoundingClientRect(), l = document.getElementById('noi-lenh').getBoundingClientRect();
+  return JSON.stringify({ n: o.length, loi: o.map(e => e.classList.contains('nb-loi')), tren_lenh: r.bottom <= l.top, trong: r.left >= 0 && r.right <= innerWidth && r.top >= 0 });
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK / broadwayd – BO CUC CHUA DUOC KIEM")
+class TestKhongVungTrong(unittest.TestCase):
+    def test_moi_the_390_1280(self):
+        b = [{"ten": "nap", "js": DO_JS, "cho_ms": 1200}]
+        for mo in (0, 1):
+            for p in dom.PANELS:
+                b += [{"ten": "mo", "js": ui_trang.MO_THE % repr(p) if mo else f"setPanel('{p}', false); 'ok'", "cho_ms": 400},
+                      {"ten": f"{p} {mo}", "js": "JSON.stringify(UiDo.trong().concat(UiDo.kiem()))", "anh": bocuc.anh(f"map_trong_{p}_{mo}")}]
+        b += [{"ten": "vt0", "js": "setPanel('ctl', false); JSON.stringify(UiDo.vi_tri('#main-row'))"},
+              {"ten": "nb", "js": "tinBao('Đã ghi: ' + 'tag 5 x 1355 y 537; '.repeat(6)); qBao('không gửi được: ' + 'xe đang chạy '.repeat(9)); 'ok'", "cho_ms": 200},
+              {"ten": "vt1", "js": "JSON.stringify(UiDo.vi_tri('#main-row'))"},
+              {"ten": "sb0", "js": THANH_DUOI % "'—'"}, {"ten": "sb1", "js": THANH_DUOI % "'chữ trạng thái rất dài '.repeat(4)", "cho_ms": 200},
+              {"ten": "nb_do", "js": NOI_BAO_DO, "anh": bocuc.anh("map_noi_bao")}]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, b, khung=[[390, 800], [1280, 800]])
+        for rong in (390, 1280):
+            self.assertEqual({k: v for (r, k), v in kq.items() if r == rong and k[-2:] in (" 0", " 1") and v}, {}, rong)
+            self.assertTrue(kq[rong, "vt0"])
+            self.assertEqual(kq[rong, "vt0"], kq[rong, "vt1"], rong)
+            if rong <= 600:                                                      # màn rộng: thanh dưới tự xuống hàng, giữ như cũ
+                self.assertEqual(kq[rong, "sb0"], kq[rong, "sb1"], rong)
+            self.assertEqual(kq[rong, "nb_do"], {"n": 2, "loi": [False, True], "tren_lenh": True, "trong": True}, rong)
 
 
 if __name__ == "__main__":

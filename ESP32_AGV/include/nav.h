@@ -25,6 +25,7 @@ uint32_t navCmdSeq();                            // tang moi lan co GOTO / GO / 
 void navPause(const char* why, int tofMm = -1);  // RUN -> PAUSE (dung motor, giu pathIdx); tofMm: so do luc dung vi TOF (1.8.2)
 void navStop();                                  // moi trang thai -> IDLE (dung motor, giu finalPath)
 bool navLastWasTurn();                           // lan RUN gan nhat la lenh TURN (ban 1.5.0)
+bool navLastWasExit();                           // lan RUN gan nhat la lenh EXIT (ban 1.8.3-bien): GO bi tu choi
 const char* navSetPoseManual(float x_mm, float y_mm, float th_rad);   // khong cho khi RUN; loc -> 1
 void navSetFixEnabled(bool on);                  // off: POSE cua Pi duoc ACK,POSE,OFF nhung khong ap dung
 bool navFixEnabled();

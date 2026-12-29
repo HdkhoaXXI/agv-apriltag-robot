@@ -4,6 +4,9 @@
 // IDLE / DONE; NAK RANGE / STATE / NOLOC / BUMP / BATT / WALL. Dang quay: mode RUN (moi luat an toan ap
 // nhu bam duong), khong co duong (pathLen 0), khong phat $CSV. PAUSE -> GO quay not; STOP -> huy. Xong:
 // $EVT,t,TURN_DONE,yeu_cau,thuc,sai (mrad, sai = thuc - yeu cau) roi DONE. Logic quay: turn_core.h.
+// EXIT (ban 1.8.3-bien, thu nghiem): $EXIT,seq - tien thang theo huong mui xe hien tai ra khoi vung sat bien (exit_core.h).
+// Nhan khi IDLE / DONE / PAUSE. CHI lenh nay thay kiem BOUNDS bang luat cua exit_core.h; dang chay thi moi POSE bi NAK STATE.
+// Xong / dung: $EVT,t,EXIT,<OK|ly do>,<quang_mm>,<lech_mrad>. Sau PAUSE khong GO duoc, phai gui $EXIT moi.
 // An toan khi RUN (moi tick): watchdog link 500 ms -> PAUSE(LINK); tam xe ra ngoai vung trong (safetyMapBoundsOk) ->
 // PAUSE(BOUNDS); can quay o cho cam quay -> PAUSE(TURN); ket banh -> PAUSE(STALL); qua han -> PAUSE(TIMEOUT).
 // Sau PAUSE phai co GO moi chay tiep (ke ca khi link tro lai).
@@ -21,6 +24,7 @@
 #include "board.h"
 #include "config.h"
 #include "commands.h"
+#include "exit_core.h"
 #include "follower.h"
 #include "grid.h"
 #include "io.h"
@@ -58,6 +62,8 @@ static bool s_staDirty = true;
 static long s_goalX = 0, s_goalY = 0;
 static TurnCore s_turn;
 static bool s_turnLast = false;   // lan RUN gan nhat la TURN
+static ExitCore s_exit;
+static bool s_exitLast = false;   // lan RUN gan nhat la EXIT
 #if SCAN_FW
 static bool s_noNofix = false;    // firmware quet: Pi bi bo qua nen KHONG cho POSE tai diem ky vong
 #endif
@@ -85,6 +91,7 @@ static void setMode(NavMode m) {
 NavMode navMode() { return s_mode; }
 uint8_t navLoc() { return s_loc; }
 bool navLastWasTurn() { return s_turnLast; }
+bool navLastWasExit() { return s_exitLast; }
 const char* navPauseWhy() { return s_pauseWhy; }
 bool navFixEnabled() { return s_fixOn; }
 void navSetFixEnabled(bool on) { s_fixOn = on; }
@@ -119,6 +126,15 @@ static void changePose(Fn fn) {
     if (s_turn.active) turnRebase(s_turn, odomPose().th_rad);
 }
 
+// Ket thuc EXIT (ra duoc hoac bi dung): bao quang da di + lech huong. `pose` luc nay chua doi nen tinh lai cho dung.
+static void exitEnd(const char* why) {
+    const Pose2D p = odomPose();
+    const float s = (float)hypot(p.x_m * 1000.0f - s_exit.x0, p.y_m * 1000.0f - s_exit.y0);
+    s_exit.active = false;
+    sendf("EVT,%lu,EXIT,%s,%d,%d", (unsigned long)millis(), why, (int)lroundf(s),
+          (int)lroundf(odomWrap(p.th_rad - s_exit.th0) * 1000.0f));
+}
+
 void navPause(const char* why, int tofMm) {
     if (s_mode != NavMode::RUN) return;
     motorsOff();
@@ -128,6 +144,7 @@ void navPause(const char* why, int tofMm) {
     char body[PROTO_BODY_MAX + 1];
     pauseEvtBody(body, sizeof(body), (unsigned long)millis(), why, pathIdx, tofMm);
     linkSendBody(body);
+    if (s_exit.active) { exitEnd(why); return; }
     if (s_csvOn && !s_turn.active) sendf("CSV,END,NAV,ABORT");
 }
 
@@ -142,7 +159,8 @@ void navStop() {
     nofixCancel();          // huy chang -> thoi cho, KHONG tinh la mot lan thieu POSE
     s_pauseWhy = "";
     setMode(NavMode::IDLE);
-    if (was && s_csvOn && !s_turn.active) sendf("CSV,END,NAV,ABORT");
+    if (s_exit.active) exitEnd("STOP");
+    else if (was && s_csvOn && !s_turn.active) sendf("CSV,END,NAV,ABORT");
     s_turn.active = false;
 }
 
@@ -172,6 +190,7 @@ const char* navPlanGoto(long x_mm, long y_mm) {
     if (r != GotoResult::OK) return gotoWhy(r);
     s_turn.active = false;   // duong moi thay lenh quay dang do
     s_turnLast = false;
+    s_exitLast = false;
     finalPathLen = len;
     pathIdx = sidx;
     s_startIdx = sidx;
@@ -207,6 +226,7 @@ static const char* turnWhy(uint32_t now) {
 const char* navGo() {
     s_cmdSeq++;
     if (s_mode != NavMode::READY && s_mode != NavMode::PAUSE) return "STATE";
+    if (s_exitLast) return "STATE";       // EXIT bi dung giua chung: khong chay not, phai gui $EXIT moi
     if (nofixBlocked()) return "STATE";   // bo dem diem ky vong >= N: phai co 1 POSE duoc ap truoc da
     uint32_t now = millis();
     if (!safetyLinkOk(now)) return "STATE";
@@ -261,7 +281,7 @@ static bool cmdPose(const proto::Frame& f, uint16_t seq) {
     if (!s_fixOn) { linkAck(seq, "POSE", "OFF"); return true; }
     Pose2D p = odomPose();
     PoseFixOut o = poseFixStep(s_fix, p.x_m * 1000.0f, p.y_m * 1000.0f, p.th_rad, (float)x, (float)y, th / 1000.0f,
-                               s_still.still(), s_mode == NavMode::RUN);
+                               s_still.still() && !s_exit.active, s_mode == NavMode::RUN);
     uint32_t now = millis();
     int dx = (int)lroundf(o.dx), dy = (int)lroundf(o.dy), dth = (int)lroundf(o.dth * 1000.0f);
     switch (o.kind) {
@@ -323,8 +343,43 @@ static bool cmdTurn(const proto::Frame& f, uint16_t seq) {
     pathIdx = 0;
     turnStart(s_turn, mrad / 1000.0f, odomPose().th_rad);
     s_turnLast = true;
+    s_exitLast = false;
     s_staDirty = true;
     linkAck(seq, "TURN", nullptr);
+    enterRun(now);
+    return true;
+}
+
+// Tu kiem duong thang theo huong mui xe HIEN TAI bang pose cua ESP; khong nhan so nao tu Pi.
+static bool cmdExit(uint16_t seq) {
+    s_cmdSeq++;
+    const uint32_t now = millis();
+    const char* why = nullptr;
+    ExitRay r;
+    const Pose2D p = odomPose();
+    const float x = p.x_m * 1000.0f, y = p.y_m * 1000.0f;
+    if ((s_mode != NavMode::IDLE && s_mode != NavMode::DONE && s_mode != NavMode::PAUSE) || vtestActive() ||
+        !RUN_MOTOR_ALLOWED || RUN_MODE_ID != 2 || nofixBlocked() || !safetyLinkOk(now))
+        why = "STATE";
+    else if (s_loc == NAV_LOC_NONE) why = "NOLOC";
+    else why = safetyHardStopWhy();
+    if (!why) {
+        const ExitWhy e = exitPlan(kMap, x, y, p.th_rad, r);
+        if (e != ExitWhy::OK) why = exitWhyName(e);
+    }
+    if (why) { linkNak(seq, "EXIT", why); return true; }
+    followerStop();
+    nofixCancel();                    // bo duong / lenh quay dang do, thoi cho POSE
+    s_turn.active = false;
+    s_turnLast = false;
+    s_exitLast = true;
+    finalPathLen = 0;
+    pathIdx = 0;
+    exitStart(s_exit, kMap, x, y, p.th_rad);
+    s_staDirty = true;
+    char info[12];
+    snprintf(info, sizeof(info), "%d", r.stop);
+    linkAck(seq, "EXIT", info);
     enterRun(now);
     return true;
 }
@@ -343,6 +398,7 @@ const char* navTurnRel(long mrad) {
     pathIdx = 0;
     turnStart(s_turn, mrad / 1000.0f, odomPose().th_rad);
     s_turnLast = true;
+    s_exitLast = false;
     s_staDirty = true;
     enterRun(now);
     return nullptr;
@@ -366,7 +422,7 @@ static bool navCmd(const proto::Frame& f, uint16_t seq) {
             else linkAck(seq, "GO", nullptr);
             return true;
         }
-        if (strcmp(f.cmd, "GOTO") == 0 || strcmp(f.cmd, "TURN") == 0) { linkNak(seq, f.cmd, "STATE"); return true; }
+        if (strcmp(f.cmd, "GOTO") == 0 || strcmp(f.cmd, "TURN") == 0 || strcmp(f.cmd, "EXIT") == 0) { linkNak(seq, f.cmd, "STATE"); return true; }
     }
 #endif
     if (strcmp(f.cmd, "STOP") == 0) {
@@ -391,6 +447,7 @@ static bool navCmd(const proto::Frame& f, uint16_t seq) {
     if (strcmp(f.cmd, "POSE") == 0) return cmdPose(f, seq);
     if (strcmp(f.cmd, "GOTO") == 0) return cmdGoto(f, seq);
     if (strcmp(f.cmd, "TURN") == 0) return cmdTurn(f, seq);
+    if (strcmp(f.cmd, "EXIT") == 0) return cmdExit(seq);
     if (strcmp(f.cmd, "GET") == 0) {
         if (strcmp(f.field[1], "STA") == 0) { linkAck(seq, "GET", nullptr); sendSta(millis()); return true; }
         if (strcmp(f.field[1], "ROOM") == 0) { linkAck(seq, "GET", nullptr); roomSendEvt(millis()); return true; }
@@ -413,6 +470,8 @@ void navInit() {
     s_still = StillWin{};
     s_turn = TurnCore{};
     s_turnLast = false;
+    s_exit = ExitCore{};
+    s_exitLast = false;
     finalPathLen = 0;
     pathIdx = 0;
     cmdSetNavHandler(navCmd);
@@ -454,11 +513,34 @@ static void turnTick(uint32_t now, float dt) {
     checkStall(now);
 }
 
+static void exitTick(uint32_t now, float dt, const Pose2D& p) {
+    if (now - s_tPhase0 > NAV_PHASE_MAX_MS) { navPause("TIMEOUT"); return; }
+    switch (exitCheck(s_exit, kMap, p.x_m * 1000.0f, p.y_m * 1000.0f, p.th_rad)) {
+        case ExitStep::LAW:  navPause("EXIT_LAW"); return;
+        case ExitStep::DIST: navPause("EXIT_DIST"); return;
+        case ExitStep::YAW:  navPause("EXIT_YAW"); return;
+        case ExitStep::DONE:
+            motorsOff();
+            setMode(NavMode::DONE);
+            exitEnd("OK");
+            return;
+        case ExitStep::RUN: break;
+    }
+    float v, w, rL = 0, rR = 0;
+    const FollowCfg& cfg = followerCfg();
+    exitSpeed(s_exit, dt, cfg.baseMm, cfg.accMmS2, cfg.decMmS2, v, w);
+    followerWheelRpm(v, w, rL, rR);
+    speedCtrlSetRpm(rL, rR);
+    s_motorOn = true;
+    checkStall(now);
+}
+
 static void runTick(uint32_t now, float dt, const Pose2D& p) {
     float x = p.x_m * 1000.0f, y = p.y_m * 1000.0f;
     if (!safetyLinkOk(now)) { navPause("LINK"); return; }
-    if (!safetyMapBoundsOk(x, y, nullptr)) { navPause("BOUNDS"); return; }
+    if (!s_exit.active && !safetyMapBoundsOk(x, y, nullptr)) { navPause("BOUNDS"); return; }
     if (now - s_tRun0 > NAV_RUN_MAX_MS) { navPause("TIMEOUT"); return; }
+    if (s_exit.active) { exitTick(now, dt, p); return; }
 
     // FINALFIX muc 1: dang CHO POSE tai diem ky vong -> GIU chang (motor tat), khong goi followerTick.
     if (nofixWaiting()) {
@@ -538,7 +620,7 @@ void navTick(uint32_t now, float dt) {
     }
     if (s_staDirty || (TLM_STA_MS && now - s_tSta >= TLM_STA_MS)) sendSta(now);
     // $CSV,NAV,t_ms,x,y,th_do,pha,idx,dich_x,dich_y,pwmL,pwmR - chi khi RUN (analysis/agv_rec.py)
-    if (s_csvOn && s_mode == NavMode::RUN && !s_turn.active && now - s_tCsv >= NAV_CSV_MS) {
+    if (s_csvOn && s_mode == NavMode::RUN && !s_turn.active && !s_exit.active && now - s_tCsv >= NAV_CSV_MS) {
         s_tCsv = now;
         long tx = 0, ty = 0;
         if (pathIdx >= 0 && pathIdx < finalPathLen) gridCenterMm(finalPath[pathIdx].x, finalPath[pathIdx].y, tx, ty);

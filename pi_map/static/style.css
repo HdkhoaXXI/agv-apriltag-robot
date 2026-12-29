@@ -279,11 +279,19 @@ input[type=color] { padding: 2px; cursor: pointer; }
 /* hàng đầu: cùng chiều cao + kiểu chữ với Agvtag (pi_nav/tagview/static/tagview.css) */
 #topbar {
   flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-3);
-  box-sizing: border-box; height: 34px; font: 16px/1.35 system-ui, sans-serif;
+  box-sizing: border-box; height: var(--dau-cao); font: 16px/1.35 system-ui, sans-serif;
   padding: 0 var(--sp-3); background: var(--card); border-bottom: var(--bw) solid var(--line);
 }
+#topbar { position: relative; height: calc(var(--dau-cao) + var(--pin-hang-cao)); padding-bottom: var(--pin-hang-cao); }
 #topbar button, #topbar .mode { box-sizing: border-box; min-height: 24px; height: 24px; }
 #topbar .ic-btn { min-width: 24px; }
+/* nút sang AGV Live (chuyen_trang.js): thẻ <a> trông như nút của thanh; chỗ bấm trên điện thoại ở ui_chung.css */
+#chuyen-trang { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1);
+  box-sizing: border-box; height: 24px; padding: 0 var(--sp-2); font-size: var(--fs-2); white-space: nowrap;
+  --ct-nen: var(--soft); --ct-vien: var(--line);
+  color: var(--fg); background: var(--ct-nen); border: var(--bw) solid var(--ct-vien); border-radius: var(--r-md); text-decoration: none; }
+#chuyen-trang:hover, #chuyen-trang:active { --ct-nen: var(--soft2); }
+#chuyen-trang:focus-visible { outline: var(--ring) solid var(--acc); outline-offset: 2px; }
 #topbar .mode { font-size: var(--fs-3); }
 #topbar .pill { padding-top: 0; padding-bottom: 0; }
 #top-ten { font-size: 16px; font-weight: 700; white-space: nowrap; }
@@ -413,7 +421,7 @@ body.dang-xem .panel[inert], body.dang-xem #layer-list, body.dang-xem #btn-trail
 }
 #shape-bar label { display: flex; align-items: center; gap: var(--sp-1); color: var(--mut); }
 
-/* ==================== ngăn kéo bên phải (thẻ dọc trên mép) ==================== */
+/* ==================== ngăn kéo (thẻ dọc trên mép); mặc định bên phải, body.ngan-trai lật sang trái ==================== */
 .drawer { position: relative; flex: 0 0 auto; width: 0; transition: width .22s ease; }
 .drawer.open { width: var(--drawer-w); }
 .drawer-clip {
@@ -421,9 +429,7 @@ body.dang-xem .panel[inert], body.dang-xem #layer-list, body.dang-xem #btn-trail
   border-left: var(--bw) solid var(--line); visibility: hidden; transition: visibility 0s .22s;
 }
 .drawer.open .drawer-clip { visibility: visible; transition: visibility 0s; }
-.drawer-inner { width: var(--drawer-w); height: 100%; overflow-y: auto; padding: var(--sp-3) var(--sp-4) var(--sp-5); }
-.drawer-head { display: flex; justify-content: flex-end; margin-bottom: var(--sp-1); }
-.drawer-close { background: var(--soft2); }
+.drawer-inner { width: var(--drawer-w); height: 100%; overflow-y: auto; padding: var(--sp-2) var(--sp-4) var(--sp-5); }
 .rail {
   position: absolute; right: 100%; top: 50%; transform: translateY(-50%);
   display: flex; flex-direction: column; gap: var(--sp-2); z-index: 5;
@@ -437,6 +443,15 @@ body.dang-xem .panel[inert], body.dang-xem #layer-list, body.dang-xem #btn-trail
   min-height: 0; box-shadow: var(--sh-1);
 }
 .rail-btn .ic { transform: rotate(-90deg); }
+/* ngăn bên TRÁI: thẻ dọc ở mép phải của ngăn; nút khung nhìn sang góc trên–phải để không bị ngăn / dãy thẻ che */
+.ngan-trai .drawer { order: -1; }
+.ngan-trai .drawer-clip { border-left: 0; border-right: var(--bw) solid var(--line); }
+.ngan-trai .rail { right: auto; left: 100%; }
+.ngan-trai .rail-btn { border-right: var(--bw) solid var(--line); border-left: 0; border-radius: 0 var(--r-lg) var(--r-lg) 0; }
+.ngan-trai #map-ctl { left: auto; right: var(--sp-3); justify-content: flex-end; }
+/* nút đổi bên: "<" khi ngăn ở bên phải, ">" khi ở bên trái (cùng một biểu tượng, lật ngang) */
+#btn-drawer .ic { transform: scaleX(-1); }
+.ngan-trai #btn-drawer .ic { transform: none; }
 /* màn rộng nhưng thấp (laptop): chỉ giữ chữ để đủ 7 thẻ trong phần còn lại phía trên hàng PAUSE / STOP */
 @media (min-width: 901px) and (max-height: 820px) { .rail-btn .ic { display: none; } }
 
@@ -521,19 +536,38 @@ body.dang-xem .panel[inert], body.dang-xem #layer-list, body.dang-xem #btn-trail
 #status-bar .bad { color: var(--bad); font-weight: 600; }
 #status-bar .mo { color: var(--mut); }
 
+/* pin (pin.js, màu và nhãn ở ui_chung.css). Thanh dưới giữ sẵn chỗ cho câu dài nhất để không xuống thêm hàng, đẩy PAUSE / STOP */
+#live-batt { min-width: 300px; }
+/* dải đỏ nằm ĐÈ lên mép trên khung bản đồ (bản đồ không đổi cỡ); nút khung nhìn và ngăn kéo lùi xuống dưới nó */
+#pin-dai { position: absolute; left: 0; right: 0; top: 0; z-index: 21; }
+.pin-nguy #map-ctl { top: calc(var(--pin-dai-cao) + var(--sp-2)); }
+.pin-nguy .drawer-clip { top: var(--pin-dai-cao); }
+.pin-nguy #hoi-hop.rong { top: max(6%, calc(var(--pin-dai-cao) + 4px)); }
+
 /* trang mờ khi phiên NGHI */
 body.dimmed #canvas-wrap { opacity: .35; pointer-events: none; }
 
 @media (max-width: 900px) {
   :root { --drawer-w: min(88vw, 420px); }
   .drawer.open { position: absolute; right: 0; top: 0; bottom: 0; z-index: 20; }
+  .ngan-trai .drawer.open { right: auto; left: 0; }
   #top-map { max-width: 28vw; }
   .mode { font-size: var(--fs-3); }
   #status-bar { gap: var(--sp-2); font-size: var(--fs-1); }
 }
+/* điện thoại: lưới hai cột, số hàng cố định; chữ dài ngắn không đẩy PAUSE / STOP và cột thẻ */
+@media (max-width: 600px) {
+  #status-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px var(--sp-2); line-height: 1.35; }
+  #status-bar > span { min-width: 0; min-height: 1.35em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status-bar > .sep { display: none; }
+  #live-pose, #live-batt { grid-column: 1 / -1; }
+}
 
 /* điều khiển xe (Pha 2) */
 /* cao cố định = bốn dòng ghi chú; nút cao bằng khối nên không có vùng trống */
+#ctl-thoat { margin-bottom: var(--sp-2); }
+#ctl-thoat button { width: 100%; }
+#ctl-thoat .ctl-chu { font-size: var(--fs-1); color: var(--mut); margin: 2px 0 0; }
 .ctl-stop-row { display: flex; align-items: stretch; gap: var(--sp-3); margin-bottom: var(--sp-2); height: 86px; }
 @media (max-width: 420px) { .ctl-stop-row { height: 112px; } }
 .ctl-ghi { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
@@ -638,7 +672,7 @@ body.dang-scan [inert] { opacity: .45; }
 .ctl-pose-o { margin: var(--sp-1) 0 0; }
 .ctl-chay { flex: 1 0 100%; }
 .ctl-chay button { justify-content: center; min-width: 0; white-space: normal; }
-/* lý do khoá ngay dưới từng nút: giữ chỗ hai dòng, dài hơn thì "…" (đủ chữ ở chú thích nổi) */
+/* lý do khoá ngay dưới từng nút: luôn có chữ, tối đa hai dòng, dài hơn thì "…" (đủ chữ ở chú thích nổi) */
 .ctl-chay .ctl-ly { font-size: var(--fs-1); line-height: 1.4; height: 2.8em; margin: 0; color: var(--mut);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ctl-cho-nhan, .ctl-cho-giai { font-size: var(--fs-1); color: var(--mut); }
@@ -656,10 +690,12 @@ body.dang-scan [inert] { opacity: .45; }
   background: var(--warn); color: var(--on-warn); border-color: var(--warn); }
 #ctl-pose-hai { margin-top: var(--sp-2); }
 #ctl-pose-do { width: 100%; justify-content: center; }
-/* chú thích: giữ chỗ hai dòng lúc đóng, năm dòng lúc đang đặt; chữ đổi không làm nút bên dưới xê dịch */
+/* chú thích: cao CỐ ĐỊNH theo cách đặt pose (vitri.js vttCao), bằng trường hợp nhiều dòng nhất của cách đó, nên cảnh báo hiện ra
+   không làm ba ô x, y, θ xê dịch: đóng / Từ map 2 dòng · camera đạt chuẩn, đo thước 3 · chờ camera, pose tham khảo 5 */
 .ctl-pose-chu { font-size: var(--fs-1); line-height: 1.4; height: 2.8em; margin: 2px 0 var(--sp-1); color: var(--mut);
   white-space: pre-line; overflow: hidden; }
-.ctl-pose-chu.dat { height: 7em; }
+.ctl-pose-chu.d3 { height: 4.2em; }
+.ctl-pose-chu.d5 { height: 7em; }
 .ctl-pose-chu.canh { color: var(--warn); }
 #ctl-loop.bat, #ctl-loop.bat:hover:not(:disabled) { background: var(--acc); color: var(--on-acc); border-color: var(--acc); }
 #ctl-vong { width: 5em; }
@@ -729,7 +765,6 @@ body.dang-scan [inert] { opacity: .45; }
 .hoi > summary::-webkit-details-marker { display: none; }
 .hoi[open] > summary { background: var(--acc); color: var(--on-acc); border-color: var(--acc); }
 .hoi p { font-size: var(--fs-2); color: var(--mut); margin-bottom: var(--sp-2); }
-.mot-dong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------------- căn chỉnh chung của ngăn kéo ---------------- */
 .drawer-inner { overflow-x: hidden; scrollbar-gutter: stable; overflow-wrap: anywhere; }
@@ -761,11 +796,21 @@ input[type=number] { padding-left: var(--sp-1); padding-right: var(--sp-1); }
   #topbar .mode { flex: 0 0 auto; max-width: 32vw; }
   #topbar .mode.m-caution { max-width: none; }
 }
+/* CAUTION + hai nhãn pin cùng hiện ở màn vừa: bớt tên trang và nhãn liên kết (mất liên kết thì có băng đỏ riêng) */
+@media (min-width: 561px) and (max-width: 1100px) {
+  #topbar.co-caution { gap: 6px; }
+  #topbar.co-caution #top-ten, #topbar.co-caution #top-link, #topbar.co-caution #top-ver { display: none; }
+}
 /* CAUTION đang hiện trên điện thoại: nhường chỗ cho hai nhãn trạng thái (mất liên kết thì có băng đỏ riêng) */
 @media (max-width: 560px) {
-  #topbar.co-caution { gap: var(--sp-1); padding: 0 var(--sp-2); }
+  #topbar { gap: var(--sp-2); padding-left: var(--sp-2); padding-right: var(--sp-2); }
+  #chuyen-trang { margin: 0 -4px; }                            /* khung nhìn thấy đã cách mép chỗ bấm 5 px */
+  #topbar.co-caution { gap: 2px; padding-left: 2px; padding-right: 2px; }
   #topbar.co-caution #top-ten, #topbar.co-caution #top-link { display: none; }
-  #topbar.co-caution .mode { font-size: var(--fs-1); letter-spacing: 0; padding: 0 var(--sp-1); }
+  #topbar.co-caution .mode { font-size: var(--fs-1); letter-spacing: 0; padding: 0 2px; }
+  #topbar.co-caution .grow { display: none; }
+  #topbar.co-caution #btn-theme { margin-left: auto; }
+  #topbar.co-caution #chuyen-trang { margin: 0 -2px; }        /* khung nhìn thấy đã cách mép chỗ bấm 5 px */
 }
 .lop-list label, #xe-kieu label, #non-kieu label, #qd-che-do { white-space: nowrap; }
 .lop-list .lay-ten { white-space: normal; min-width: 0; }     /* tên lớp dài xuống dòng, không đẩy nút bánh răng ra ngoài */

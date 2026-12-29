@@ -16,13 +16,16 @@
 
   <!-- ===== Thanh trên ===== -->
   <header id="topbar">
-    <button type="button" id="btn-drawer" class="ic-btn" title="Bật / tắt ngăn kéo (phím D)"
-      aria-label="Bật / tắt ngăn kéo"><svg class="ic" aria-hidden="true"><use href="#i-menu"></use></svg></button>
+    <button type="button" id="btn-drawer" class="ic-btn" title="Chuyển menu sang trái"
+      aria-label="Chuyển menu sang trái"><svg class="ic" aria-hidden="true"><use href="#i-arrow-head"></use></svg></button>
     <b id="top-ten">AGV Map</b>
+    <a id="chuyen-trang" href="#" target="agv-live" data-toi="agv-map" data-cong="8083" title="Mở AGV Live ở tab riêng, đang mở thì chuyển sang. Không gửi gì tới xe."
+      aria-label="AGV Live"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chuyen"></use></svg><span>AGV Live</span></a>
     <span id="top-ver" class="mut small" title="Phiên bản đồ án">v{{ ver }}</span>
     <span id="top-map" class="mut small" title="Bản đồ đang xem">· —</span>
     <span id="top-mode" class="mode">—</span>
     <span id="top-caution" class="mode m-caution" role="status" hidden>CAUTION (sát vật cản)</span>
+    <span id="top-pin" class="pin-hang">1S = – · 3S = –</span>
     <span class="grow"></span>
     <button type="button" id="btn-theme" class="ic-btn" title="Giao diện Sáng / Tối"
       aria-label="Đổi giao diện Sáng / Tối"><svg class="ic" aria-hidden="true"><use href="#i-sun"></use></svg></button>
@@ -49,6 +52,7 @@
 
   <!-- ===== Bản đồ toàn màn hình + ngăn kéo ===== -->
   <div id="main-row">
+    <div id="pin-dai" role="alert" hidden></div>
     <div id="canvas-wrap">
       <canvas id="map-canvas"></canvas>
       <!-- xác nhận đích (ctl.js): nổi trên bản đồ để vẫn thấy ô vừa đánh dấu, cả trên màn hẹp -->
@@ -93,8 +97,6 @@
         <button type="button" class="rail-btn" data-panel="sim" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-play"></use></svg><span>Mô phỏng</span></button>
       </div>
       <div class="drawer-clip"><div class="drawer-inner">
-        <div class="drawer-head"><button type="button" id="drawer-close" class="drawer-close ic-btn"
-          title="Đóng (Esc)" aria-label="Đóng ngăn kéo"><svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
 
         <!-- Bản đồ -->
         <div class="panel" data-panel="map" hidden>
@@ -129,7 +131,7 @@
               title="Kéo đỉnh / cạnh tường và diện tích chạy. Nhấp đúp lên cạnh tường: thêm đỉnh; lên cạnh diện tích chạy: khoét một ô 250 mm. Chuột phải vào đỉnh tường: xoá đỉnh; vào đỉnh diện tích chạy: bỏ bậc. Đỉnh tường bám lưới ô, đỉnh / cạnh tường, vật cản, tag, mốc trong 12 px. Ctrl+Z hoàn tác, Ctrl+Y làm lại.">Kéo đỉnh/cạnh; nhấp đúp thêm đỉnh; Ctrl+Z hoàn tác</p>
             <p id="tk-lock" class="err small" hidden>Xe đang chạy</p>
             <ul id="tk-loi" class="loi-list" data-so="1" hidden></ul>
-            <p id="tk-toa" class="mut small giu-cho" data-so="1"></p>
+            <p id="tk-toa" class="mut small mot-dong" data-so="1" hidden></p>
             <div class="btns" id="tk-dinh-row" hidden
               title="Toạ độ đỉnh diện tích chạy đang chọn (bấm vào đỉnh trên bản đồ để chọn). Số được bám về lưới ô 250 mm.">
               <label class="row">x <input id="tk-dx" type="number" min="-9000" max="9000" step="250"><span class="u">mm</span></label>
@@ -149,14 +151,14 @@
               </div>
               <div id="tkb-hop" class="scroll" data-cuon-ngang="1"></div>
             </div>
-            <p id="tk-nhap" class="mut small giu-cho" data-so="1"></p>
+            <p id="tk-nhap" class="mut small mot-dong" data-so="1" hidden></p>
             <div class="btns" id="tk-nhap-btns" hidden>
               <button type="button" id="tk-khoi"
                 title="Mở lại bản nháp tường / diện tích chạy mà trình duyệt đã tự lưu cho bản đồ này.">Khôi phục bản nháp</button>
               <button type="button" id="tk-xoanhap" class="danger"
                 title="Xoá bản nháp đã tự lưu của bản đồ này. Bản đã lưu trên máy chủ không đổi.">Bỏ bản nháp</button>
             </div>
-            <p id="tk-phong" class="mut small giu-cho" data-so="1"></p>
+            <p id="tk-phong" class="mut small mot-dong" data-so="1">Mã –</p>
             <p id="tk-dung" class="mut small"></p>
           </div>
         </div>
@@ -169,7 +171,7 @@
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
               <p>Độ dày nét theo mm THẬT trên sàn (hình vẽ là vật thật trong phòng).</p>
               <p><b>Di chuyển bản đồ: giữ CHUỘT PHẢI</b> (hoặc chuột giữa) rồi kéo – làm được ở mọi lúc, kể cả khi đang bật công cụ vẽ. Lăn chuột = zoom quanh con trỏ. Trên điện thoại: 1 ngón kéo chỗ trống = di chuyển, 2 ngón = zoom.</p>
-              <p><b>Chuột mặc định</b> (không công cụ nào bật): bấm vào hình = chọn, kéo hình = di chuyển hình. Kéo <b>chuột trái</b> ở chỗ trống <b>không làm gì</b>. Ngăn bên phải đang mở: bấm / chạm vào bản đồ là <b>đóng ngăn</b> (trừ khi đang vẽ, chọn ô, thêm mốc, chỉnh sửa). <kbd>Ctrl</kbd>+<kbd>Z</kbd> hoàn tác, <kbd>Delete</kbd> xoá hình đang chọn.</p>
+              <p><b>Chuột mặc định</b> (không công cụ nào bật): bấm vào hình = chọn, kéo hình = di chuyển hình. Kéo <b>chuột trái</b> ở chỗ trống <b>không làm gì</b>. Ngăn menu đang mở: bấm / chạm vào bản đồ là <b>đóng ngăn</b> (trừ khi đang vẽ, chọn ô, thêm mốc, chỉnh sửa). <kbd>Ctrl</kbd>+<kbd>Z</kbd> hoàn tác, <kbd>Delete</kbd> xoá hình đang chọn.</p>
               <p><b>Đa giác</b>: bấm từng điểm. Đoạn mới <b>cắt</b> một đoạn cũ của chính nó, hoặc bấm gần điểm đầu (≤ 10 px) → <b>tự khép</b> thành đa giác kín có tô nền. <kbd>Enter</kbd> hoặc nhấp đúp = kết thúc thành đường gấp khúc <b>hở</b>.</p>
             </details>
             <div class="btns">
@@ -228,7 +230,7 @@
           <!-- Điểm tin cậy tag + đề xuất vị trí (2026-12-20, tintag.js). CHỈ ĐỌC cho tới khi bấm "Áp dụng". -->
           <div class="group" id="tin-nhom">
             <h3>Tin cậy &amp; đề xuất</h3>
-            <p id="tin-nguon" class="mut small giu-cho" data-so="1"></p>
+            <p id="tin-nguon" class="mut small mot-dong" data-so="1">Nguồn: –</p>
             <p class="small" data-so="1">Tô trên bản đồ: <b class="tin-o tin-dat">đạt</b> ·
               <b class="tin-o tin-chua">chưa rõ</b> · <b class="tin-o tin-doi">nghi dời</b> ·
               <b class="tin-o tin-moi">mới</b></p>
@@ -255,7 +257,6 @@
                 title="Ghi các dòng đã tick vào apriltag.yaml (bấm hai lần để xác nhận)">Áp dụng các dòng đã chọn</button>
               <button type="button" id="tin-tai" title="Đọc lại trạng thái tin cậy">Tải lại</button>
             </div>
-            <p id="tin-msg" class="mut small giu-cho"></p>
           </div>
           <div class="group" id="tag-form" hidden>
             <h3 id="tag-form-ten">Thêm tag</h3>
@@ -264,7 +265,7 @@
             <label class="row">Tường <select id="tag-tuong" title="Tường dán tag"><option value="+x">+x</option>
               <option value="-x">-x</option><option value="+y">+y</option><option value="-y">-y</option></select></label>
             <div class="btns"><button type="button" id="tag-pick" aria-pressed="false"
-              title="Bật rồi đưa chuột lên bản đồ: ô vuông cỡ tag tự bám tường gần nhất; bấm để thả, Esc để huỷ">Chọn trên bản đồ</button></div>
+              title="Bật rồi đưa chuột lên bản đồ: thanh tag tự bám tường gần nhất; bấm để thả, Esc để huỷ">Chọn trên bản đồ</button></div>
             <label class="row" title="Tâm tag, đo dọc theo tường: tường ±x là y, tường ±y là x. Tự kẹp trong chiều dài tường">Dọc tường
               <input id="tag-doc" type="number" step="1" autocomplete="off"><span class="u">mm</span></label>
             <label class="row" title="Sàn -> tâm ô đen viền ngoài">z <input id="tag-z" type="number" min="0" step="1" autocomplete="off"><span class="u">mm</span></label>
@@ -300,12 +301,12 @@
                     title="Dùng đúng công cụ Đa giác của thẻ Vật cản: bấm từng đỉnh quanh xe trên bản đồ; bấm gần đỉnh đầu (hoặc Enter / nhấp đúp) để xong. Sau đó kéo đỉnh để sửa, chuột phải lên đỉnh để xoá, nhấp đúp lên cạnh để thêm đỉnh. Gốc = tâm xe, +x = hướng mũi.">Vẽ trên bản đồ</button>
                   <button type="button" id="xe-md" title="Trả đa giác về 4 đỉnh mặc định">Về mặc định</button>
                 </div>
-                <span id="xe-dg-msg" class="mut small mot-dong giu-cho" data-so="1"></span>
+                <span id="xe-dg-msg" class="mut small mot-dong" data-so="1">–</span>
               </div>
             </div>
             <div class="xe-hang">
-              <label class="row" title="Hướng camera theo extrinsic (FOV ngang); hai tia biên kéo tới tường phòng, không phải tầm gửi được POSE (≈ 1,1 m). Cần bật Xe."><input type="checkbox" id="show-cone" checked> Nón cam</label>
-              <button type="button" class="ic-btn" id="non-gear" title="Thuộc tính nón camera" aria-label="Thuộc tính nón camera"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-gear"></use></svg></button>
+              <label class="row" title="Hướng camera theo extrinsic (FOV ngang); hai tia biên kéo tới tường phòng, không phải tầm gửi được POSE (≈ 1,1 m). Cần bật Xe. Tắt thì ẩn cả hình quạt ra khỏi biên; nút Ra khỏi biên không đổi."><input type="checkbox" id="show-cone" checked> Nón xe</label>
+              <button type="button" class="ic-btn" id="non-gear" title="Thuộc tính nón xe" aria-label="Thuộc tính nón xe"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-gear"></use></svg></button>
             </div>
             <div id="non-kieu" hidden>
               <div class="lt-hang">
@@ -320,6 +321,23 @@
                 <label title="Độ trong suốt của nền (%)">α<input type="number" id="non-pose-alpha" min="0" max="100" step="5"></label>
                 <label>nét viền<select id="non-pose-net"><option value="lien">liền</option><option value="dut">đứt</option><option value="cham">chấm</option></select></label>
               </div>
+              <div class="lt-hang">
+                <label title="Màu đậm: các hướng đi thẳng là ra khỏi vùng sát biên. Chỉ hiện khi xe ở vùng đó. Bỏ tick chỉ ẩn hình."><input type="checkbox" id="non-dam-hien" checked> Quạt thoát được</label>
+                <label>màu<input type="color" id="non-dam-mau"></label>
+                <label title="Độ trong suốt của nền (%)">α<input type="number" id="non-dam-alpha" min="0" max="100" step="5"></label>
+                <label>nét viền<select id="non-dam-net"><option value="khong">không</option><option value="lien">liền</option><option value="dut">đứt</option><option value="cham">chấm</option></select></label>
+              </div>
+              <div class="lt-hang">
+                <label title="Màu nhạt: các hướng đi được mà không phạm luật khoảng cách, chưa chắc đã ra. Bỏ tick chỉ ẩn hình."><input type="checkbox" id="non-nhat-hien" checked> Quạt không phạm luật</label>
+                <label>màu<input type="color" id="non-nhat-mau"></label>
+                <label title="Độ trong suốt của nền (%)">α<input type="number" id="non-nhat-alpha" min="0" max="100" step="5"></label>
+                <label>nét viền<select id="non-nhat-net"><option value="khong">không</option><option value="lien">liền</option><option value="dut">đứt</option><option value="cham">chấm</option></select></label>
+              </div>
+              <div class="lt-hang">
+                <label title="Hướng ra ngắn nhất. Xe KHÔNG tự đi theo mũi tên: xe đi theo mũi xe (vạch mảnh có gạch cuối). Bỏ tick chỉ ẩn hình."><input type="checkbox" id="non-mui-hien" checked> Mũi tên hướng thoát</label>
+                <label>màu<input type="color" id="non-mui-mau"></label>
+                <label>nét<select id="non-mui-net"><option value="lien">liền</option><option value="dut">đứt</option><option value="cham">chấm</option></select></label>
+              </div>
             </div>
             <label class="row" title="Tag mà camera đáng ra thấy được ở pose này (tái dùng localize --predict)."><input type="checkbox" id="show-predict" checked> Tag dự đoán</label>
             <label class="row" title="Vòng phạm vi xe quét tag khi dừng (tính từ tâm xe tới tâm tag trên sàn), theo ô Phạm vi quét ở thẻ Điều khiển. Cần bật Xe."><input type="checkbox" id="show-scan-r"> Phạm vi quét tag</label>
@@ -329,7 +347,7 @@
             <label title="Cỡ chữ mặc định cho nhãn ô vật cản tự động (mm bản đồ, 20…400). Ô mới tạo dùng số này; đặt riêng cho một ô bằng thanh công cụ nổi khi chọn ô đó. Trình duyệt nhớ, không nằm trong bản đồ.">cỡ chữ nhãn<input type="number" id="ob-chu-md" min="20" max="400" step="10"><span class="u">mm</span></label>
           </div>
           <div class="group">
-            <h3 title="Kéo-thả để đổi thứ tự: trên cùng = vẽ sau cùng, đè các lớp dưới. Lớp xe / tag / nón cam / đường đi luôn nằm trên tất cả.">Lớp bản đồ</h3>
+            <h3 title="Kéo-thả để đổi thứ tự: trên cùng = vẽ sau cùng, đè các lớp dưới. Lớp xe / tag / nón xe / đường đi luôn nằm trên tất cả.">Lớp bản đồ</h3>
             <ul id="layer-list" class="lop-list"></ul>
             <div id="layer-warn" class="hidden"></div>
           </div>
@@ -500,7 +518,10 @@
                 <p id="vtt-canh" class="err small mot-dong" hidden></p>
               </div>
             </div>
-            <p id="quet-st" class="small giu-cho" role="status"></p>
+            <div id="ctl-thoat" hidden>
+              <button type="button" id="ctl-thoat-nut" disabled title="Thử nghiệm: xe tự tiến thẳng ra khỏi vùng sát biên, tối đa 300 mm">Ra khỏi biên</button>
+              <p id="ctl-thoat-ly" class="ctl-chu" role="status" data-so="1"></p>
+            </div>
             <!-- CHẾ ĐỘ QUÉT (2.4.2): băng + lối ra; KHÔNG nằm trong .ctl-cot nên không bị khoá cùng -->
             <div id="quet-che-do" class="canh quet-che-do" hidden role="status">
               <span>Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét. Chỉ mục "Lộ trình dò tag" và STOP dùng được.</span>
@@ -519,7 +540,7 @@
                   <label>y (mm)<input type="number" id="ctl-py" autocomplete="off" step="any"></label>
                   <label>θ (độ)<input type="number" id="ctl-pth" autocomplete="off" min="-180" max="180" step="any"></label>
                 </div>
-                <p id="ctl-pose-thay" class="mut small giu-cho" data-so="1"></p>
+                <p id="ctl-pose-thay" class="mut small mot-dong" data-so="1">Pose này thấy: –</p>
                 <label class="row">θ nhanh <select id="ctl-pose-goc"><option value="">—</option><option value="0">0°</option>
                   <option value="90">90°</option><option value="180">180°</option><option value="-90">−90°</option></select></label>
               </div>
@@ -571,8 +592,8 @@
                 vẫn dùng được; đang PAUSE thì POSE và "Chạy mốc hiện tại" cũng còn dùng được để đi tiếp.</p>
               <p>"Xoay": tới mốc rồi quay thêm số độ này (+ = ngược chiều kim đồng hồ, −180…180; 0 = không quay). Chỉ áp dụng khi "Chạy lộ trình", không áp dụng cho "Đi ngay".</p>
             </details>
-            <p class="mut small">Bật MỐC rồi bấm ô để thêm</p>
-            <p id="ctl-ban" class="mut small mot-dong giu-cho" hidden></p>
+            <p id="ctl-moc-goi" class="mut small mot-dong">Bật MỐC rồi bấm ô để thêm</p>
+            <p id="ctl-ban" class="mut small mot-dong" data-so="1" hidden></p>
             <ul id="ctl-list"></ul>
             <div class="btns">
               <p id="ctl-khung" class="err small" hidden>Khung tuỳ chỉnh: chỉ mô phỏng</p>
@@ -582,7 +603,7 @@
               <button type="button" id="ctl-cancel" hidden>Huỷ lộ trình</button>
               <button type="button" id="ctl-clear" disabled>Xoá hết</button>
             </div>
-            <p id="ctl-td" class="small mot-dong giu-cho" data-so="1"></p>
+            <p id="ctl-td" class="small mot-dong" data-so="1">Còn lại: –</p>
             <p id="ctl-route-st" class="small"></p>
           </div>
           <!-- Lộ trình DÒ TAG (SCAN): soát + sửa điểm dò ngay tại đây, hình vẽ trên bản đồ chính (quet_sua.js) -->
@@ -612,9 +633,9 @@
           </details>
           <div class="group" id="vtt">
             <h3>Vị trí thực tế</h3>
-            <button type="button" id="ctl-pose-do" disabled aria-pressed="false" title="Điền x, y, θ thật từ lượt đo thước mới nhất hôm nay (AGV Live, mục Đo thực tế); bấm lại để xác nhận">Từ lượt đo cuối</button>
-            <p id="ctl-pose-do-chu" class="ctl-pose-chu dat" data-so="1" hidden></p>
-            <p class="mut small">Đo thước và sai số: <a id="vtt-lien" href="#" target="_blank" rel="noopener" title="AGV Live, mục Hiệu chỉnh, Đo thực tế">AGV Live, Đo thực tế</a>.</p>
+            <button type="button" id="ctl-pose-do" disabled aria-pressed="false" title="Điền x, y, θ thật từ lượt đo thước mới nhất hôm nay (AGV Live, mục Đo xe bằng thước); bấm lại để xác nhận">Từ lượt đo cuối</button>
+            <p id="ctl-pose-do-chu" class="ctl-pose-chu d3" data-so="1" hidden></p>
+            <p class="mut small">Đo thước, sai số: <a id="vtt-lien" href="#" target="_blank" rel="noopener" title="AGV Live, thẻ Hiệu chỉnh, mục 3 Đo xe bằng thước">AGV Live, Đo xe bằng thước</a>.</p>
           </div>
         </div>
 
@@ -661,13 +682,17 @@
     <span class="sep"></span>
     <span id="live-mode">—</span>
     <span id="live-pose">pose —</span>
-    <span id="live-batt">—</span>
+    <span id="live-batt" class="pin-hang">1S = – · 3S = –</span>
     <span id="live-tof">ToF —</span>
     <span id="live-age">—</span>
     <span id="live-clients">—</span>
     <span id="live-tags">—</span>
     <span id="view-zoom">—</span>
   </div>
+</div>
+<div id="noi-bao" role="status">
+  <div id="tin-msg"></div>
+  <div id="quet-st"></div>
 </div>
 <!-- phủ toàn trang trong lúc ghi bảng tag và chờ agv-loc / Agvtag nạp lại (tags.js) -->
 <div id="tk-busy" role="alert" hidden><div class="spin"></div><p>Đang cập nhật map…</p></div>
@@ -677,6 +702,9 @@ const SIM_MODE = {{ 'true' if sim else 'false' }};
 const O_TOI_DA = {{ o_toi_da }};        // MAX_GRID của firmware (config.h)
 </script>
 <script src="/static_chung/tip.js"></script>
+<script src="/static_chung/noi_bao.js"></script>
+<script src="/static_chung/chuyen_trang.js"></script>
+<script src="/static_chung/pin.js"></script>
 <script src="/static/icons.js"></script>
 <script src="/static/viewmath.js"></script>
 <script src="/static/theme.js"></script>
@@ -689,6 +717,7 @@ const O_TOI_DA = {{ o_toi_da }};        // MAX_GRID của firmware (config.h)
 <script src="/static/live.js"></script>
 <script src="/static/ui.js"></script>
 <script src="/static/ctl.js"></script>
+<script src="/static/thoat_bien.js"></script>
 <script src="/static/dung_bao.js"></script>
 <script src="/static/quet_sua.js"></script>
 <script src="/static/quet.js"></script>

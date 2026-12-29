@@ -765,8 +765,9 @@ class TestCalibJsFakeDom(unittest.TestCase):
             self.assertEqual(st["pannable"], z > 1)                     # .pannable (chặn cuộn) chỉ khi > 1×
             t = R["touch%s" % z][2]                                     # CẢM ỨNG: chỉ kéo khi > 1×
             self.assertEqual(t["moved"], z > 1, z)
-        self.assertIn("điểm 6", R["tag6"][1]["sel"])
-        self.assertTrue(R["tag6"][1]["car"][0].startswith("Điểm 6"))
+        self.assertEqual(R["tag6"][1]["sel"], "– Tag 6")
+        self.assertEqual(R["tag6"][1]["car"], ["Tag 6"])                  # toạ độ chỉ ghi ở một chỗ: dòng hướng dẫn
+        self.assertEqual(R["init"][1]["car"], [])                       # Gợi ý chưa có chỗ đặt xe: không vẽ xe
         self.assertIn("Tag 6", R["tag6"][1]["info"])
         self.assertEqual(ev("__calls"), ["/api/calib/plan", "/api/place/marks"])   # trang KHÔNG gọi endpoint phiên nào
 
@@ -776,8 +777,8 @@ class TestMapHtml(unittest.TestCase):
         html = _read("templates", "index.html")
         i_main_end, i_map = html.index("</main>"), html.index('id="calmap"')
         self.assertLess(html.index('id="calib"'), i_main_end)
-        i_vis, i_right = html.index('id="cal-vis"'), html.index('id="right"')
-        self.assertLess(i_vis, i_map)                                  # ngay sau bảng "Camera thấy tag nào"
+        i_vis, i_right = html.index('id="do-thay"'), html.index('id="right"')
+        self.assertLess(i_vis, i_map)                                  # sơ đồ sau dòng "Thấy: …"
         self.assertLess(i_right, i_vis)                                # 1.8.2: mục gập trong cột phải
         self.assertLess(i_map, i_main_end)
         self.assertEqual(html.count('id="cal-map"'), 1)

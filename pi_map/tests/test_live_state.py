@@ -190,6 +190,14 @@ class TestSuKien(Base):
             self.feed(*cmd)
         self.assertTrue(all(e["bad"] for e in self.st.snapshot()["events"]))
 
+    def test_cau_bao_pin(self):
+        for ma, mv, chu in (("LOWBAT", 3390, "1S yếu"), ("BATT_CRIT", 3201, "PIN 1S CẠN"),
+                            ("BAT3S_LOW", 10403, "3S yếu"), ("BAT3S_CRIT", 9103, "PIN 3S CẠN")):
+            for so, mong in (((mv,), f"{chu} ({mv} mV)"), ((), chu), (("",), chu)):
+                with self.subTest(ma=ma, so=so):
+                    self.feed("EVT", 1, ma, *so)
+                    self.assertEqual(self.st.snapshot()["events"][0]["text"], mong)
+
     def test_csv_end_abort_la_do(self):
         self.feed("CSV", "END", "NAV", "ABORT")
         self.assertTrue(self.st.snapshot()["events"][0]["bad"])

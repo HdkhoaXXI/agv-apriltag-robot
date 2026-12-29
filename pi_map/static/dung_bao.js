@@ -9,12 +9,15 @@ const DB_BOOT_S = 5.0;
 const DB_PIN = "ngắt công tắc pin";
 const DB_VI = {                  // lý do $EVT,PAUSE -> [vì sao dừng, việc cần làm trước khi chạy tiếp]
     USER: ["đã PAUSE trước đó", ""], BUMP: ["chạm cản", "Gỡ khỏi vật rồi chạy tiếp."],
-    TOF: ["ToF thấy vật cản", "Dọn vật rồi chạy tiếp."], BATT: ["pin kiệt", "Sạc pin trước khi chạy."],
-    BAT3S: ["pin 3S kiệt", "Sạc pin trước khi chạy."], NOFIX: ["thiếu POSE định vị", ""],
+    TOF: ["ToF thấy vật cản", "Dọn vật rồi chạy tiếp."], BATT: ["pin cạn", "Sạc pin trước khi chạy."],
+    BAT3S: ["pin 3S cạn", "Sạc pin trước khi chạy."], NOFIX: ["thiếu POSE định vị", ""],
     LINK: ["mất liên lạc với Pi", ""], BOUNDS: ["ra ngoài biên", "Đưa xe vào trong."],
     TIMEOUT: ["quá thời gian", ""], TURN: ["chỗ quá hẹp để quay", "Dời xe ra."],
     POSE_JUMP: ["định vị nhảy xa", ""], STALL_L: ["bánh trái bị kẹt", "Gỡ kẹt rồi chạy tiếp."],
-    STALL_R: ["bánh phải bị kẹt", "Gỡ kẹt rồi chạy tiếp."]
+    STALL_R: ["bánh phải bị kẹt", "Gỡ kẹt rồi chạy tiếp."],
+    EXIT_LAW: ["tới quá gần biên", ""],
+    EXIT_DIST: ["đi quá 300 mm", ""],
+    EXIT_YAW: ["lệch hướng", ""]
 };
 const DB_TU_CHOI = {             // máy chủ / web từ chối: lệnh CHƯA tới xe
     CAM_IP: "máy này bị chặn", TAT: "điều khiển đang tắt", CAN_JSON: "yêu cầu sai dạng",

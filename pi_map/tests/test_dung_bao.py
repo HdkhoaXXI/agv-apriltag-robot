@@ -16,7 +16,8 @@ import test_esp_ctl as tec
 
 YEN = {"mode": "IDLE", "age_s": .1, "why": "", "lan": False, "boot_s": None, "link": True, "can_pose": False,
        "lt_chay": False, "scan_nghi": False, "huy_ne": False}
-LY_DO = ("USER", "BUMP", "TOF", "BATT", "BAT3S", "NOFIX", "LINK", "BOUNDS", "TIMEOUT", "TURN", "POSE_JUMP", "STALL_L", "STALL_R")
+LY_DO = ("USER", "BUMP", "TOF", "BATT", "BAT3S", "NOFIX", "LINK", "BOUNDS", "TIMEOUT", "TURN", "POSE_JUMP", "STALL_L", "STALL_R",
+         "EXIT_LAW", "EXIT_DIST", "EXIT_YAW")
 
 
 def xe(**k):
@@ -39,6 +40,8 @@ BANG += [
     ("BUMP, chưa có POSE mới", nak("STATE"), xe(mode="PAUSE", why="BUMP", can_pose=True), "STATE_PAUSE", "xanh",
      "vì chạm cản (BUMP) – không cần bấm lại. Đặt lại POSE để chạy tiếp."),
     ("ToF đang đếm Tự né", nak("STATE"), xe(mode="PAUSE", why="TOF", huy_ne=True), "STATE_PAUSE", "xanh", "Đã huỷ Tự né"),
+    ("PAUSE vì pin 1S", nak("STATE"), xe(mode="PAUSE", why="BATT"), "STATE_PAUSE", "xanh", "pin cạn"),
+    ("PAUSE vì pin 3S", nak("STATE"), xe(mode="PAUSE", why="BAT3S"), "STATE_PAUSE", "xanh", "pin 3S cạn"),
     ("PAUSE lý do lạ", nak("STATE"), xe(mode="PAUSE", why="XYZ"), "STATE_PAUSE", "xanh", "(XYZ)"),
     ("IDLE", nak("STATE"), xe(), "STATE_YEN", "xanh", "đứng yên (IDLE)"),
     ("DONE", nak("STATE"), xe(mode="DONE"), "STATE_YEN", "xanh", "đứng yên (DONE)"),

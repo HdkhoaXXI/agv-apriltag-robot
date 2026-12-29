@@ -229,7 +229,7 @@ Mất `esp.sock` (agv-link dừng / ESP mất link): **tự nối lại mỗi 2 
 | `$CSV,NAV,t_ms,x,y,th_độ,pha,node,đích_x,đích_y,pwmL,pwmR` (10 Hz khi RUN) | **đích node hiện tại (mm)** + pha | dấu + vàng và đoạn nối xe → đích |
 | `$CSV,META,NAV,…,<đích_x>/<đích_y>,B_mm` (1 lần / lượt) | **đích CUỐI của GOTO (mm)** | cờ đích cuối |
 | `$CSV,END,NAV,OK\|ABORT` | kết thúc lượt | sự kiện |
-| `$PWR,t_ms,bat1s_mV,cur_mA,pow_mW,bat3s_mV` (1 Hz) | áp pin **1S của Pi** (mV) + dòng / công suất / áp **pin 3S của motor** (INA219; trường 5 thêm 2026-11-24, firmware bản 5.22 – khung 4 trường cũ vẫn đọc được). **Trường rỗng = KHÔNG có số đo, không phải pin kiệt** | thanh trạng thái (đỏ khi pin 1S ≤ 3500 mV; pin 3S hiện thêm dạng `3S x,xx V`) |
+| `$PWR,t_ms,bat1s_mV,cur_mA,pow_mW,bat3s_mV` (1 Hz) | áp pin **1S của Pi** (mV) + dòng / công suất / áp **pin 3S của motor** (INA219; trường 5 thêm 2026-11-24, firmware bản 5.22 – khung 4 trường cũ vẫn đọc được). **Trường rỗng = KHÔNG có số đo, không phải pin cạn** | thanh trạng thái (đỏ khi pin 1S ≤ 3500 mV; pin 3S hiện thêm dạng `3S x,xx V`) |
 | `$BOOT`, `$ACK`, `$NAK`, `$LOG` | – | sự kiện (NAK màu đỏ), xoá trạng thái cũ khi ESP khởi động lại |
 
 ### CHƯA vẽ được vì khung tự phát không có dữ liệu
@@ -257,7 +257,11 @@ PAUSE bị NAK khi lộ trình còn chạy (khe ngay sau DONE ở mốc) → `_p
 
 **Nón của pose đang nhập** (2.8.0, `vitri.js` + `drawNonPose`): điền / sửa x, y, θ của POSE thì vẽ nón (cùng `drawCamCone`) + khung xe mờ
 tại đó, tắt cùng luật với ô vừa chọn. "Tag dự đoán" bật thì hỏi `/api/live/thay` (trễ 150 ms, cùng `localize.predict`), tô tag và ghi
-"Pose này thấy N tag". Kiểu hai nón: bánh răng của "Nón cam" (`NON` trong `live.js`, trình duyệt nhớ). Không gửi gì tới xe.
+"Pose này thấy N tag". Kiểu hai nón: bánh răng của "Nón xe" (`NON` trong `live.js`, trình duyệt nhớ). Không gửi gì tới xe.
+
+**Hình "Ra khỏi biên"** (thử nghiệm, `thoat_bien.js`): cùng menu bánh răng "Nón xe" có thêm Quạt thoát được (đậm), Quạt không phạm luật (nhạt)
+(màu, α, nét viền) và Mũi tên hướng thoát (màu, nét). Vạch mảnh có gạch ở cuối = đường xe SẼ đi: theo mũi xe, dài đúng quãng dự kiến; đi cùng ô
+"Nón xe". Tắt "Nón xe" hay bỏ tick chỉ ẩn hình; trong lúc hộp xác nhận mở thì quạt đậm, mũi tên và vạch vẫn vẽ. Khoá lưu vẫn là `non-cam` (tên cũ).
 
 > **Extrinsic đang dùng:** x_m **0,143** · y 0 · z **0,255 m** · roll **+0,7°** · pitch **−14,8°** · yaw 0° (nguồn: chốt 03/12/2026, TB 3 mẫu tâm tag ID5/ID4/ID3, tagview; x_m theo thước 143 mm). Lịch sử – trước 03/12: x_m 0,096 · y 0 · z 0,285 m · roll −1,1° · pitch −11,1° · yaw 0°. Hai hạn chế:
 > - bộ tham số chốt từ 3 mẫu, KHÔNG phải quy trình Ghi mẫu 30 khung/mẫu;
@@ -280,7 +284,7 @@ tại đó, tắt cùng luật với ô vừa chọn. "Tag dự đoán" bật th
 
 ### Nút trên trang
 
-Thẻ **Hiển thị** của ngăn kéo: Lưới · Tag · Xe · Nón cam · Tag dự đoán · Phạm vi quét tag · **Vùng định vị được**
+Thẻ **Hiển thị** của ngăn kéo: Lưới · Tag · Xe · Nón xe · Tag dự đoán · Phạm vi quét tag · **Vùng định vị được**
 · Đường đi · POSE_FIX (bật/tắt) · **Vệt N s** (0–300, mặc định 20) · **Xoá vệt**.
 Thẻ **Sự kiện**: 10 sự kiện gần nhất.
 Vệt **ngắt đoạn** (không nối) khi `$EVT,POSE_FIX,…,SET` hoặc hai `$ODO` liên tiếp cách quá 300 mm.
@@ -299,10 +303,10 @@ không đổi bộ lập đường. Đọc không được cấu hình (`loi` kh
 
 ## Bố cục trang (từ 2026-11-22)
 
-Theo phong cách web hiệu chuẩn (`~/calibration_codes`): **ngăn kéo bên phải**, thẻ dọc trên mép ngăn
+Theo phong cách web hiệu chuẩn (`~/calibration_codes`): **ngăn kéo bên phải** (đổi sang trái được), thẻ dọc trên mép ngăn
 kéo, các nhóm dạng thẻ có tiêu đề, cùng bảng màu (`--bg / --card / --acc / --ok / --bad / --warn`).
 
-- **Thanh trên**: nút `☰` bật / tắt ngăn kéo (hoặc phím `D`) · tên bản đồ đang dùng · **chế độ xe**
+- **Thanh trên**: nút `<` / `>` chuyển ngăn kéo sang trái / phải (chỉ đổi chỗ, giữ nguyên thẻ đang mở và việc đang làm dở) · tên bản đồ đang dùng · **chế độ xe**
   (IDLE / READY / RUN / PAUSE / DONE / FAULT) chữ to có màu · nút **giao diện Sáng / Tối** · viên
   trạng thái liên kết.
 - **Bản đồ chiếm toàn màn hình.** Góc **trên–trái** (dưới thanh trên): `+` · `−` · `H` (vừa cả phòng) ·
@@ -310,10 +314,12 @@ kéo, các nhóm dạng thẻ có tiêu đề, cùng bảng màu (`--bg / --card
   xe") · **Theo xe** (chú thích "Theo dõi xe"; bám xe khi chạy, để quay video). `⌖` **không** đụng cờ "Theo xe":
   đang bám xe thì khung nhìn quay lại xe ở khung live kế. **Kéo hoặc zoom tay thì tự tắt "Theo xe".** (Trước 2026-11-22 chùm nút này ở góc phải dưới và **đè lên thẻ dọc "Điều khiển"**.)
 - **Ngăn kéo** – các thẻ: **Bản đồ** (chọn / Mới / Nhân bản / Đổi tên / Xoá) · **Vẽ** (xem mục riêng)
-  · **Hiển thị** (Lưới, Tag, Xe, Nón cam, Tag dự đoán, Đường đi, POSE_FIX, Vệt s,
+  · **Hiển thị** (Lưới, Tag, Xe, Nón xe, Tag dự đoán, Đường đi, POSE_FIX, Vệt s,
   Xoá vệt, **Lớp bản đồ**) · **Sự kiện** (10 sự kiện gần nhất – bảng nổi đè lên bản đồ đã bỏ) ·
   **Điều khiển** (STOP hai trạng thái, GO, PAUSE, chọn đích, trả lời của ESP – xem mục Pha 2).
-- Trạng thái mở / đóng ngăn kéo, thẻ đang mở và nút "Theo xe" nhớ bằng `localStorage`
+- **Đóng ngăn kéo**: bấm bản đồ, bấm lại thẻ đang mở, hoặc `Esc`; phím `D` mở / đóng. Ngăn ở bên trái thì cụm nút khung nhìn
+  sang góc trên–phải.
+- Trạng thái mở / đóng ngăn kéo, bên trái / phải, thẻ đang mở và nút "Theo xe" nhớ bằng `localStorage`
   (khoá `agvmap.ui.*`, **mọi truy cập bọc `try/catch`** – chế độ riêng tư làm localStorage ném lỗi).
 - Mỗi tuỳ chọn trong thẻ **Hiển thị** có một dòng chú thích chữ nhỏ, mờ, nghiêng (`.hint`).
 - Thanh trạng thái dưới giữ nguyên (thêm mức zoom). Màn hình hẹp (< 900 px): ngăn kéo phủ lên bản đồ.
@@ -403,7 +409,7 @@ bị = CSS × `devicePixelRatio`) chỉ được đặt trong `resize()` của `
 | Chuột trái ở chỗ trống | **không làm gì** (trước đây di chuyển bản đồ) |
 | 1 ngón ở chỗ trống (cảm ứng) | di chuyển bản đồ |
 | 2 ngón (cảm ứng) | zoom quanh điểm giữa 2 ngón |
-| **Bấm trái / chạm khi ngăn bên phải đang mở** (2.7.0) | **chỉ đóng ngăn**, không chọn hình; đi quá 6 px thì là kéo như trên |
+| **Bấm trái / chạm khi ngăn kéo đang mở** (2.7.0) | **chỉ đóng ngăn**, không chọn hình; đi quá 6 px thì là kéo như trên |
 
 **Không đóng ngăn** khi đang bật chế độ dùng cú bấm trên bản đồ: vẽ vật cản, Chỉnh sửa map, hình xe, MỐC, POSE "Từ map", đặt tag,
 mục "Lộ trình dò tag" đang mở. Danh sách nằm ở `banDoBan()` (`map.js`): thêm chế độ mới thì khai ở đó.
@@ -443,7 +449,7 @@ Mỗi bản đồ có nhiều lớp. Bốn lớp (thứ tự mặc định TRÊN
 | `dien_tich_chay` | **Diện tích chạy** | vùng xe được phép chạy **+ lưới ô 250 mm** | x −1510…1355, y −1000…1200 mm (**đúng giới hạn firmware**) |
 | `dien_tich_that` | **Diện tích thật** | **tường phòng thực tế** | x −1522…1355, y −1577…1208 mm |
 
-- `layers[0]` nằm **TRÊN CÙNG** nên được **vẽ SAU CÙNG** (đè các lớp dưới). Lớp **xe / tag / nón cam /
+- `layers[0]` nằm **TRÊN CÙNG** nên được **vẽ SAU CÙNG** (đè các lớp dưới). Lớp **xe / tag / nón xe /
   đường đi KHÔNG** nằm trong danh sách này – chúng **luôn vẽ trên tất cả**.
 - Thẻ **Hiển thị** → nhóm **"Lớp bản đồ"** (ngay dưới "Lớp vẽ"): danh sách **kéo-thả** để đổi thứ tự,
   mỗi lớp có **ô bật/tắt** và (lớp diện tích) nút `⚙` mở **màu nền · màu khung · kiểu nét
@@ -481,7 +487,7 @@ Ba công cụ: **╱ Đoạn thẳng** · **□ Hình vuông** · **⬠ Đa giá
 `Esc` = tắt** và chuột trở về mặc định (trước 2026-11-22 bật công cụ xong **bị kẹt**, không có đường
 trả chuột về). Trong lúc dùng công cụ vẫn **di chuyển bản đồ bằng chuột phải / chuột giữa**;
 `Shift` chỉ còn nghĩa "vuông đúng" của công cụ Hình vuông.
-Từ 1.6.1, **sang thẻ khác hoặc đóng khung bên phải cũng tắt công cụ**; hình đang vẽ dở bị bỏ, không lưu. Màn hẹp
+Từ 1.6.1, **sang thẻ khác hoặc đóng ngăn kéo cũng tắt công cụ**; hình đang vẽ dở bị bỏ, không lưu. Màn hẹp
 (≤ 900 px): đóng khung để vẽ sẽ tắt công cụ, chỉ vẽ được trên phần bản đồ khung không che.
 
 - **Hình vuông**: kéo ra hình chữ nhật; **giữ `Shift` = vuông đúng** (`geomSquare`).
@@ -819,7 +825,7 @@ Không có `py_mini_racer`: `test_js_dom.py` **skip hết** (phần JS coi như 
 - "Mốc" là lớp riêng trong "Lớp lộ trình" (bật/tắt, hình, màu, cỡ mm, α, nhãn chữ, mờ mốc không hoạt động – mặc định
   tắt; kéo để đổi thứ tự). Mốc ngoài diện tích chạy luôn viền đỏ.
 - Hình xe (nút ☼ cạnh ô "Xe"): tròn / chữ nhật / đa giác, hệ xe gốc = tâm trục, +x = mũi xe; màu, α. Không còn mũi tên
-  hướng: với hình tròn không thấy hướng xe trên bản đồ (bật "Nón cam" hoặc chọn hình khác). Chỉ là hình vẽ, không đổi
+  hướng: với hình tròn không thấy hướng xe trên bản đồ (bật "Nón xe" hoặc chọn hình khác). Chỉ là hình vẽ, không đổi
   lề tránh chướng ngại.
 - **Đa giác vẽ trên bản đồ (2.0.0; thay ô nhập toạ độ):** nút **"Vẽ trên bản đồ"** bật **đúng công cụ "Đa giác" của
   thẻ Vật cản** (`currentTool = "poly"`, `geomPolyAdd`, bám điểm đầu 10 px, Enter / nhấp đúp để xong) – chỉ khác chỗ
@@ -889,8 +895,8 @@ Không có `py_mini_racer`: `test_js_dom.py` **skip hết** (phần JS coi như 
 
 ## Đặt pose trong hàng POSE (thẻ Điều khiển; khối "Vị trí thực tế" đã gọn ở 2.3.5)
 
-- **Đo thước + bảng sai số đã chuyển sang AGV Live › Hiệu chỉnh › Đo thực tế** (cổng 8083, `pi_nav/tagview/thuc_te.py`);
-  chỗ cũ chỉ còn một dòng + liên kết `http://<host>:8083/#hc` (host lấy từ địa chỉ đang mở). Đã bỏ `/api/vitri/do`,
+- **Đo thước + bảng sai số đã chuyển sang AGV Live › Hiệu chỉnh › mục 3 "Đo xe bằng thước", mục 4 "Kiểm tra sai số"** (cổng 8083, `pi_nav/tagview/thuc_te.py`);
+  chỗ cũ chỉ còn một dòng + liên kết `http://<host>:8083/#do-thuoc` (host lấy từ địa chỉ đang mở). Đã bỏ `/api/vitri/do`,
   `/api/vitri/thong-ke.csv` và luồng thống kê nền của agv-map. Tệp CSV cũ không đổi, không xoá.
 - **Nút POSE** (25/12/2026, `static/vitri.js`). Màu = trạng thái xe (`ctlCanPose`, `ctlPoseWhy` trong `ctl.js`), không theo thao tác:
   - xanh: đang có pose. Trắng: cần đặt pose = `$STA` `loc` 0 (ESP vừa khởi động lại), `can_pose` (PAUSE vì BUMP / LIMIT / NOFIX / STALL_L / STALL_R, chưa có POSE mới; lý do ở `can_pose_vi`),

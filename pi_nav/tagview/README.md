@@ -44,6 +44,7 @@ Mở `http://<ip-tailscale-của-pi>:8083` trên Chrome. Không dùng CDN, khôn
 | Ưu tiên CPU | Tiến trình tự hạ xuống **nice +10** (`be_nice()`) để `agv-link` và `localize.py` luôn được CPU trước; chỉ hạ, không bao giờ nâng |
 | Khi không ai xem | Không có yêu cầu trong 15 s → ngừng xử lý và **ngắt** luồng camlive |
 | Camera đang tắt | Từ 2026-11-20 camlive **tự bật camera** khi có client mở `/stream.mjpg` (chờ khung đầu ≤ 8 s) → vào trang 8083 là có hình, **không cần bấm "Bật camera"**. Tất cả client rời đi 30 s → camlive tự tắt camera. tagview vẫn **không** gọi API bật / tắt; với camlive bản cũ thì hành vi như trước (phải bấm nút, trang báo `camlive HTTP 503` hoặc `camlive đóng luồng`) |
+| `apriltag.yaml` | Chỉ ghi khối `camera_extrinsic`, khi người dùng bấm "Áp dụng" / "Quay lại bộ cũ" (26/12/2026) |
 | Không gửi gì | Không mở `esp.sock`, không gửi `POSE` |
 
 ## Một màn hình (1.8.2)
@@ -121,7 +122,7 @@ Bảng phải:
 - **Vị trí CAMERA trong phòng** (tâm ống kính, KHÔNG phải tâm xe): x, y, z m, yaw / pitch / roll độ –
   dòng "tag N" tính thẳng từ 4 góc 1 tag + bảng tag (KHÔNG dùng extrinsic); dòng "pose xe + extrinsic" từ pose
   localize gộp. pitch theo quy ước yaml (âm = ngửa lên).
-- **Extrinsic suy ra** (khi nhập vị trí xe thật `x_m y_m yaw_độ`): extrinsic mà từng tag gợi ý – so nhanh với yaml.
+- Extrinsic mà từng tag gợi ý (khi nhập ô "Vẽ tag dự kiến khi xe ở"): còn trong `/api/diag` (`extr`), không còn hiện trên trang.
 - **Kiểm chứng** (cạnh dòng "Pose XE localize", từ 2026-11-22): khi đã nhập "Vị trí xe THẬT" thì hiện Δx, Δy,
   |Δ| mm, Δyaw ° và conf; **xanh** khi |Δ| ≤ 50 mm **và** |Δyaw| ≤ 3° **và** conf ≥ 0,5, **đỏ** kèm tiêu chí nào *(ngưỡng đổi 03/12/2026, gốc 30 mm / 2° – xem ghi chú đổi ngưỡng)*
   trượt. Nút `Ghi kiểm chứng` ghi 1 dòng `data/<ngày>/verify_<HHMMSS>.csv` (pose thật, pose localize, conf, tag
@@ -165,16 +166,38 @@ trước, đừng tăng gain; p99 ≥ 250 → còn bão hoà, giảm exposure; k
 ### Tự chỉnh cho AprilTag (`tu_chinh.py`, 24/12/2026)
 
 - Điều kiện: chế độ Agent tự chỉnh, không có lượt chạy, xe đứng yên theo ODO (`/api/live` của pi_map; không đọc được = từ chối),
-  thấy ≥ 1 tag. Kiểm lại mỗi giây khi đang dò; hỏng thì dừng và trả bộ cũ. Không chụp mẫu cùng lúc; ảnh Live đứng yên khi dò.
-- Dò từng control: phơi sáng (theo tỉ lệ), gain, độ sáng, tương phản, gamma, độ nét; vòng 1 bước rộng, vòng 2 bước nhỏ quanh giá trị
-  tốt nhất, vòng nào không cải thiện thì thôi. Mỗi giá trị chờ 0,5 s rồi đo bằng pipeline localize: mất tag thì bỏ sau 2 khung, chưa hơn
-  thì bỏ sau 4, hứa hẹn mới đo đủ 10; kém > 30 điểm thì không thử xa hơn cùng phía. Hết 105 s thì dừng dò, đo lại bộ tốt nhất.
-- **Trần phơi sáng** 333 (một chu kỳ khung 30 khung/s, đơn vị 100 µs); bộ cũ dài hơn mà camera vẫn ≥ 85 % nhịp thì trần = bộ cũ.
+  có tag trong tầm nhìn. Kiểm lại mỗi giây khi đang dò; hỏng thì dừng và trả bộ cũ. Không chụp mẫu cùng lúc; ảnh Live đứng yên khi dò.
+- **Bắt đầu từ mặc định** (26/12/2026): đo bộ đang nạp, rồi đưa 6 control (phơi sáng, gain, độ sáng, tương phản, gamma, độ nét) về
+  `default` đọc từ `v4l2-ctl -L`, phơi sáng ở chế độ tay. Control không có mặc định thì giữ nguyên và ghi nhật ký. Bão hoà, sắc độ, WB,
+  nhiệt màu, bù ngược sáng, tần số điện không bị đụng tới. Từ mặc định không tìm được tag thì dò từ bộ đang nạp và báo rõ.
+- **Bộ đang dùng không thấy tag** (quá tối / quá sáng, 27/12/2026): vẫn dò từ mặc định, không quay về bộ đó. Cách 2 giai đoạn mà vòng độ
+  sáng không tìm ra tag thì quét thô thêm như cách 2 vòng. Đều không thấy → "Không thấy tag ở mức sáng nào. Kiểm tra hướng xe, vật
+  che, đèn phòng.", trả bộ cũ. Tìm được thì luôn đề xuất bộ mới; margin, chiếu lại, độ rung của bộ không có tag hiện "–".
+- Hai cách dò, chọn cạnh nút (API `bat` nhận `cach`):
+  - **2 vòng** (mặc định): không thấy tag thì quét thô ≤ 5 mức phơi sáng rồi gain. Vòng 1 mỗi bước 1/8 thang (phơi sáng ×√2) tới hai đầu,
+    vòng 2 nửa bước đó quanh giá trị tốt nhất, vòng nào không cải thiện thì thôi. Mất tag bỏ sau 2 khung, chưa hơn bỏ sau 4, hứa hẹn đo
+    đủ 10; kém > 30 điểm thì không thử xa hơn cùng phía.
+  - **2 giai đoạn**: (1) vòng kín độ sáng `log2 E += 0,8 × log2(150 / Y)`, ≤ 6 bước, dừng khi Y trong 135–165; Y lấy ở vùng tag (tính cả
+    viền trắng), không thấy tag thì cả ảnh; phơi sáng chạm trần mới tăng gain, giảm thì hạ gain trước. (2) Tỉ lệ vàng trên log2(phơi
+    sáng) trong ±1 tới khi khoảng < 0,25, chênh ≤ 3 điểm thì chọn phơi ngắn; độ sáng, tương phản, gamma, độ nét mỗi phía thử một mức,
+    đo lại vẫn hơn mới đổi. Đáp ứng từng bước (k, E, gain, Y, sai số): `data/<ngày>/v4l2_vong_sang_<HHMMSS>.csv`.
+- Cuối cùng đo bộ dò được và bộ cũ **xen kẽ 2 cặp** rồi mới so. Dò tối đa 150 s, cả lượt tối đa 3 phút.
+- So trên camera **giả lập** (`tests/so_sanh_tu_chinh.py --canh 80`, hạt 101–103, 646 lượt mỗi cách; chưa đo trên camera thật):
+
+  | Cách | kém bộ tốt nhất, TB | kẹt (kém > 30 điểm) | sót hẳn một tag | phép thử TB | giây TB (dài nhất) |
+  |---|---|---|---|---|---|
+  | 2 vòng | **65** | 37 % | **3,6 %** | 48 | 47 (66) |
+  | 2 giai đoạn | 78 | **31 %** | 4,6 % | **24** | **27** (34) |
+  | bản trước (dò quanh bộ đang nạp) | 102 | 63 % | 5,3 % | 32 | 32 (40) |
+
+  2 giai đoạn nhanh và ít kẹt hơn, nhưng điểm cuối trung bình thấp hơn ở cả ba hạt, thua rõ nhất khi các tag sáng tối khác nhau và khi
+  ngược sáng. Vì vậy 2 vòng là mặc định.
+- **Trần phơi sáng** 333 (một chu kỳ khung 30 khung/s, đơn vị 100 µs); khi phải dò từ bộ đang nạp: bộ cũ dài hơn mà camera vẫn ≥ 85 % nhịp thì trần = bộ cũ.
   Không chọn / không đề xuất khi nhịp khung < 85 % bộ cũ, hoặc cùng số tag mà độ rung pose tăng quá max(1 mm, 30 %).
 - Khối **Nhật ký** ghi bộ đầu, từng lần đổi giá trị tốt nhất, tổng kết, Áp dụng / Quay lại / Dừng / lỗi. Phép thử không hơn chỉ vào CSV.
 - Điểm = 1000 × số tag thấy + margin (≤ 300) − 20 × sai số chiếu lại (px) − (rung mm + 20 × rung độ) − 5 × phần cháy / tối vượt 5 %
   − 0,3 × phần sáng TB ngoài 120–180. Mỗi mục trừ có trần nên thấy thêm một tag luôn thắng.
-- Dò xong **luôn trả bộ cũ**, hiện bảng trước / sau. **Áp dụng** = ghi, đọc lại, khớp hết mới lưu `v4l2_<ddmmyy_HHMMSS>_tu_chinh.json`
+- Dò xong **luôn trả bộ cũ**, hiện bảng Đang dùng / Mặc định / Đề xuất, có ghi chú khi giá trị ở đầu / cuối thang. **Áp dụng** = ghi, đọc lại, khớp hết mới lưu `v4l2_<ddmmyy_HHMMSS>_tu_chinh.json`
   (được tự nạp ở lần khởi động sau). **Quay lại bộ cũ** sau khi đã lưu thì lưu thêm bộ cũ thành file mới nhất.
 - CSV từng phép thử: `data/<ngày>/v4l2_tu_chinh_<HHMMSS>.csv` (cuối dòng: nhịp khung, ms từng khâu). Dịch vụ chết giữa lúc dò: lần chạy sau tự trả bộ cũ.
 
@@ -241,7 +264,47 @@ Backend (`calib_session.py`) không có logic đo / ghi file riêng: gọi `chec
 tách). Cột `diem` = số thứ tự điểm (1 điểm / tag trong bảng tag, xếp theo ID); điểm bỏ qua không có dòng (như CLI). `Agvtag sim`: ảnh tổng hợp đúng toạ độ
 nhập, file ghi vào `/tmp/agvtag_calib_sim/`.
 
-## Hiệu chuẩn extrinsic bằng mẫu "tâm tag ở ĐIỂM CHÍNH" (từ 2026-11-19)
+## Đo và hiệu chuẩn: 4 mục nhỏ + kết quả chung (26/12/2026)
+
+Mục lớn "Đo và hiệu chuẩn" ở thẻ Hiệu chỉnh (mặc định mở), hàng đầu ghi bộ đang dùng (đọc từ `apriltag.yaml`). Mỗi lúc chỉ một mục nhỏ mở; trình duyệt nhớ
+mục đang mở. Mục 1–3 lấy mẫu hiệu chuẩn (bảng dưới), mục 4 chỉ xem và ghi CSV.
+
+| Cách | Tìm được | Đo gì | Đủ khi |
+|---|---|---|---|
+| 1. Tâm camera trùng tâm tag | roll, pitch | Tag rời (ID ngoài bảng tag, cạnh, độ cao tâm) hoặc tag trong bảng, tâm tag trong ±10 px của điểm chính. Pitch lấy từ độ cao thước của camera và tag (`cam_center.pose_from_row`), không từ độ nghiêng tag | 3 mẫu |
+| 2. Camera cách tag 1 m | x | Thước: mặt kính → tag, trục bánh → tag; `x` = hiệu hai số. Khoảng cách camera tính chỉ để kiểm: lệch > 1 % thì cảnh báo cạnh tag / intrinsic, **không bù vào x** | 3 mẫu |
+| 3. Đo xe bằng thước | yaw, y, tinh chỉnh các số còn lại | Lx Ly Rx Ry, tích "Dùng để hiệu chuẩn" + 4 góc của mọi tag thấy được | 6 vị trí, 3 hướng, 1 cặp cùng chỗ (≤ 150 mm) ngược đầu |
+
+- **Ghi mẫu** = trung vị 30 khung (`check_pose.measure`); góc tag rung > 1,5 px thì từ chối. Lưu `data/<ngày>/hieu_chuan_ext.csv` (một dòng = một tag;
+  cột `hieu_chuan.COT`), xoá được từng mẫu, "Tải CSV" gộp mọi ngày. "Số lệch hiện tại" cần bật Live.
+- **Mẫu cũ:** mỗi mẫu mang dấu của intrinsic, của (bảng tag + extrinsic) và tên khung xe. Khác hiện tại thì hiện mờ, không đưa vào phép giải.
+  Trang không tự biết xe đã đổi khung: phải tự sửa ô "Khung xe". Áp dụng xong thì yaml đổi nên mẫu cũ hết hiệu lực; quay lại bộ cũ thì dùng lại được.
+- **Tường đo Ly / Ry** (`place_log.cac_tuong_y`): cạnh quay về +y của bản đồ đang dùng, cộng tường có tag quay về +y trong bảng tag (gộp khi cách nhau
+  ≤ 40 mm). Mặc định tường xa nhất. Dùng cho mọi vị trí ở mục 3; cột `tuong_y` của CSV ghi tường đã chọn.
+
+### Cách giải (`pi_nav/giai_ext.py`)
+
+Cực tiểu **sai số chiếu lại 4 góc** (px, Huber 2 px) trên mọi tag của mọi vị trí cùng lúc. Ẩn: 6 số camera, sai số đặt xe từng vị trí (±3 mm, ±0,3°), sai số
+thước của từng tag trong bảng (±5 mm mỗi trục). Ràng buộc: x, y, z quanh số đang dùng ±5 mm; cách 1 / cách 2 đủ mẫu thì vào làm ràng buộc.
+
+1. Tham số nào ± từ dữ liệu quá lớn (x, y 6 mm; z 10 mm; góc 0,5°) → giữ số cũ, ghi "chưa đủ dữ liệu".
+2. Tag lệch bảng ≥ 10 mm và ≥ 3 lần sai số → báo "nghi toạ độ tag", bỏ khỏi phép giải. Không tự sửa bảng tag.
+3. Thêm dần tham số làm hàm mục tiêu giảm nhiều nhất; chỉ đề xuất khi độ đổi ≥ 2 lần sai số và ≥ 2 mm / 0,15°.
+4. Kiểm chéo: bỏ một vị trí, giải lại, tính pose ở vị trí đó bằng đúng phép giải của localize rồi so với thước (RMS mọi vị trí).
+
+**Áp dụng** chỉ mở khi đủ điều kiện cách 3, kiểm chéo sau ≤ 30 mm và ≤ 2°, và tốt hơn bộ đang dùng (mm + 15 × độ). Lý do khoá ghi cạnh nút. Máy chủ tự giải lại
+trước khi ghi; từ chối khi xe chạy, có lộ trình, hoặc không hỏi được trạng thái xe. Ghi qua `ext_table.ghi`: chỉ các tham số được chọn, ghi chú cũ giữ nguyên (nối thêm
+ngày + nguồn), sao lưu `apriltag_web_<ngày>_<giờ>.yaml`. **Quay lại bộ cũ** trả đúng từng byte; tệp đã bị sửa sau lần áp dụng thì từ chối.
+Trang không khởi động lại dịch vụ nào, chỉ ghi lệnh cần chạy.
+
+Giới hạn: `y` và `yaw` khó tách (y sai 5 mm ≈ yaw 0,2° ở 1,4 m), nên thường chỉ một trong hai được đổi và ± của `yaw` là khi `y` giữ nguyên. Đo thước bánh sai 1 mm ≈ hướng xe sai
+0,3°. Với 6 vị trí, tag sai 20 mm theo phương vuông góc tường có thể chưa bị báo; 9 vị trí gợi ý thì báo được.
+
+API `/api/ext/*` (`ext_web.py`); test `test_giai_ext.py`, `test_hieu_chuan.py`, `test_bo_cuc_tag.TestHieuChuan`.
+
+## Mẫu "tâm tag ở ĐIỂM CHÍNH": số liệu cũ và công cụ dòng lệnh (từ 2026-11-19)
+
+> Nút Ghi mẫu trên web nay là cách 1 ở mục trên (tệp `hieu_chuan_ext.csv`). Phần dưới áp dụng cho các tệp `cam_center_*.csv` cũ và `cam_center_summary.py`.
 
 **Vì sao đổi cách:** `check_pose.py --fit` trên bộ 6 điểm chính diện ~1 m gần **suy biến** – số điều kiện Jacobian
 50–128, và hai bộ tham số lệch nhau 86 mm / 5,8° chỉ chênh 2 px rms (phân tích phiên
@@ -297,6 +360,8 @@ python3 tools/cam_center_summary.py --obs ../data/2026-11-19/pose_091951_obs.csv
 |---|---|
 | `app.py` | Flask, vòng xử lý, chế độ `--sim` |
 | `tagdiag.py` | Lõi: bọc detector, lý do loại, chiếu trục, pose camera, tâm tag ↔ điểm chính, phơi sáng, vẽ overlay |
+| `hieu_chuan.py`, `ext_web.py` | Hiệu chuẩn extrinsic 3 cách: tính và lưu mẫu; API `/api/ext/*` |
+| `static/hieuchuan.js` | Giao diện 3 cách + kết quả chung |
 | `cam_center.py` | Mẫu "tâm tag ở điểm chính": gom trung vị ≥ 30 khung (qua `check_pose.measure`), ghi / đọc `cam_center_*.csv` |
 | `../tools/cam_center_summary.py` | Tổng hợp mẫu -> đề xuất `camera_extrinsic` (CHỈ ĐỌC); `--obs` soi lại phiên đo cách cũ |
 | `calib_session.py` | Kế hoạch điểm đo (`build_plan`) + nguồn khung (`SimSource` / `StreamSource`) dùng chung với mẫu tâm tag; lõi `CalibSession` / `fit` giữ lại cho CLI `check_pose.py --fit` (trang web không gọi nữa) |
@@ -312,7 +377,7 @@ python3 tools/cam_center_summary.py --obs ../data/2026-11-19/pose_091951_obs.csv
 | `mjpeg.py` | Tách khung MJPEG (Content-Length, dự phòng SOI/EOI) + luồng đọc nền |
 | `templates/`, `static/` | Trang web (JS / CSS tự viết) |
 | `shell/66-agvtag.sh` | Lệnh tắt `Agvtag` (bản gốc; bản dùng ở `~/.bashrc.d/`) |
-| Test | `pi_nav/tests/test_tagview.py`, `test_tagview_v4l2.py`, `test_tagview_calib.py`, `test_tagview_center.py`, `test_tagview_verify.py`, `test_tagview_mapview.py` (chạy cùng `python3 -m unittest discover -s tests` trong `pi_nav/`) |
+| Test | `pi_nav/tests/test_tagview.py`, `test_tagview_v4l2.py`, `test_tagview_calib.py`, `test_tagview_center.py`, `test_tagview_verify.py`, `test_tagview_mapview.py` (chạy cùng `python3 -m unittest discover -s tests -t .` trong `pi_nav/`) |
 
 ## Bật định vị từ trang web (duyệt 2026-12-02; tự chạy khi khởi động từ 2026-12-03 – đã cài, đang chạy (sửa 03/12/2026, căn cứ `systemctl`: enabled + active))
 
@@ -342,29 +407,45 @@ Xem log: `journalctl -u agv-loc -f`.
 Nút mặt trăng / mặt trời ở góc phải hàng đầu; mặc định tối, nhớ trong trình duyệt (`agvtag.ui.theme`, tách với AGV Map).
 Ảnh camera và lớp vẽ tag không đổi màu.
 
-## "Đo thực tế" (trước là "Đặt xe theo bảng tag"): mốc lộ trình + đo thước rìa bánh (2.0.0; 2.3.0)
+## Mục 3 "Đo xe bằng thước" và mục 4 "Kiểm tra sai số" (`do_xe.py`, `/api/do/*`)
 
-- Cùng hàng nút Tag có nút mốc a, b, c… của AGV Map (tâm ô; hướng = đoạn cuối đường dự kiến từ mốc trước, mốc a tính từ
-  mốc cuối; sửa được bằng ô "hướng mũi"). Đổi lộ trình bên AGV Map thì tải lại trang.
-- Số đo Lx, Ly, Rx, Ry (mm): từ mép NGOÀI lốp trái / phải, tại điểm chạm sàn, tới tường −x và −y của bản đồ đang dùng.
+- Mục 3 mở ra là **Tự do**, "Dùng để hiệu chuẩn" tích sẵn; dòng "Nên đo tiếp: …" chỉ nhắc, không bắt đặt đúng toạ độ. Nút Tag 1…11 và mốc a, b, c… (tâm ô;
+  hướng = đoạn cuối đường dự kiến, sửa được) nằm ở mục 4, phần "Đo tại Tag, mốc", có số kỳ vọng. Chỉ có một khối ô nhập (`#pl-khoi`), trang dời nó sang mục đang
+  dùng. "Thấy: …" là dự đoán (`hieu_chinh_ext.tag_thay_duoc`), "đang thấy: …" là camera lúc này.
+- **Tường** (`place_log.cac_tuong`, một hàm cho 4 phía): Lx, Rx chọn được mọi tường −x / +x, Ly, Ry mọi tường −y / +y. Danh sách = mọi cạnh của bản đồ đang dùng
+  (cùng toạ độ là một lựa chọn) và mặt tường có tag trong bảng tag. Tường phía âm: toạ độ = tường + số đo; phía dương: tường − số đo. Có tư thế camera thì tường
+  mà thước từ hai bánh chạm tới đầu tiên lên đầu danh sách (`tuong_cham`, chỉ theo cạnh bản đồ); chưa chọn tay và chưa gõ số nào thì chọn luôn tường đó.
+- **Hướng mũi** tự điền theo camera, sửa tay thì giữ tới khi lưu xong.
+- **So với camera** (`doi_chieu`; Live, không có thì POSE localize ≤ 5 s): lệch quá `LECH_CAM_MM` 80 mm hoặc `LECH_CAM_DEG` 10° thì thử mọi tổ hợp tường, tổ hợp khớp
+  nhất hiện kèm nút "Đổi tường". Lưu khi còn lệch: máy chủ trả 409 `can_xac_nhan`, không ghi gì cho tới khi có `xac_nhan: true`. Không có camera thì lưu không hỏi.
+- **"Lưu lượt đo"** (`POST /api/do/luu`): luôn ghi lượt đo thước trước (Tag → `kiem_tag_6diem.csv`, mốc → `do_lo_trinh.csv`, Tự do →
+  `vi_tri_thuc.csv`), kể cả khi Live tắt. Tích "Dùng để hiệu chuẩn" thì ghi thêm mẫu cách 3; không ghi được thì báo lý do, giữ số trong ô để bấm
+  lại mà không sinh lượt thứ hai. Cùng vị trí, cùng số trong 30 giây = bấm đúp, chỉ một lượt.
+- Mẫu nhớ lượt đi kèm ở cột cuối `luot_do` của `hieu_chuan_ext.csv` (tệp cũ không có cột này vẫn đọc được). **"Xoá lượt cuối"** xoá lượt cuối của vị trí đang
+  chọn và mẫu của nó; xoá trong "Mẫu hiệu chuẩn đã ghi" chỉ xoá mẫu.
+- **Mục 4, "Odometry và camera so với thước"** (`GET /api/do/so`): localize so với lượt đo mới nhất. Không so khi lượt đo quá 10 phút, hoặc xe đã đi chỗ khác
+  (camera, không có thì odometry, đổi quá 30 mm / 3° so với lúc đo). "Ghi kiểm chứng" = `/api/verify/write` với `{"nguon": "thuoc"}`, không cần nhập tay vị trí.
+- `/api/place/save`, `/log`, `/delete` còn nguyên cho công cụ khác; trang không dùng nữa. Mục "Extrinsic suy ra" đã bỏ khỏi trang (trường `extr` của `/api/diag` còn).
+
+- Số đo Lx, Ly, Rx, Ry (mm): từ mép NGOÀI lốp trái / phải, tại điểm chạm sàn, tới hai tường đã chọn. CSV giữ số đo gốc;
+  hai cột cuối `phia_x`, `phia_y` = `am` / `duong`, dòng cũ không có cột đó là tường −x, −y.
   Trái / phải theo hướng mũi xe; bề rộng mép ngoài mặc định 192 mm (sửa được trên trang, không lưu).
-- Tâm thật = trung bình hai bánh; hướng thật θ = atan2(−(Lx−Rx), Ly−Ry); cảnh báo khi hai điểm đo cách nhau lệch
+- Tâm thật = trung bình hai bánh; hướng thật θ = atan2(−(xL−xR), yL−yR) từ toạ độ hai bánh; cảnh báo khi hai điểm đo cách nhau lệch
   hơn 10 mm so với bề rộng.
-- "Lưu": điểm Tag → `data/<ngày>/kiem_tag_6diem.csv`, mốc → `data/<ngày>/do_lo_trinh.csv` (header cũ giữ nguyên, thêm
+- Các tệp: điểm Tag → `data/<ngày>/kiem_tag_6diem.csv`, mốc → `data/<ngày>/do_lo_trinh.csv` (header cũ giữ nguyên, thêm
   cột sau). Kèm pose web (GET `/api/live` của pi_map), POSE / NOFIX (`pose_last.json`, mới hơn 5 s) và pose camera.
-- "Xoá dòng cuối" chỉ xoá dòng có Lx của điểm đang chọn.
-- **2.3.0 – nút "Tự do"** (cuối hàng nút): không có điểm kế hoạch; chọn hướng mũi (0 / 90 / 180 / −90), nhập Lx, Ly, Rx, Ry
+- **Tự do**: không có điểm kế hoạch; chọn hướng mũi (0 / 90 / 180 / −90), nhập Lx, Ly, Rx, Ry
   → tâm + hướng thật. Ghi `data/<ngày>/vi_tri_thuc.csv` đúng cột `thuc_te.COT` (trước đây do khối "Vị trí thực tế" của AGV Map
   ghi). Odo = pose AGV Map (≤ 5 s), camera = `pose_last.json`. Cảnh báo hai bánh lệch bề rộng / hướng tính lệch hướng mũi > 30°.
   Không cần bật Live.
-- **2.3.0 – bảng "Sai số odo / cam theo tag"** (`thuc_te.py`, `/api/do_thuc/thong_ke[.csv]`): đọc CẢ BA tệp `vi_tri_thuc.csv`,
+- **Bảng thống kê sai số odo / cam** (mục 4) (`thuc_te.py`, `/api/do_thuc/thong_ke[.csv]`): đọc CẢ BA tệp `vi_tri_thuc.csv`,
   `do_lo_trinh.csv`, `kiem_tag_6diem.csv` (không chuyển đổi, không xoá). Tính khi trang hỏi (so mtime), KHÔNG luồng nền.
   Hai tệp cuối ghi vị trí CAMERA nên được lùi về tâm trục theo extrinsic trước khi so với thước.
-- **2.3.0 – khối "Đo tag tại chỗ"** (mục gập dưới nút điểm, dùng chung mọi tab; chỉ hỏi máy chủ khi mở): khi Live bật và kết quả
+- **Mục 4, "Vị trí tag so với bảng tag"** (trước là "Đo tag tại chỗ"; chỉ hỏi máy chủ khi mở): khi Live bật và kết quả
   dò còn mới, mỗi tag đang thấy (cả tag LẠ) một hàng: ID, dist, view, margin, hamming, sát mép, tâm tag theo camera trên bản đồ
   (x, y, z, yaw) và Δ so bảng (dọc tường, vuông góc tường, z, yaw). KHÔNG chạy lại detector (dùng 4 góc của luồng Live;
   PnP = `khao_sat.quan_sat`, đổi sang bản đồ = `geometry.tam_tag_ban_do`).
-  - **Tư thế xe** (cột `nguon_xe`): `thuoc` = lượt thước vừa lưu ở tab đang chọn (≤ 10 phút, mặc định); `web` = pose AGV Map
+  - **Tư thế xe** (cột `nguon_xe`): `thuoc` = lượt đo thước mới nhất (≤ 10 phút, mặc định); `web` = pose AGV Map
     (+ POSE / NOFIX); `localize` = CHỈ XEM, "Lưu" bị từ chối.
   - Ô nhập mỗi tag (mm, để trống được): `z_thuoc` (sàn → TÂM ô đen viền ngoài, đúng quy ước `z_mm`), `doc_tuong_thuoc`
     (tường ±x → y, ±y → x), ghi chú. "Lưu tag này" lấy N khung dò MỚI (mặc định 10, dò 2 Hz ≈ 5 s, giữ luồng camlive như
@@ -378,8 +459,9 @@ Nút mặt trăng / mặt trời ở góc phải hàng đầu; mặc định t�
 
 ## Cột phải không nhảy (2.0.0)
 
-"Tag thấy được" (kèm dòng thông báo / "Dự kiến tại xe"), "Vị trí CAMERA" và dòng "Pose XE localize" có chiều cao cố định,
-cột cố định. Chữ dài bị cắt "…", đủ chữ khi rê chuột; nhiều hơn 3 tag thì cuộn trong bảng.
+"Tag thấy được" luôn 2 hàng, "Vị trí CAMERA" luôn 3 hàng (2 tag và pose xe): thiếu thì ghi "–", nhiều hơn thì cuộn trong bảng. Chữ dài bị cắt "…", đủ chữ khi
+rê chuột. Ba dòng số liệu dưới ảnh (máy, ảnh, tag) có số mục cố định. Thông báo sau khi bấm nổi lên góc trên ảnh (`noi_bao.js`), lỗi ở lại tới khi đóng.
+"Gợi ý chỉnh" ảnh nằm cuối cột.
 
 ## Bảng camera theo driver (2.0.0)
 

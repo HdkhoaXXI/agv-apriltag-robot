@@ -15,15 +15,15 @@ function statLine(j, info) {
     { t: `calib ${calib}`, tip: `hiệu chuẩn camera ${info.calib || "?"}` },
   ];
   const d = j.diag;
-  if (!d) return { may, anh: [{ t: "chưa có kết quả tư thế", tip: "" }] };
+  if (!d) return { may, anh: ["cháy –", "tối –", "sáng TB –", "tâm ảnh –"].map((t) => ({ t, tip: "" })), tag: [{ t: "chưa có kết quả tư thế", tip: "" }] };
   const ex = d.exposure;
   const anh = [
     { t: `cháy ${pct(ex.sat)}`, tip: "tỉ lệ điểm ảnh cháy trắng toàn khung" },
     { t: `tối ${pct(ex.dark)}`, tip: "tỉ lệ điểm ảnh tối đen toàn khung" },
     { t: `sáng TB ${so(ex.mean, 0)}`, tip: "độ sáng trung bình toàn khung (0..255)" },
   ];
-  if (d.principal)
-    anh.push({ t: `tâm ảnh (${so(d.principal[0], 1)}, ${so(d.principal[1], 1)})`, tip: "điểm chính (cx, cy) của camera đã khử méo, px" });
+  const tags = [];
+  anh.push({ t: d.principal ? `tâm ảnh (${so(d.principal[0], 1)}, ${so(d.principal[1], 1)})` : "tâm ảnh –", tip: "điểm chính (cx, cy) của camera đã khử méo, px" });
   for (const tag of d.tags) {
     let s = `ID${tag.id}`;
     if (tag.dx_px !== null && tag.dx_px !== undefined) s += ` lệch (${so(tag.dx_px, 0)}, ${so(tag.dy_px, 0)}) px`;
@@ -33,9 +33,9 @@ function statLine(j, info) {
       if (tag.reject === "margin") s += ` ${so(tag.margin, 0)}`;
     }
     if (tag.region && tag.region.warn) s += ` (${tag.region.warn})`;
-    anh.push({ t: s, tip: "độ lệch (dx, dy) từ tâm tag tới tâm ảnh" + (tag.accepted ? "" : `; lý do loại: ${tag.reason || tag.reason_short}`) });
+    tags.push({ t: s, tip: "độ lệch (dx, dy) từ tâm tag tới tâm ảnh" + (tag.accepted ? "" : `; lý do loại: ${tag.reason || tag.reason_short}`) });
   }
   if ((d.predicted || []).length)
-    anh.push({ t: "dự kiến " + d.predicted.map((p) => `ID${p.id}`).join(", "), tip: "tag phải thấy được tại Vị trí xe THẬT đã nhập" });
-  return { may, anh };
+    tags.push({ t: "dự kiến " + d.predicted.map((p) => `ID${p.id}`).join(", "), tip: "tag phải thấy được tại Vị trí xe THẬT đã nhập" });
+  return { may, anh, tag: tags.length ? tags : [{ t: "không thấy tag nào", tip: "" }] };
 }

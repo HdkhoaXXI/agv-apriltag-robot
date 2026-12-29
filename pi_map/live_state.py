@@ -52,6 +52,7 @@ class LiveState:
         self.on_stop = None                 # hàm(dict) khi $EVT,PAUSE,TOF|BUMP; chỉ app chạy thật gắn
         self.tap = None                     # hàm(khung) cho MỌI khung hợp lệ, gọi NGOÀI khoá (bộ ghi khảo sát tag gắn)
         self._still_thr = (10.0, 30.0)      # |v| mm/s, |w| mrad/s – đặt lại bằng set_still_thr
+        self._t_pose = None                 # lúc của lần pose được xác nhận gần nhất
         self.n_pose = 0                     # số lần pose được xác nhận (camera áp / lệnh pose); chỉ tăng
         self.reset_all()
 
@@ -73,6 +74,7 @@ class LiveState:
             self._n_pose_pause = None       # n_pose lúc PAUSE vì cản / NOFIX / kẹt bánh; None = không đòi POSE
             self._pose_vi = ""              # lý do của lần PAUSE đòi POSE đó
             self._limit = {}                # bên cản -> (lúc nhận $EVT,LIMIT, hướng lúc chạm)
+            self._exit = None               # $EVT,EXIT gần nhất {ket, mm, t}
             self._dung = None               # lần dừng chờ báo cho on_stop (ngoài khoá)
             self._batt = {}
             self._target = None             # đích node hiện tại (mm) từ $CSV,NAV
@@ -168,11 +170,9 @@ class LiveState:
         # mv = pin 1S của Pi (trường 2, nghĩa KHÔNG đổi); mv3s = pin 3S của motor (trường 5, firmware
         # bản 5.22 ngày 2026-11-24). Trường rỗng -> None: "không có số đo", KHÔNG phải pin kiệt.
         if fr.get("batt_mv") is not None or fr.get("batt3s_mv") is not None:
-            b = {"t": now}
+            b = {"t": now}                          # pin nào khung này không có số thì bỏ số cũ của nó
             if fr.get("batt_mv") is not None:
                 b["mv"] = fr["batt_mv"]
-            elif "mv" in self._batt:
-                b["mv"] = self._batt["mv"]
             if fr.get("batt3s_mv") is not None:
                 b["mv3s"] = fr["batt3s_mv"]
             if fr.get("cur_ma") is not None:
@@ -211,6 +211,9 @@ class LiveState:
         elif code == "TURN_DONE":
             self._n_turn += 1
             self._turn_ev = (now, (fr.get("req_mrad"), fr.get("act_mrad"), fr.get("err_mrad")))
+        elif code == "EXIT":
+            self._exit = {"ket": fr.get("ket"), "mm": fr.get("mm"), "t": now}
+            fr["bad"] = fr.get("ket") != "OK"
         elif code in ("POSE_FIX", "POSE_JUMP"):
             if code == "POSE_FIX" and fr.get("fix_kind") == "SET":
                 self._trail_break = True    # $ODO sau khung này là tư thế đã đặt lại
@@ -218,6 +221,7 @@ class LiveState:
             if code == "POSE_FIX" and fr.get("fix_kind") in ("SET", "BLEND"):     # HOLD: KHÔNG được áp
                 self._fix_last = (now, fr["fix_kind"], self._ack_fix)
                 self.n_pose += 1
+                self._t_pose = self._clock()
                 self._ack_fix = None
             self._fixes.append({"t": now, "kind": fr.get("fix_kind") if code == "POSE_FIX" else "JUMP",
                                 "x_mm": p["x_mm"] if p else None, "y_mm": p["y_mm"] if p else None,
@@ -319,6 +323,7 @@ class LiveState:
             self._vmax = int(next(g for g in mx.groups() if g))
         if m and self._pose_doi(now, int(m[1]), int(m[2]), float(m[3])):
             self.n_pose += 1
+            self._t_pose = self._clock()
         if txt:
             self._push_event(now, "LOG: " + txt[:90], False)
 
@@ -334,6 +339,17 @@ class LiveState:
         """Web đã đặt pose và ESP xác nhận."""
         with self._lk:
             self.n_pose += 1
+            self._t_pose = self._clock()
+
+    def tuoi_pose(self):
+        """Số giây từ POSE được áp dụng gần nhất (camera hoặc đặt tay); None = chưa có lần nào."""
+        with self._lk:
+            return None if self._t_pose is None else self._clock() - self._t_pose
+
+    def exit_now(self):
+        """Kết quả $EXIT gần nhất {ket, mm, age_s} hoặc None."""
+        with self._lk:
+            return _age(self._exit, self._clock()) if self._exit else None
 
     def can_pose(self):
         """True = PAUSE vì cản / NOFIX / kẹt bánh mà chưa có POSE xác nhận mới."""
@@ -497,6 +513,9 @@ def _deg(mrad):
     return "?" if mrad is None else f"{math.degrees(mrad / 1000.0):+.1f}"
 
 
+PIN_CHU = {"LOWBAT": "1S yếu", "BATT_CRIT": "PIN 1S CẠN", "BAT3S_LOW": "3S yếu", "BAT3S_CRIT": "PIN 3S CẠN"}
+
+
 def _evt_text(fr):
     """Chữ ngắn tiếng Việt cho 1 sự kiện $EVT."""
     c = fr.get("code")
@@ -508,6 +527,9 @@ def _evt_text(fr):
     if c == "TURN_DONE":
         return (f"QUAY XONG yêu cầu {_deg(fr.get('req_mrad'))}° thực {_deg(fr.get('act_mrad'))}° "
                 f"sai {_deg(fr.get('err_mrad'))}°")
+    if c == "EXIT":
+        ket = "ĐÃ RA" if fr.get("ket") == "OK" else f"DỪNG vì {fr.get('ket')}"
+        return f"RA KHỎI BIÊN: {ket}, đã đi {_mm(fr.get('mm'))} mm, lệch hướng {_deg(fr.get('lech_mrad'))}°"
     if c == "POSE_FIX":
         return (f"POSE_FIX {fr.get('fix_kind')} dx {_mm(fr.get('dx_mm'))} dy {_mm(fr.get('dy_mm'))} mm "
                 f"dθ {_mm(fr.get('dth_mrad'))} mrad")
@@ -520,10 +542,8 @@ def _evt_text(fr):
         return f"CẢN VA CHẠM {fr.get('side')}" + (f" – {goc}" if goc else "")
     if c == "TOF_FAIL":
         return "ToF mất cảm biến"
-    if c == "LOWBAT":
-        return f"PIN YẾU {fr.get('mv')} mV"
-    if c == "BATT_CRIT":
-        return f"PIN KIỆT {fr.get('mv')} mV"
+    if c in PIN_CHU:
+        return PIN_CHU[c] + (f" ({fr['mv']} mV)" if fr.get("mv") is not None else "")
     if c == "PI_LOST":
         return "ESP báo MẤT Pi"
     if c == "PI_BACK":

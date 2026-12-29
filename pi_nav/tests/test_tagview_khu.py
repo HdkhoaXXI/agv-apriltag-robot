@@ -24,14 +24,18 @@ except ImportError:
 
 # các địa chỉ API mà trang gọi ở bản 1.7.0 – 1.8.0 chỉ đổi bố cục nên phải y nguyên
 API_CU = {"/api/diag", "/api/opts", "/api/verify/write", "/api/v4l2/list", "/api/v4l2/file/", "/api/v4l2/save",
-          "/api/v4l2/plan", "/api/v4l2/apply", "/api/v4l2/dismiss", "/api/center/state", "/api/center/sample",
+          "/api/v4l2/plan", "/api/v4l2/apply", "/api/v4l2/dismiss",
           "/api/calib/plan", "/api/loc/status", "/api/loc/start",
           "/api/v4l2/controls", "/api/v4l2/set",           # thêm ở 1.8.3
           "/api/v4l2/che_do", "/api/v4l2/tu_chinh/bat", "/api/v4l2/tu_chinh/dung",      # chế độ + tự chỉnh camera
           "/api/v4l2/tu_chinh/ap_dung", "/api/v4l2/tu_chinh/quay_lai",
-          "/api/place/marks", "/api/place/log", "/api/place/save", "/api/place/delete", "/api/place/csv",   # 2.0.0
+          "/api/place/marks", "/api/place/csv",   # 2.0.0; place/log, save, delete: máy chủ còn giữ, trang dùng /api/do/*
+          "/api/do/luu", "/api/do/log", "/api/do/xoa", "/api/do/thay", "/api/do/so",      # mục "Đo xe bằng thước", "Kiểm tra sai số"
           "/api/dotag/xem", "/api/dotag/save", "/api/dotag/log", "/api/dotag/delete",   # 2.3.0 Đo tag tại chỗ
           "/api/do_thuc/thong_ke",   # 2.3.0: bảng sai số đo thước
+          "/api/ext/trang_thai", "/api/ext/lech", "/api/ext/mau", "/api/ext/xoa", "/api/ext/khung", "/api/ext/ket_qua",
+          "/api/ext/ap_dung", "/api/ext/quay_lai",                # Hiệu chuẩn extrinsic 3 cách
+          "/api/pin",     # cảnh báo pin (chỉ đọc AGV Map)
           "/api/live",    # 2.2.1: nút Bật/Tắt Live
           "/api/status"}  # 2.2.6: live.js hỏi camlive (8081, không phải tagview) lấy fps camera cho nấc MAX của ô FPS
 
@@ -78,7 +82,7 @@ class TestTrang(unittest.TestCase):
         ids = Khu(html).ids
         for i in ("std", "std-total", "v4l2-save", "v4l2-load", "expo", "thr", "loc-start"):
             self.assertEqual(ids[i], "ch", i)
-        for i in ("cal-tags", "cal-vis", "cal-map", "extr", "verify", "cams", "tags", "robot", "ctr-sample"):
+        for i in ("cal-tags", "do-thay", "cal-map", "so-kq", "dt-bang", "cams", "tags", "robot", "hc-mau1"):
             self.assertEqual(ids[i], "hc", i)
         self.assertEqual((ids["frame"], ids["img-line"]), ("", ""))       # ảnh hiện ở cả hai khu
         self.assertNotIn('<p class="dim small">', html)                   # ghi chú đã chuyển vào tooltip
@@ -91,21 +95,32 @@ class TestMotManHinh(unittest.TestCase):
     def test_dau_trang_ten_hai_nut_khu_va_nut_sang_toi(self):
         html = _doc("templates", "index.html")
         head = html[html.index("<header>"):html.index("</header>")]
-        self.assertEqual(re.findall(r'id="([^"]+)"', head), ["khu-tabs", "khu-xm", "khu-hc", "khu-ch", "v4l2-canh", "btn-theme"])
+        self.assertEqual(re.findall(r'id="([^"]+)"', head), ["chuyen-trang", "khu-tabs", "khu-xm", "khu-hc", "khu-ch", "top-pin", "v4l2-canh", "btn-theme"])
         self.assertNotIn('id="st-run"', html)
 
     def test_muc_gap_mac_dinh_dong_va_duoc_nho(self):
         html, khu = _doc("templates", "index.html"), _doc("static", "khu.js")
         ids = Khu(html).ids
-        for i in ("gap-vis", "gap-map", "gap-extr", "gap-verify"):
-            self.assertRegex(html, rf'<details id="{i}" data-khu="hc">')          # không có thuộc tính open
-            self.assertIn(f'"{i}"', khu)
+        self.assertIn('<details id="hc-ext" open>', html)                       # mục lớn mở, 4 mục nhỏ đóng
+        for i in ("hc-c1", "hc-c2", "hc-c3", "hc-c4"):
+            self.assertIn(f'<details id="{i}" class="hc-nho">', html)
+        self.assertIn('<details id="gap-map" class="hc-phan">', html)
+        self.assertIn('"gap-map"', khu)
         for i in ("tags", "cams", "pose"):                                      # luôn hiện, ngoài mục gập
             self.assertLess(html.index(f'id="{i}"'), html.index("<details id="))
-        self.assertEqual((ids["cal-vis"], ids["cal-map"], ids["extr"], ids["verify"]), ("hc",) * 4)
-        for i, trong in (("gap-vis", "cal-vis"), ("gap-map", "cal-map"), ("gap-extr", "extr"), ("gap-verify", "verify")):
-            a = html.index(f'<details id="{i}"')
-            self.assertIn(f'id="{trong}"', html[a:html.index("</details>", a)])
+        self.assertEqual((ids["do-thay"], ids["cal-map"], ids["so-kq"], ids["dt-bang"]), ("hc",) * 4)
+        a = html.index('<details id="gap-map"')
+        self.assertIn('id="cal-map"', html[a:html.index("</details>", a)])
+
+    def test_mot_muc_lon_du_bon_muc_khong_con_muc_cu(self):
+        html = _doc("templates", "index.html")
+        vt = [html.index(f'id="{i}"') for i in ("hc-ext", "hc-c1", "hc-c2", "hc-c3", "do-thay", "pl-Lx", "pl-hc", "pl-luu", "cal-map",
+                                                "hc-c4", "tk-box", "so-kq", "tk-bang", "dt-box", "dt-bang", "cal-tags", "hc-kq", "nhat-ky")]
+        self.assertEqual(vt, sorted(vt))
+        for i in ("Lx", "Ly", "Rx", "Ry"):                                       # chỉ MỘT bộ ô thước
+            self.assertEqual(html.count(f'id="pl-{i}"'), 1)
+        for cu in ("Extrinsic suy ra", 'id="extr"', 'id="verify"', 'id="gap-', "Đo thực tế", "Đo tag tại chỗ", "Camera thấy tag nào", "hc-tuong"):
+            self.assertNotIn(cu, html.replace('id="gap-map"', ""), cu)
 
     def test_cau_hinh_gon(self):
         html, css, js = _doc("templates", "index.html"), _doc("static", "tagview.css"), _doc("static", "tagview.js")
@@ -155,7 +170,7 @@ class TestMotManHinh(unittest.TestCase):
 
         def dong():
             o = json.loads(c.eval("JSON.stringify(statLine(%s, %s))" % (json.dumps(j), json.dumps(info))))
-            return " · ".join(m["t"] for m in o["may"]) + " | " + " · ".join(m["t"] for m in o["anh"])
+            return " · ".join(m["t"] for m in o["may"]) + " | " + " · ".join(m["t"] for m in o["anh"] + o["tag"])
         self.assertEqual(dong(), "hiển thị 12.2 fps · giải 3.7 fps · tuổi tư thế 558 ms · trễ 152 ms · RAM 192 MB · "
                                  "CPU – % · Pi – % · calib 231026 | cháy 0.0 % · tối 23.3 % · sáng TB 68 · tâm ảnh (322.7, 244.2) · "
                                  "ID5 lệch (26, 85) px")
@@ -168,7 +183,7 @@ class TestMotManHinh(unittest.TestCase):
         j["stale"] = True
         self.assertIn("tuổi tư thế 558 ms (cũ)", dong())
         j["diag"] = None
-        self.assertTrue(dong().endswith("| chưa có kết quả tư thế"))
+        self.assertTrue(dong().endswith("| cháy – · tối – · sáng TB – · tâm ảnh – · chưa có kết quả tư thế"))
 
 
 class TestBoCucKhongNhay(unittest.TestCase):
@@ -176,10 +191,7 @@ class TestBoCucKhongNhay(unittest.TestCase):
 
     def test_cho_giu_co_dinh_va_cot_co_dinh(self):
         html, css = _doc("templates", "index.html"), _doc("static", "tagview.css")
-        giu = html[html.index('<div id="giu-tags"'):html.index("Vị trí CAMERA trong phòng</h2>")]
-        for i in ('id="tags"', 'id="pred"'):                      # bảng và dòng thông báo cùng MỘT chỗ giữ
-            self.assertIn(i, giu)
-        for sel in (r"#giu-tags \{ height: \d+px", r"#giu-cams \{ height: \d+px", r"#pose \{ height: 1\.35em",
+        for sel in (r"#giu-tags \{ max-height: calc\(3 ", r"#giu-cams \{ max-height: calc\(4 ", r"#pose \{ height: 1\.35em",
                     r"\.giu \{ overflow: auto", r"#tags, #cams \{ table-layout: fixed",
                     r"\.o \{ height: 1\.35em[^}]*text-overflow: ellipsis", r"scrollbar-gutter: stable",
                     r"font-variant-numeric: tabular-nums"):
@@ -212,11 +224,12 @@ class TestBoCucKhongNhay(unittest.TestCase):
                  "exposure": {"sat": 0, "dark": 0, "mean": 90, "p99": 100}}
             c.eval("render(%s)" % json.dumps({"diag": d, "info": {}, "robot": None}))
             bang = c.eval("__e['tags'].tBodies[0].innerHTML")
-            self.assertEqual(bang.count("<tr"), max(n, 1), n)
-            self.assertEqual((bang.count("<td"), bang.count('class="o"')), (10 * n or 1, 10 * n or 1), n)
+            self.assertEqual(bang.count("<tr"), max(n, 2), n)              # luôn ít nhất 2 hàng, thiếu thì "–"
+            o = 10 * max(n, 2) if n else 11
+            self.assertEqual((bang.count("<td"), bang.count('class="o"')), (o, o), n)
             self.assertNotIn("<br>", re.sub(r'title="[^"]*"', "", bang))               # mỗi dòng đúng 1 hàng chữ
             if n:
-                self.assertEqual(c.eval("__e['cams'].tBodies[0].innerHTML").count('class="o"'), 7 * n)
+                self.assertEqual(c.eval("__e['cams'].tBodies[0].innerHTML").count('class="o"'), 7 * max(n, 3))
             self.assertEqual(re.sub(r'title="[^"]*"', "", bang).count("KHÔNG phát hiện"), 0 if n else 1)
 
 
@@ -224,7 +237,8 @@ class TestTieuChuanKhongNhay(unittest.TestCase):
     def test_du_dong_san_trong_html(self):
         html, js = _doc("templates", "index.html"), _doc("static", "tagview.js")
         khoi = html[html.index('<div id="std-box">'):html.index("Camera V4L2 <span")]
-        self.assertEqual((khoi.count("<tr><td>"), khoi.count("<li></li>")), (8, 4))
+        self.assertEqual(khoi.count("<tr><td>"), 8)
+        self.assertEqual(html[html.index('id="std-suggest"'):].count("<li></li>"), 4)       # gợi ý: cuối cột, dưới mọi nút
         self.assertNotIn('$("std").tBodies[0].innerHTML', js)                 # cập nhật tại chỗ
 
     @unittest.skipIf(MiniRacer is None, "khong co py_mini_racer – JS CHUA KIEM")

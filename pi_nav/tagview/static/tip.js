@@ -3,8 +3,13 @@
 // chưa có tên cho trình đọc màn hình) rồi GỠ HẲN `title`, nên trình duyệt không hiện hộp thứ hai sau ~2 s.
 // Việc chuyển chạy lúc nạp trang và qua MutationObserver, nên mã nào đặt `el.title = ...` lúc chạy cũng được.
 // Ngoại lệ: phần tử trong <svg> giữ nguyên `title` (tip.js không vẽ hộp cho chúng).
+// Chỉ hiện sau khi trỏ chuột (hoặc focus) LIÊN TỤC vào một phần tử TIP_CHO_MS; UiTip.show() gọi từ mã thì hiện ngay.
+const TIP_CHO_MS = 5000;
+
 window.UiTip = (function () {
     let hop = null, dang = null;
+    let cho = null, hen = null;      // phần tử đang chờ đủ giờ + hẹn giờ của nó
+    let chan = null;                 // vừa bấm chuột lên phần tử này: không đếm lại cho tới khi rời nó
 
     // Phần tử đã có tên cho trình đọc màn hình chưa? (có thì KHÔNG đặt aria-label đè lên)
     function coTen(el) {
@@ -35,7 +40,13 @@ window.UiTip = (function () {
         for (const e of goc.querySelectorAll("[title]")) doi(e);
     }
 
+    function huy() {
+        if (hen !== null) clearTimeout(hen);
+        hen = cho = null;
+    }
+
     function hide() {
+        huy();
         if (dang) dang.removeAttribute("aria-describedby");
         dang = null;
         if (hop) hop.hidden = true;
@@ -68,19 +79,40 @@ window.UiTip = (function () {
         return hop;
     }
 
+    // còn trên trang và nhìn thấy được
+    function conThay(el) {
+        return el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+    }
+
     function tu(e) {
         const el = e.target && e.target.closest ? e.target.closest("[data-tip], [title]") : null;
-        if (el && el !== dang && !el.closest("svg")) show(el);
+        if (!el || el === dang || el === cho || el === chan || el.closest("svg")) return;
+        hide();                                    // sang phần tử khác: đếm lại từ đầu
+        cho = el;
+        hen = setTimeout(() => {
+            huy();
+            if (conThay(el)) show(el);             // đọc chữ lúc này, không phải lúc bắt đầu chờ
+        }, TIP_CHO_MS);
     }
+
+    // phần tử đang chờ / đang hiện nằm trong (hoặc chính là) `nut`?
+    const trong = (el, nut) => !!el && !!nut && !!nut.contains && nut.contains(el);
 
     document.addEventListener("pointerover", tu);
     document.addEventListener("focusin", tu);
     document.addEventListener("pointerout", e => {
-        if (dang && !(e.relatedTarget && dang.contains(e.relatedTarget))) hide();
+        const roi = el => trong(e.target, el) && !trong(e.relatedTarget, el);
+        if (roi(cho) || roi(dang)) hide();
+        if (roi(chan)) chan = null;
     });
-    document.addEventListener("focusout", hide);
-    document.addEventListener("pointerdown", hide);
-    document.addEventListener("scroll", hide, true);
+    document.addEventListener("focusout", e => { if (trong(e.target, cho) || trong(e.target, dang)) hide(); });
+    document.addEventListener("pointerdown", e => {
+        hide();
+        // bấm nút làm nút nhận focus: không được coi là "focus bằng bàn phím". Chạm (không có chuột) thì vẫn đếm từ lúc focus
+        chan = e.pointerType !== "touch" && e.target && e.target.closest ? e.target.closest("[data-tip], [title]") : null;
+    });
+    document.addEventListener("scroll", e => { if (trong(cho, e.target) || trong(dang, e.target)) hide(); }, true);
+    window.addEventListener("blur", hide);
 
     quet(document);
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => quet(document));

@@ -331,6 +331,20 @@ def exposure_stats(gray, _h=None):
             "p99": float(_pct_hist(cum, g.size, 99))}
 
 
+def sang_vung_tag(gray, ds_goc):
+    """Độ sáng TB của các tag, tính cả viền trắng quanh tag (tứ giác nới 10/8 quanh tâm: một ô trắng mỗi phía). Chỉ lấy viền đen
+    trở vào thì ~70 % là mực đen, không thể đạt mức 150 mà không cháy trắng. Không có tag -> None."""
+    if not len(ds_goc):
+        return None
+    mask = np.zeros(np.asarray(gray).shape[:2], np.uint8)
+    for uv in ds_goc:
+        p = np.asarray(uv, float).reshape(4, 2)
+        tam = p.mean(axis=0)
+        cv2.fillConvexPoly(mask, np.round(tam + (p - tam) * 1.25).astype(np.int32), 1)
+    n = int(np.count_nonzero(mask))
+    return float(cv2.mean(gray, mask)[0]) if n else None
+
+
 def region_box(uv, shape, grow=REGION_GROW):
     """Khung bao 4 góc nới `grow` mỗi phía, kẹp trong ảnh -> (x0, y0, x1, y1) hoặc None (ngoài ảnh)."""
     uv = np.asarray(uv, float).reshape(-1, 2)

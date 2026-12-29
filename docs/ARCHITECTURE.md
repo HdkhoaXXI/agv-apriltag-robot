@@ -30,7 +30,7 @@ flowchart LR
     PNAV["pi_nav/localize.py<br/>AprilTag → POSE"]
     REC["Agvterm (pi_link/agvlink)<br/>gõ lệnh + ghi $CSV"]
     CAM["camlive (systemd, ngoài repo)<br/>640×480, :8081"]
-    TAGV["pi_nav/tagview (:8083)<br/>chẩn đoán tag, tiêu chuẩn ảnh,<br/>hiệu chuẩn 6 điểm – KHÔNG gửi gì"]
+    TAGV["pi_nav/tagview (:8083)<br/>chẩn đoán tag, tiêu chuẩn ảnh,<br/>hiệu chuẩn extrinsic 3 cách – KHÔNG gửi gì"]
     PMAP["pi_map (:8082)<br/>bản đồ web, xe chạy LIVE<br/>đọc: chỉ nghe · ghi: esp_ctl"]
     LINK <--> SOCK
     SOCK <--> PNAV
@@ -61,6 +61,8 @@ flowchart LR
 | `pi_map/` | Bản đồ web AGV (Flask, cổng 8082): hiện bản đồ + lưới + tag + xe, vẽ vật cản, quản lý bản đồ người dùng (`~/agv_maps/`), khoá theo `phien.json`. **Xe chạy LIVE (2026-11-22)**: nối `esp.sock`, lớp đọc **chỉ nghe** (`esp_listen.py` – `_ReadOnlySock` giữ fd thô, không hàm ghi; `shutdown(SHUT_WR)` đã gỡ 2026-11-23). **Pha 2 điều khiển (`GOTO`/`GO`/`PAUSE`/`STOP`) có code 2026-12-03, chưa chạy trên xe thật**: `esp_ctl.py` (ghi) + `ctl_watch.py` (nhịp sống) + `ctl_lotrinh.py` (lộ trình, lặp 2…10 vòng, web 1.4.0) + `ctl_csv.py` (CSV mỗi lượt), `/api/ctl/*` (PLAN 3.8), khung `$ODO`/`$STA`/`$EVT`/`$CSV,NAV`/`$CSV,META`/`$PWR` → `esp_frames.py` → `live_state.py` → **SSE 5 Hz** `/api/live/stream`; nón camera + tag dự đoán tái dùng `localize.predict`; `Agvmap sim` dùng `sim_source.py` | `app.py`, `Agvmap start`, `Agvmap sim` |
 | `ESP32_AGV_old/` | Code cũ, CHỈ ĐỌC (golden test) | – |
 
+> **26/12/2026:** tagview có mục "Hiệu chuẩn extrinsic" 3 cách (`pi_nav/giai_ext.py`, `tagview/hieu_chuan.py`, `tagview/ext_web.py`); được ghi khối `camera_extrinsic` của `apriltag.yaml` qua `ext_table.py` khi người dùng bấm.
+>
 > **Ghi chú 03/12/2026:** lần chốt extrinsic 03/12 **đi tắt vì hết thời gian** (trung bình 3 mẫu ở cột "tag N" của tagview, không phải quy trình Ghi mẫu). Quy trình KHÔNG đổi; **cần chạy lại đủ quy trình khi có điều kiện**. Số `--x-fixed 0.137` / `--z-fixed 0.285` trong lệnh mẫu và `EXT_X_M` của `cam_center_summary.py` là số cũ của 21/11 – đừng chép đè lên yaml.
 
 Service systemd trên Pi:
@@ -89,11 +91,11 @@ encoder, PID, ra PWM) → `odomTick()` → `navTick()` (an toàn → follower �
 | Odometry | `odometry.cpp` (nơi DUY NHẤT ghi pose), `odom_core.h`, `gyro_core.h` | Encoder (mm/count sàn) + gyro Z (ZUPT, bias, `GYRO_BAD`) | `test_odom` |
 | Tốc độ bánh | `speed_ctrl.cpp`, `pid.h` (NGUYÊN VĂN) | PID RPM 20 ms, lọc trung bình trượt 5 mẫu, kẹp `TEST_MAX_PCT` | `test_pid` |
 | Phần cứng | `encoder.cpp` + `enc_core.h`, `motor.cpp` + `motor_core.h`, `imu.cpp`, `i2c_bus.cpp`, `io.cpp` | PCNT, MCPWM, MPU6050, chân an toàn | `test_enc`, `test_motor`, `test_lr`, `test_imu_map` |
-| An toàn | `safety.cpp` | Watchdog link, biên bản đồ (bọc `map_bounds.h`); `safetyTick()` **đã có cản va chạm + pin kiệt** (2026-11-21): cản nhấn → `$EVT,LIMIT,<L|R>,<hướng>` + còi + cờ `ERR_LIM_*` (**khung 4 cản, 1.8.1**: hai chân mắc song song từng bên nên TRƯỚC / SAU suy từ hướng chuyển động 200 ms trước lúc chạm – `bump_dir_core.h`; luật nhả: chạm trước chỉ cho lùi, chạm sau chỉ cho tiến), pin CRIT → cờ `ERR_BATT_CRIT`, trả về `true` = phải dừng motor (`safetyStopWhy()` = `BUMP` / `BATT`); `safetyClear()` từ chối khi nguyên nhân còn. Vật cản **ToF** < `TOF_STOP_MM` (trung vị 3 mẫu, **chỉ khi đang tiến**) → `ERR_OBST` + dừng, < `TOF_WARN_MM` → còi nhắc, mất cảm biến → `ERR_TOF` + `$EVT,TOF_FAIL`. **Phát hiện mất Pi** (2026-11-21): không có khung hợp lệ nào ≥ `PI_LOST_MS` 5 phút → `$EVT,PI_LOST` + còi nhịp 10/100 ms (lõi `pilost_core.h`), có khung lại → `$EVT,PI_BACK,<giây>`; **không dừng motor** (việc đó là của `CMD_WATCHDOG_MS` 500 ms). `SETPOINT_TTL_MS` **đã hiện thực trong `safetyOnSetpointCmd()` nhưng CHƯA CÓ AI GỌI** vì 3 lệnh đặt tốc độ `VEL` / `WHL` / `PWM` chưa có (AUDIT T2b) – không phải một lớp an toàn đang thiếu, mà là một lớp **chưa có việc để làm**; `FAULT` còn TODO | `test_grid`, `test_pilost` |
+| An toàn | `safety.cpp` | Watchdog link, biên bản đồ (bọc `map_bounds.h`); `safetyTick()` **đã có cản va chạm + pin cạn** (2026-11-21): cản nhấn → `$EVT,LIMIT,<L|R>,<hướng>` + còi + cờ `ERR_LIM_*` (**khung 4 cản, 1.8.1**: hai chân mắc song song từng bên nên TRƯỚC / SAU suy từ hướng chuyển động 200 ms trước lúc chạm – `bump_dir_core.h`; luật nhả: chạm trước chỉ cho lùi, chạm sau chỉ cho tiến), pin CRIT → cờ `ERR_BATT_CRIT`, trả về `true` = phải dừng motor (`safetyStopWhy()` = `BUMP` / `BATT`); `safetyClear()` từ chối khi nguyên nhân còn. Vật cản **ToF** < `TOF_STOP_MM` (trung vị 3 mẫu, **chỉ khi đang tiến**) → `ERR_OBST` + dừng, < `TOF_WARN_MM` → còi nhắc, mất cảm biến → `ERR_TOF` + `$EVT,TOF_FAIL`. **Phát hiện mất Pi** (2026-11-21): không có khung hợp lệ nào ≥ `PI_LOST_MS` 5 phút → `$EVT,PI_LOST` + còi nhịp 10/100 ms (lõi `pilost_core.h`), có khung lại → `$EVT,PI_BACK,<giây>`; **không dừng motor** (việc đó là của `CMD_WATCHDOG_MS` 500 ms). `SETPOINT_TTL_MS` **đã hiện thực trong `safetyOnSetpointCmd()` nhưng CHƯA CÓ AI GỌI** vì 3 lệnh đặt tốc độ `VEL` / `WHL` / `PWM` chưa có (AUDIT T2b) – không phải một lớp an toàn đang thiếu, mà là một lớp **chưa có việc để làm**; `FAULT` còn TODO | `test_grid`, `test_pilost` |
 | Áp pin + còi báo | `battery.cpp`, `batt_core.h`, `power.cpp` (ADC1), `io.cpp` (`buzzerSet`) | Đọc VBAT_ADC theo chùm (64 mẫu / 200 ms, KHÔNG chặn), lọc `BATT_CONFIRM_N` lần liên tiếp + trễ trợ, máy trạng thái còi `millis()`, `$EVT,LOWBAT` / `BATT_CRIT`. **Là TRỌNG TÀI CÒI duy nhất**: `buzzArbitrate()` chọn nguồn theo ưu tiên và chỉ nạp lại mẫu kêu khi nguồn đổi. **Bản 5.23 (2026-11-24) – 5 NGUỒN**: `BAT1S_CRIT` (250/250 ms liên tục) > `BAT3S_CRIT` (500/500 ms liên tục) > `PI_LOST` (10/200 ms liên tục) > `BAT1S_LOW` (5 tiếng 200/300 ms, lặp 20 s) > `BAT3S_LOW` (3 tiếng 200/300 ms, lặp 20 s) | `test_batt` |
 | ToF | `tof.cpp` (`#if HAS_VL53`) | VL53L0X 0x29 trên bus Wire của `i2cInit()` (xe mới SDA 14 / SCL 27 – KHÔNG dùng chân mặc định); đo **liên tục** (`startContinuous`, budget 33 ms), đọc theo cờ `RESULT_INTERRUPT_STATUS` nên **không bao giờ chờ**; trung vị `TOF_MEDIAN_N` = 3 mẫu liên tiếp; ≥ `TOF_MAX_VALID_MM` (gồm mã 8190/8191) = "xa"; mất cảm biến → tự `init()` lại mỗi `TOF_RETRY_MS`. Lệnh `tof on\|off\|info` | – |
 | Nguồn / INA219 | `power.cpp` (`#if HAS_INA219`) | **Hiện thực 2026-11-24 (bản 5.22, PHA A)**: `powerInit()` ghi config `0x399F` + đọc lại; `powerPoll()` mỗi `POWER_READ_PERIOD_MS` = 200 ms đọc 0x02 (bus, LSB 4 mV) + 0x01 (shunt, LSB 10 µV) → áp **pin 3S**, dòng = V_shunt / `INA_SHUNT_OHM`, công suất = V×I. KHÔNG dùng thanh ghi calibration. `INA_SHUNT_OHM` / `INA_MAX_A` **CHƯA hiệu chuẩn** ⇒ dòng chỉ dùng so sánh tương đối. **PHA A chỉ ĐO: không còi, không ngưỡng 3S, không dừng xe** | `test_pwr` (định dạng khung) |
-| Sức khoẻ bus I2C | `i2c_health.cpp`, `i2c_health_core.h` (thuần) | Đếm theo **từng thiết bị** (INA219 / MPU6050 / VL53L0X): tổng lỗi, lỗi **liên tiếp**, lần đọc được cuối. `I2C_LOST_N` = 3 lỗi liên tiếp → MẤT KẾT NỐI → `$EVT,I2C_LOST,<dev>` (nhắc lại 60 s, không spam); đọc được 1 lần → `$EVT,I2C_BACK,<dev>`. Mất INA219 → cờ `ERR_INA` + `$PWR` để **rỗng** (KHÔNG coi là pin kiệt) | `test_i2chealth` |
+| Sức khoẻ bus I2C | `i2c_health.cpp`, `i2c_health_core.h` (thuần) | Đếm theo **từng thiết bị** (INA219 / MPU6050 / VL53L0X): tổng lỗi, lỗi **liên tiếp**, lần đọc được cuối. `I2C_LOST_N` = 3 lỗi liên tiếp → MẤT KẾT NỐI → `$EVT,I2C_LOST,<dev>` (nhắc lại 60 s, không spam); đọc được 1 lần → `$EVT,I2C_BACK,<dev>`. Mất INA219 → cờ `ERR_INA` + `$PWR` để **rỗng** (KHÔNG coi là pin cạn) | `test_i2chealth` |
 | Pin 3S (motor) + dừng xe | `motbatt.cpp`, `motbatt_core.h` (thuần), dùng `power.cpp` (INA219) + `speed_ctrl.cpp` (PWM) | **Thêm 2026-11-24 (bản 5.23, PHA B)**: trung vị `BAT3S_MEDIAN_N` = 5 mẫu (5 Hz). `BAT3S_LOW_MV` **10 500 mV** chỉ xét khi xe **ĐỨNG YÊN** (cả hai \|PWM\| < `BAT3S_IDLE_PWM_PCT` 1 % liên tục ≥ `BAT3S_IDLE_MS` 2 000 ms) → `$EVT,BAT3S_LOW` + cờ `ERR_BAT3S_LOW`, KHÔNG dừng xe. `BAT3S_CRIT_MV` **9 900 mV** xét mọi lúc, phải giữ **LIÊN TỤC > `BAT3S_CRIT_HOLD_MS` 5 000 ms** → `$EVT,BAT3S_CRIT` + cờ `ERR_BAT3S_CRIT` + **DỪNG XE** (`safetyStopWhy()` = `"BAT3S"`). Trễ hồi `BAT3S_HYST_MV` **400 mV**. **Mất INA219 → KHÔNG LOW / KHÔNG CRIT, mức về OK** (chỉ `ERR_INA`). Dòng / công suất **không** làm ngưỡng (chưa hiệu chuẩn). Lệnh thử `mbt <none\|low\|crit>` | `test_motbatt` |
 | Khung chưa hiện thực | `telemetry.cpp` – **chỉ** các kênh `$ODO`/`$ENC`/`$IMU`/`$SNS`/`$STA` của `telemetryPoll()` (kênh `$PWR` đã hiện thực 2026-11-18). `power.cpp` (INA219) và `tof.cpp` (VL53L0X) **hết là stub từ 2026-11-21 / 2026-11-24** – xem 2 dòng trên | Một phần | – |
 | `$PWR` 1 Hz trong env hwtest | `telemetryPwrTick()` (`telemetry.cpp`, tách 2026-11-21) gọi từ `t07_odom.cpp` / `t08_path.cpp` / `t09_power.cpp` (2026-11-24) | Có | **CHỈ** kênh PWR – 2 env này tự in `$ODO` / `$STA` nên **không** được gọi `telemetryPoll()`. Để `tools/telemetry_log.py` ghi được điện áp (E-11) |
@@ -112,6 +114,7 @@ stateDiagram-v2
   DONE --> RUN: $GOTO mới
   IDLE --> RUN: $TURN (1.5.0)
   DONE --> RUN: $TURN (1.5.0)
+  IDLE --> RUN: $EXIT (1.8.3-bien, thử nghiệm; cả từ DONE, PAUSE)
   RUN --> IDLE: STOP
   PAUSE --> IDLE: STOP
 ```
@@ -125,6 +128,7 @@ An toàn khi RUN (mỗi tick 20 ms, `nav.cpp`):
 |---|---|
 | Không có khung hợp lệ > `CMD_WATCHDOG_MS` 500 ms | `PAUSE LINK` (link trở lại vẫn phải `GO`) |
 | Tâm xe cách biên / vật cản < 0,2 m | `PAUSE BOUNDS` |
+| Đang `$EXIT` (1.8.3-bien): luật `exit_core.h` thay cho dòng trên | `PAUSE EXIT_LAW` / `EXIT_DIST` (> 300 mm) / `EXIT_YAW` (> 10°); `GO` sau đó bị từ chối |
 | Cần quay tại chỗ khi cách biên / vật cản < 0,35 m | `PAUSE TURN` |
 | \|%\| ≥ 10 mà rpm < 0,5 trong 1 s | `PAUSE STALL_L` / `STALL_R` |
 | 1 pha > 30 s hoặc cả lệnh > 180 s | `PAUSE TIMEOUT` |
@@ -223,7 +227,7 @@ nhất của khung phải đúng bội 250 của mép nhỏ nhất khung firmwar
 Xe báo phòng bằng khung RIÊNG `$EVT,t,ROOM,<tên>,<mã>,<x_min>,<x_max>,<y_min>,<y_max>,<n_hình>` (sau `$BOOT`, nhắc
 mỗi 5 s; `$BOOT` KHÔNG đổi). pi_map cho **chạy thật** khi mã khung trong xe = mã của bản đồ đang dùng; lệch thì chỉ
 cảnh báo + khoá nút, không gửi gì xuống ESP. Không nghe thấy `ROOM` (firmware cũ) → giữ luật khung firmware.
-Từ firmware 1.8.0 (xe đang chạy 1.8.1, đã có phần này) firmware không nhắc định kỳ: `agv-link` gửi `$GET,seq,ROOM` khi link lên PROTO và
+Từ firmware 1.8.0 firmware không nhắc định kỳ: `agv-link` gửi `$GET,seq,ROOM` khi link lên PROTO và
 khi có chương trình nối vào `esp.sock` (tối đa 3 lần); pi_map quên phòng khi gặp `$BOOT` hoặc mất `esp.sock`.
 
 ## 5. Giao thức UART (115200 8N1, giống nhau trên 2 xe)
@@ -243,13 +247,14 @@ Lệnh Pi → ESP **đã hiện thực**:
 | `POSE` | `x_mm,y_mm,th_mrad` | `ACK,POSE,SET\|BLEND\|HOLD\|OFF` / `NAK STATE\|RANGE` | cổng mục 4 |
 | `GOTO` | `x_mm,y_mm` | `ACK,GOTO,i,j,len` / `NAK RANGE\|STATE\|NOPATH\|FULL` | lập đường + chạy ngay |
 | `TURN` | `mrad` | `ACK,TURN` / `NAK RANGE\|STATE\|NOLOC\|BUMP\|BATT\|WALL` (≤ 1.5.0 còn `TOF`) | 1.5.0: quay tại chỗ góc tương đối (+ = ngược kim đồng hồ), chỉ từ `IDLE` / `DONE`; PLAN 3.3, 3.9 |
+| `EXIT` | – | `ACK,EXIT,<mm dự kiến>` / `NAK STATE\|NOLOC\|BUMP\|BATT\|ROOM\|CLEAR\|NARROW\|WALL` | 1.8.3-bien, THỬ NGHIỆM: tiến thẳng ra khỏi vùng sát biên ≤ 300 mm; từ `IDLE` / `DONE` / `PAUSE`; lõi `exit_core.h`, test `test_exit` |
 | `GET` | `STA` \| `PATH` | `ACK` rồi `$STA` / các `$PATH` | |
 | `CLR` | – | `ACK` / `NAK STATE` (nguyên nhân còn) | xoá `err_hex` + `uart_err` (2026-11-14) |
 
 Các lệnh khác trong bảng lệnh (`MAPCLR`, `OBS`, `PATHCLR`, `WP`, `PLAN`, `SPD`, `VEL`, `WHL`, `PWM`, `PID`,
 `CAL`, `TLM`, `BEEP`, `PIOFF`) qua được kiểm dạng nhưng trả `NAK STATE` – chưa hiện thực. Chống lặp: (seq, tên lệnh)
 trùng 8 lệnh gần nhất → ACK lại, không thực hiện lần 2 (trừ `PING`, `STOP`, `PAUSE`). Mã NAK: `CS FMT UNK RANGE STATE
-FULL NOPATH FAULT NOHW BUMP BATT NOLOC WALL TOF`.
+FULL NOPATH FAULT NOHW BUMP BATT NOLOC WALL TOF`, thêm cho `EXIT`: `ROOM CLEAR NARROW`.
 
 Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms`, trừ `$CSV`):
 
@@ -258,7 +263,7 @@ Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms
 | `$BOOT` | `fw, board, has_mask, reset_reason, run_mode` | 1 lần |
 | `$ODO` | `x_mm, y_mm, th_mrad, v_mm_s, w_mrad_s` | 20 Hz |
 | `$STA` | `mode, pathIdx, pathLen, err_hex, uart_err, loc` – `err_hex` **không còn luôn 0** từ 2026-11-21: `safetyTick()` bật `ERR_LIM_L/R`, `ERR_BATT_CRIT`, `ERR_OBST`, `ERR_TOF`, `ERR_INA`, `ERR_BAT3S_LOW/CRIT`. Chưa có cờ: `ERR_TIMEOUT`, `ERR_IMU`, `ERR_STALL`, `ERR_PLAN`, `ERR_UART`; chưa có `FAULT` | 5 Hz + khi đổi |
-| `$EVT` | `TURN_DONE,yc,thực,sai` (mrad, 1.5.0) · `NODE,idx,i,j,sai_mm` · `PATH_DONE,x,y,th_mrad,sai_mm` · `POSE_FIX,dx,dy,dth_mrad,kiểu` · `POSE_JUMP,dx,dy,dth_mrad,n` · `PAUSE,lý_do,pathIdx` (lý do `TOF`: thêm trường cuối `tof_mm` từ firmware 1.8.2) | · **`LIMIT,<L\|R>,<F\|B\|CCW\|CW\|0>`** (trường hướng lúc chạm THÊM Ở CUỐI 2026-12-20, bản 1.8.1 – khung xe 4 cản; bản Pi cũ chỉ đọc trường 1 nên không vỡ) · `TOF_FAIL` · `LOWBAT,<mV>` · `BATT_CRIT,<mV>` · **`PI_LOST`** · **`PI_BACK,<giây_mất>`** (2 mã thêm 2026-11-21) · **`I2C_LOST,<dev>`** · **`I2C_BACK,<dev>`** (`dev` = `INA219`/`MPU6050`/`VL53L0X`, thêm 2026-11-24) · **`BAT3S_LOW,<mV>`** · **`BAT3S_CRIT,<mV>`** (pin 3S, thêm 2026-11-24 bản 5.23) · **`NOFIX,<V>,<N>`** (bộ đếm điểm kỳ vọng thay thế +1; lý do PAUSE tương ứng là `NOFIX`, thêm 2026-11-28 bản 1.0.0) · **`SCAN_CFG,<mã_quét>,<số_điểm>,<số_vòng>`** · **`SCAN_START|GO|DONE|DI`** · **`SCAN_DUNG,vòng,điểm,hướng_độ`** · **`SCAN_PAUSE|STOP|ABORT,<lý_do>`** · **`SCAN_SKIP,vòng,điểm,hướng,lý_do`** (CHỈ firmware quét `new_scan` 1.9.0-quet, lệnh `$SCAN,seq,START|PAUSE|GO|STOP*CS`) · **`ROOM,<tên>,<mã>,<x_min>,<x_max>,<y_min>,<y_max>,<n_hình>`** (phòng nạp kèm, thêm 2026-12-09 bản 1.6.0; sau `$BOOT` và khi nhận `$GET,seq,ROOM`; trước firmware 1.8.0 nhắc mỗi 5 s) | khi xảy ra |
+| `$EVT` | `EXIT,<OK\|lý do>,quãng_mm,lệch_mrad` (1.8.3-bien) · `TURN_DONE,yc,thực,sai` (mrad, 1.5.0) · `NODE,idx,i,j,sai_mm` · `PATH_DONE,x,y,th_mrad,sai_mm` · `POSE_FIX,dx,dy,dth_mrad,kiểu` · `POSE_JUMP,dx,dy,dth_mrad,n` · `PAUSE,lý_do,pathIdx` (lý do `TOF`: thêm trường cuối `tof_mm` từ firmware 1.8.2) | · **`LIMIT,<L\|R>,<F\|B\|CCW\|CW\|0>`** (trường hướng lúc chạm THÊM Ở CUỐI 2026-12-20, bản 1.8.1 – khung xe 4 cản; bản Pi cũ chỉ đọc trường 1 nên không vỡ) · `TOF_FAIL` · `LOWBAT,<mV>` · `BATT_CRIT,<mV>` · **`PI_LOST`** · **`PI_BACK,<giây_mất>`** (2 mã thêm 2026-11-21) · **`I2C_LOST,<dev>`** · **`I2C_BACK,<dev>`** (`dev` = `INA219`/`MPU6050`/`VL53L0X`, thêm 2026-11-24) · **`BAT3S_LOW,<mV>`** · **`BAT3S_CRIT,<mV>`** (pin 3S, thêm 2026-11-24 bản 5.23) · **`NOFIX,<V>,<N>`** (bộ đếm điểm kỳ vọng thay thế +1; lý do PAUSE tương ứng là `NOFIX`, thêm 2026-11-28 bản 1.0.0) · **`SCAN_CFG,<mã_quét>,<số_điểm>,<số_vòng>`** · **`SCAN_START|GO|DONE|DI`** · **`SCAN_DUNG,vòng,điểm,hướng_độ`** · **`SCAN_PAUSE|STOP|ABORT,<lý_do>`** · **`SCAN_SKIP,vòng,điểm,hướng,lý_do`** (CHỈ firmware quét `new_scan` 1.9.0-quet, lệnh `$SCAN,seq,START|PAUSE|GO|STOP*CS`) · **`ROOM,<tên>,<mã>,<x_min>,<x_max>,<y_min>,<y_max>,<n_hình>`** (phòng nạp kèm, thêm 2026-12-09 bản 1.6.0; sau `$BOOT` và khi nhận `$GET,seq,ROOM`; trước firmware 1.8.0 nhắc mỗi 5 s) | khi xảy ra |
 | `$PWR` | `bat1s_mV, cur_mA, pow_mW, bat3s_mV` – **4 trường đầu giữ nguyên nghĩa**, trường 5 thêm 2026-11-24 (bản 5.22). `bat1s_mV` = pin 1S của Pi (`VBAT_ADC`), `bat3s_mV` = áp bus INA219 = pin 3S motor. Mất INA219 → 3 trường sau **RỖNG**, không phải 0 | 1 Hz |
 | `$PATH` | `idx, i, j` | theo `GET,PATH` |
 | `$LOG` | văn bản (≤ 95 ký tự; `,` → `;`) | env thử |
@@ -309,7 +314,7 @@ Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms
 | `CTRL_PERIOD_MS`, `SPEED_MA_WIN` | 20 / 5 | `config.h` | |
 | `UART_BAUD`, `UART_RX_BUF`, `UART_TX_BUF`, `PROTO_MAX_LINE`, `PROTO_DEDUPE_N` | 115200 / 512 / 1024 / 120 / 8 | `config.h`; `pi_link/config.ini`, `agvlink/protocol.py` | |
 | **`PROTO_BODY_MAX`** (ngân sách thân khung) | `PROTO_MAX_LINE − 4` = **116**: `'$' + body + '*CS'`. Thân dài hơn ⇒ `buildFrame()` trả 0 và **không gửi gì**. Mọi bộ đệm dựng khung là `[PROTO_BODY_MAX + 1]` để `snprintf` tự cắt. Riêng `$LOG`: ngân sách của `text` còn **phụ thuộc độ dài `t_ms`** (`log_core.h`), cắt thì ký tự cuối là `~` và `linkLogTrunc()` tăng; `linkSendFail()` **phải luôn 0** – `info` in cả hai | `config.h`, `log_core.h` (test `test_logfit`), `uart_link.cpp` | thêm 2026-11-28 (bản vá 1.1.0, lỗi 2–3) |
-| Tag: họ, cỡ, toạ độ, extrinsic camera | `tag36h11`, 168,5 mm, 6 tag ID1–5 + ID7; camera trước trục 143 mm (`x_m` 0,143), ngang 0, cao 255 mm, roll +0,7°, pitch −14,8° (ngửa), yaw 0° (cũ: 96 / 285 / −1,1 / −11,1) | CHỈ `pi_nav/config/apriltag.yaml` | đo 2026-11-13; ID0 thay 2026-11-17; ID7 trên tường +y mới 2026-12-02; extrinsic hiệu chuẩn 2026-11-21; x 0,137 → 0,096 ngày 2026-11-28 (`e37ccf4`, bù thực nghiệm sai lệch chiều tiến ~41 mm); chốt 03/12/2026, TB 3 mẫu tâm tag ID5/ID4/ID3, tagview |
+| Tag: họ, cỡ, toạ độ, extrinsic camera | `tag36h11`, 168,5 mm, 11 tag ID1–5 và ID7–12; camera trước trục 143 mm (`x_m` 0,143), ngang 0, cao 310 mm, roll −0,45°, pitch 0°, yaw −1,1° | CHỈ `pi_nav/config/apriltag.yaml` | tag: đo thước 20/12/2026, đo lại ID3, 7, 8, 9, 10 và thêm ID12 ngày 28/12/2026; camera: x, z đo thước 20/12/2026, roll và yaw ước lượng lại từ 8 vị trí đo thước 28/12/2026 |
 | Hướng mặt tag | vector `xt`/`yt`/`zt` **hoặc** `yaw_deg` (góc tuỳ ý, = pháp tuyến nhìn vào phòng; khai cả hai → lỗi) | CHỈ `pi_nav/config/apriltag.yaml`; sinh R: `pi_nav/navconfig.py` `tag_R_from_yaw()` | thêm `yaw_deg` 2026-11-22 |
 | Heartbeat agv-link | PING 200 ms, ACK timeout 200 ms, 3 lần mất → đường hỏng | `pi_link/config.ini` | |
 | Tự phục hồi link | `open_delay_s` 2 s, `settle_s` 2 s, `retry_cold_max_s` 3 s, `garbage_min_lines` 10, `err_grace_s` 2 s, `esp_reset_gap_s` 60 s, `esp_reset_max` 5, `esp_reset_win_max` 3 / `esp_reset_win_s` 600 s, `esp_reset_gpio` yes | `pi_link/config.ini`; logic `agvlink/recover.py`, chân `agvlink/esp_boot.py` | sửa 2026-11-16 |
@@ -352,7 +357,7 @@ Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms
 | `VBAT_GAIN` (= `VBAT_R_TOP_KOHM` + `VBAT_R_BOT_KOHM` / `VBAT_R_BOT_KOHM`) | **1,909** (R30 20 kΩ / R31 22 kΩ, sửa tay 2026-11-18) | `board_new.h` | đo 2026-11-18 (trước 5,545 với 100k / 22k) |
 | `VBAT_CAL_RAW1/MV1`, `VBAT_CAL_RAW2/MV2` | 0 = CHƯA hiệu chuẩn → dùng `VBAT_GAIN` | `board_new.h` | chỗ điền số sau khi đo đồng hồ |
 
-> **Extrinsic đang dùng:** x_m **0,143** · y 0 · z **0,255 m** · roll **+0,7°** · pitch **−14,8°** · yaw 0° (nguồn: chốt 03/12/2026, TB 3 mẫu tâm tag ID5/ID4/ID3, tagview; x_m theo thước 143 mm). Lịch sử – trước 03/12: x_m 0,096 · y 0 · z 0,285 m · roll −1,1° · pitch −11,1° · yaw 0°. Hai hạn chế:
+> **Extrinsic đang dùng:** x_m **0,143** · y 0 · z **0,310 m** · roll **−0,45°** · pitch **0°** · yaw **−1,1°** (nguồn: x, z đo thước 20/12/2026, roll và yaw ước lượng lại từ 8 vị trí 28/12/2026). Lịch sử – chốt 03/12: z 0,255 m · roll +0,7° · pitch −14,8° · yaw 0°. Trước 03/12: x_m 0,096 · y 0 · z 0,285 m · roll −1,1° · pitch −11,1° · yaw 0°. Hai hạn chế:
 > - bộ tham số chốt từ 3 mẫu, KHÔNG phải quy trình Ghi mẫu 30 khung/mẫu;
 > - 3 mẫu chụp khi tâm tag chưa nằm trong ±10 px của điểm chính (lệch dọc 19-49 px), nên độ bất định còn lớn; roll kém chắc nhất, phân tán ±0,65°.
 
@@ -364,7 +369,7 @@ trên sàn) · `WHEEL_BASE_MM` **169** (đo thước, TẠM – chờ quay 360°
 `ODOM_GYRO_WEIGHT` còn TODO.
 
 **Bước 8 xe mới (2026-11-21, firmware `new_t08_path_map` đang nạp trên ESP):** 8.0 an toàn trên bàn **15/15 ĐẠT**
-(ToF + cản va chạm + pin kiệt đều hoạt động trong `new_t07_odom_map` / `new_t08_path_map`) · 8.1 cổng POSE
+(ToF + cản va chạm + pin cạn đều hoạt động trong `new_t07_odom_map` / `new_t08_path_map`) · 8.1 cổng POSE
 **ĐẠT 5/5** · 8.2 `goto 615 125` **ĐẠT 11 mm** · 8.3 `goto 615 625` **ĐẠT 29,6 mm** · 8.4 `goto 1115 125` →
 **`NAK RANGE` ĐẠT**, lượt `goto 865 125` **NGHI ĐO NHẦM** (phải chạy lại độc lập) · 8.5 / 8.6 / 8.7 **chưa thử**.
 Số đo: `data/2026-11-21/README.md` mục 8.0–8.4.

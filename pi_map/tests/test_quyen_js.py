@@ -163,6 +163,17 @@ class TestTaiLai(Base):
         self.lai()
         self.assertEqual(self.j("(function () { %s; return __url(); })()" % nhip.rsplit(";", 1)[0]), ["/api/ctl/heartbeat"])
 
+    def test_tab_an_nhip_song_theo_khung_live(self):
+        """Tab ẩn (đang xem AGV Live): hẹn giờ của trình duyệt coi như ngừng hẳn, chỉ còn khung live 5 Hz đẩy nhịp."""
+        self.lai()
+        cach = self.j("""(function () { var t = 1e12, goc = Date.now, g = [], cu = null; Date.now = function () { return t; };
+          quyenNhipCuoi = 0;
+          for (var i = 0; i < 1500; i++, t += 200) { __req.length = 0; quyenNhan(%s);
+            if (__url().indexOf("/api/ctl/heartbeat") >= 0) { if (cu !== null) g.push(t - cu); cu = t; } }
+          Date.now = goc; return g; })()""" % json.dumps(LAI))
+        self.assertGreater(len(cach), 250)                       # 5 phút
+        self.assertLessEqual(max(cach), 1000)                    # hạn mất nhịp là 3000 ms
+
     def test_cid_giu_qua_f5(self):
         self.assertEqual(self.j("__SS['agvmap.cid']"), self.j("ctlCid"))
         self.assertRegex(self.j("ctlCid"), r"^w[0-9a-f]{24}$")

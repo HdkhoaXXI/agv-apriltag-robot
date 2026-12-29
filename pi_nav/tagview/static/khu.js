@@ -13,11 +13,17 @@
   let khu = null;
   try { khu = localStorage.getItem(KHOA); } catch (e) {}
   if (location.hash === "#xem") khu = "xm";                 // chuyển hướng từ cổng 8081
-  if (location.hash === "#hc") khu = "hc";                  // liên kết từ AGV Map (Đo thực tế)
+  const doThuoc = location.hash === "#do-thuoc";            // liên kết từ AGV Map: mở thẳng mục 3 "Đo xe bằng thước"
+  if (location.hash === "#hc" || doThuoc) khu = "hc";
   mo(khu === "ch" || khu === "hc" ? khu : "xm", false);
 
+  if (doThuoc) {
+    document.getElementById("hc-ext").open = document.getElementById("hc-c3").open = true;
+    setTimeout(() => document.getElementById("hc-c3").scrollIntoView(), 300);
+  }
+
   // mục gập / mở: mặc định gập, nhớ trạng thái
-  for (const id of ["gap-vis", "gap-map", "gap-extr", "gap-verify"]) {
+  for (const id of ["gap-map"]) {
     const d = document.getElementById(id);
     if (!d) continue;
     try { d.open = localStorage.getItem("agvtag." + id) === "1"; } catch (e) {}

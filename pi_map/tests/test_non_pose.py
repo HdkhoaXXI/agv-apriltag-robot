@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""2.8.0: nón camera của pose đang nhập (vitri.js, live.js), menu "Nón cam", "Pose này thấy N tag" (/api/live/thay)."""
+"""2.8.0: nón camera của pose đang nhập (vitri.js, live.js), menu "Nón xe", "Pose này thấy N tag" (/api/live/thay)."""
 import json
 import math
 import unittest
@@ -134,13 +134,13 @@ class TestNonPose(cj.CtlBase):
                 self.c.eval("1")
             self.assertEqual(len(self.non()), con, js)
             if not con:
-                self.assertEqual(self.chu(), "", js)
+                self.assertEqual(self.chu(), "Pose này thấy: –", js)
         self.assertEqual(self.j("__cmds()"), ["pose"])                     # chỉ lần bấm lại nút cam
 
     # ------------------------------------------------------------------ tag thấy được
     def test_dem_tag_va_to_vong(self):
         self.c.eval('__nhap("100", "-200", "90");')
-        self.assertEqual(self.j('$("ctl-pose-thay").textContent'), "")
+        self.assertEqual(self.j('$("ctl-pose-thay").textContent'), "Pose này thấy: –")
         self.assertEqual(self.chu(), "Pose này thấy 2 tag: 4, 5")
         self.assertEqual(self.j("__url"), ["/api/live/thay?x_mm=100&y_mm=-200&th_deg=90"])    # gõ ba ô: hỏi một lần
         vong = ("(function () { var o = null, g = veVongTag; veVongTag = function (ids, l, mau, nen) { if (nen) o = [ids, mau]; }; draw(); veVongTag = g; return o; })()")
@@ -161,12 +161,12 @@ class TestNonPose(cj.CtlBase):
 
     def test_tat_tag_du_doan(self):
         self.c.eval('showPredict = false; __nhap("0", "0", "0");')
-        self.assertEqual((self.chu(), self.j("__url")), ("", []))
+        self.assertEqual((self.chu(), self.j("__url")), ("Pose này thấy: –", []))
         self.assertEqual(len(self.non()), 1)                               # nón vẫn vẽ
         self.c.eval('showPredict = true; vttTagHoi();')
         self.assertEqual(self.chu(), "Pose này thấy 2 tag: 4, 5")
 
-    # ------------------------------------------------------------------ menu "Nón cam"
+    # ------------------------------------------------------------------ menu "Nón xe"
     def dat(self, i, v):
         bat = isinstance(v, bool)
         self.c.eval('var e = $("%s"); e.%s = %s; e.fire("%s", {});' % (i, "checked" if bat else "value", json.dumps(v),

@@ -29,21 +29,17 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tag_table                                            # noqa: E402
 import tuong_phong                                          # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.join(HERE, "config", "apriltag.yaml")
 DATA_ROOT = os.path.join(os.path.dirname(HERE), "data")
 
-# Vùng chạy / biên lập đường (giữ như config.h – an toàn hơn tường thật)
-X_MIN_MM = -1510
-X_MAX_MM = 1355
-Y_MIN_MM = -1000
-Y_MAX_MM = 1200
 MARGIN_MM = 200
 
-# TƯỜNG (cảnh báo "sát tường", khung phòng trên sơ đồ) = tường của bản đồ đang dùng trên pi_map, không phải
-# vùng chạy ở trên (pi_map 1.8.5).
+# VÙNG CHẠY ("NGOAI BIEN") và TƯỜNG ("SAT TUONG", khung phòng trên sơ đồ) đều lấy theo bản đồ đang dùng trên pi_map
+# (tuong_phong.khung_dang_dung / tuong_dang_dung) – không giữ số riêng ở đây.
 
 
 def load_yaml(config_path):
@@ -55,21 +51,21 @@ def load_tags_and_extrinsic(config_path):
     cfg = load_yaml(config_path)
     tags = []
     for t in cfg["tags"]:
-        zt = np.array(t["zt"][:2], dtype=float)
-        norm = np.linalg.norm(zt)
-        if norm < 1e-6:
-            continue
-        zt_xy = zt / norm
-        normal_into_room = -zt_xy
-        tags.append({
-            "id": t["id"],
-            "x_mm": t["x_mm"],
-            "y_mm": t["y_mm"],
-            "z_mm": t["z_mm"],
-            "size_mm": t.get("size_mm", 168.5),
-            "zt_xy": zt_xy,
-            "normal": normal_into_room,
-        })
+        try:
+            if "yaw_deg" not in t and math.hypot(t["zt"][0], t["zt"][1]) < 1e-6:
+                continue                                    # tag nằm ngang: không có hướng trên mặt sàn
+            yaw = math.radians(tag_table.row_yaw_deg(t))    # nhận cả yaw_deg lẫn xt / yt / zt
+            normal_into_room = np.round([math.cos(yaw), math.sin(yaw)], 9) + 0.0
+            tags.append({
+                "id": t["id"],
+                "x_mm": t["x_mm"],
+                "y_mm": t["y_mm"],
+                "z_mm": t["z_mm"],
+                "size_mm": t.get("size_mm", 168.5),
+                "normal": normal_into_room,
+            })
+        except KeyError as e:
+            raise ValueError(f"tag {t.get('id', '?')} thiếu trường {e.args[0]} trong bảng tag") from e
     cam_x_m = cfg["camera_extrinsic"]["x_m"]
     return tags, cam_x_m
 
@@ -105,17 +101,21 @@ def plan_pose(tag, dist_m, cam_x_m):
     n = tag["normal"]
     cam_floor = np.array([tag["x_mm"], tag["y_mm"]], dtype=float) + dist_mm * n
     car_center = cam_floor + cam_x_mm * n
-    car_fwd = -n
+    car_fwd = 0.0 - n                       # không để -0.0: atan2 sẽ ra −180° thay vì 180°
     yaw_rad = math.atan2(car_fwd[1], car_fwd[0])
     return float(car_center[0]), float(car_center[1]), yaw_rad
 
 
-def check_bounds(x_mm, y_mm, tuong=None):
-    """"NGOAI BIEN" theo vùng chạy firmware; "SAT TUONG" theo ĐA GIÁC tường của bản đồ đang dùng
-    (tuong=None: đọc từ pi_map). Số âm = điểm nằm ngoài tường."""
+def check_bounds(x_mm, y_mm, tuong=None, khung=None):
+    """"NGOAI BIEN x / y" = ngoài khung bao vùng chạy, "NGOAI VUNG CHAY" = trong khung bao nhưng ở phần khoét;
+    "SAT TUONG" theo ĐA GIÁC tường. tuong / khung = None: đọc từ bản đồ đang dùng. Số âm = điểm nằm ngoài tường."""
     t = tuong or tuong_phong.tuong_dang_dung()
-    warnings = [f"NGOAI BIEN {ten}" for ten, v, lo, hi in (("x", x_mm, X_MIN_MM, X_MAX_MM),
-                                                          ("y", y_mm, Y_MIN_MM, Y_MAX_MM)) if v < lo or v > hi]
+    k = khung or tuong_phong.khung_dang_dung()
+    b = tuong_phong.bao(k)
+    warnings = [f"NGOAI BIEN {ten}" for ten, v in (("x", x_mm), ("y", y_mm))
+                if not b[ten + "_min_mm"] <= v <= b[ten + "_max_mm"]]
+    if not warnings and not tuong_phong.trong_khung(k, x_mm, y_mm):
+        warnings.append("NGOAI VUNG CHAY")
     for ten, le in sorted(tuong_phong.cach_tuong(t, x_mm, y_mm).items()):
         if le < MARGIN_MM:
             warnings.append(f"SAT TUONG{' ' + ten if ten else ''} (le {le:.0f} mm < {MARGIN_MM})")
@@ -212,14 +212,15 @@ def direction_text(yaw_deg, tags=()):
     return txt
 
 
-def make_points(tags, dist_m, cam_x_m, tuong=None):
+def make_points(tags, dist_m, cam_x_m, tuong=None, khung=None):
     """Điểm đo (1 điểm / tag, xếp theo ID) cho trang HTML và trang tagview."""
     tuong = tuong or tuong_phong.tuong_dang_dung()
+    khung = khung or tuong_phong.khung_dang_dung()
     points = []
     for t in sorted(tags, key=lambda t: t["id"]):
         x_mm, y_mm, yaw_rad = plan_pose(t, dist_m, cam_x_m)
         yaw_deg = math.degrees(yaw_rad)
-        warns = check_bounds(x_mm, y_mm, tuong)
+        warns = check_bounds(x_mm, y_mm, tuong, khung)
         is_valid = not any("NGOAI" in w for w in warns)
         cam_floor = np.array([t["x_mm"], t["y_mm"]], dtype=float) + dist_m * 1000 * t["normal"]
         points.append({
@@ -251,17 +252,18 @@ def room_of(tuong):
     return {k[:-3]: v for k, v in tuong_phong.bbox(tuong).items()}
 
 
-def plan_data(points, all_tags, cam_ext, K, dist_m, vis_data, warnings, tuong=None):
+def plan_data(points, all_tags, cam_ext, K, dist_m, vis_data, warnings, tuong=None, khung=None):
     """Dữ liệu JSON của trang điểm đo (dùng chung: file calib_poses.html và panel hiệu chuẩn của tagview)."""
     t_ = tuong or tuong_phong.tuong_dang_dung()
+    k_ = khung or tuong_phong.khung_dang_dung()
     data = {
         "dist_m": dist_m,
         "cam_ext": cam_ext,
         "K": K,
         "room": room_of(t_),
         "walls": [list(p) for p in t_],
-        "run_area": {"x_min": X_MIN_MM, "x_max": X_MAX_MM,
-                     "y_min": Y_MIN_MM, "y_max": Y_MAX_MM},
+        "run_area": room_of(k_),                    # khung bao vùng chạy
+        "run_poly": [list(p) for p in k_],          # vùng chạy đúng hình (đa giác vuông)
         "margin_mm": MARGIN_MM,
         "tags": [{
             "id": t["id"], "x_mm": t["x_mm"], "y_mm": t["y_mm"], "z_mm": t["z_mm"],
@@ -408,14 +410,14 @@ for (let y = Math.ceil(room.y_min / 250) * 250; y <= room.y_max; y += 250)
 el("rect", {x: tx(room.x_min), y: ty(room.y_max), width: (room.x_max - room.x_min) * SCALE,
   height: (room.y_max - room.y_min) * SCALE, fill: "none", stroke: "var(--wall)", "stroke-width": 2});
 
-// run area (dashed for temp y limits)
+// run area: cạnh dọc ở mép ngoài nét liền, còn lại nét đứt
 const rx1 = tx(run.x_min), ry1 = ty(run.y_max), rw = (run.x_max - run.x_min) * SCALE, rh = (run.y_max - run.y_min) * SCALE;
-el("line", {x1: rx1, y1: ry1, x2: rx1 + rw, y2: ry1,
-  stroke: "var(--wall)", "stroke-width": 1.5, "stroke-dasharray": "6,3"});
-el("line", {x1: rx1, y1: ry1 + rh, x2: rx1 + rw, y2: ry1 + rh,
-  stroke: "var(--wall)", "stroke-width": 1.5, "stroke-dasharray": "6,3"});
-el("line", {x1: rx1, y1: ry1 + rh, x2: rx1, y2: ry1, stroke: "var(--wall)", "stroke-width": 1.5});
-el("line", {x1: rx1 + rw, y1: ry1 + rh, x2: rx1 + rw, y2: ry1, stroke: "var(--wall)", "stroke-width": 1.5});
+D.run_poly.forEach((p, i) => {
+  const q = D.run_poly[(i + 1) % D.run_poly.length];
+  const lien = p[0] === q[0] && (p[0] === run.x_min || p[0] === run.x_max);
+  el("line", {x1: tx(p[0]), y1: ty(p[1]), x2: tx(q[0]), y2: ty(q[1]), stroke: "var(--wall)", "stroke-width": 1.5,
+    ...(lien ? {} : {"stroke-dasharray": "6,3"})});
+});
 
 // y limit labels
 el("text", {x: rx1 + rw / 2, y: ry1 + rh + 12, "text-anchor": "middle", "font-size": "9",
@@ -632,7 +634,10 @@ def print_table(tags, dist_m, cam_x_m):
     """In bảng text ra stdout (hành vi cũ)."""
     print(f"Khoang cach camera-tag: {dist_m:.2f} m (tren san). Camera truoc tam xe: {cam_x_m:.3f} m (chi de goi y).")
     tuong = tuong_phong.tuong_dang_dung()
-    print(f"Vung chay: x [{X_MIN_MM}, {X_MAX_MM}] mm, y [{Y_MIN_MM}, {Y_MAX_MM}] mm.")
+    tuong, khung = tuong_phong.tuong_dang_dung(), tuong_phong.khung_dang_dung()
+    b = tuong_phong.bao(khung)
+    print(f"Vung chay ({tuong_phong.ten_dang_dung()}): x [{b['x_min_mm']}, {b['x_max_mm']}] mm, "
+          f"y [{b['y_min_mm']}, {b['y_max_mm']}] mm.")
     print(f"Tuong (ban do dang dung), cac goc (x, y) mm: {' '.join(f'({x},{y})' for x, y in tuong)}; "
           f"le an toan {MARGIN_MM} mm.")
     print(f"Phap tuyen vao phong = -zt (doc tu apriltag.yaml, xac nhan: localize.py dong 83-84).\n")
@@ -645,7 +650,7 @@ def print_table(tags, dist_m, cam_x_m):
     for t in sorted(tags, key=lambda t: t["id"]):
         x_mm, y_mm, yaw_rad = plan_pose(t, dist_m, cam_x_m)
         yaw_deg = math.degrees(yaw_rad)
-        warns = check_bounds(x_mm, y_mm)
+        warns = check_bounds(x_mm, y_mm, tuong, khung)
         dx_str = f"{'+' if x_mm >= 0 else ''}{x_mm:.0f}"
         dy_str = f"{'+' if y_mm >= 0 else ''}{y_mm:.0f}"
         note = "; ".join(warns) if warns else "OK"

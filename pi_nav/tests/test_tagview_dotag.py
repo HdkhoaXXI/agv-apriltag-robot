@@ -222,7 +222,7 @@ class TestApi(unittest.TestCase):
 
     def test_nguon_thuoc_dung_luot_vua_luu(self):
         wx, wy = pl.goc_tuong(pl.tuong_phong.tuong_dang_dung(tv.S.maps_dir))
-        body = {"diem": "TUDO", "rong": 192, "huong": 8, "Lx": 400 - wx, "Rx": 600 - wx, "Ly": 546 - wy, "Ry": 354 - wy}
+        body = {"diem": "TUDO", "rong": 192, "huong": 8, "Lx": 400 - wx, "Rx": 600 - wx, "Ly": 546 - wy, "Ry": 354 - wy, "xac_nhan": True}
         self.assertTrue(self.c.post("/api/place/save", json=body).get_json()["ok"])
         j = self.luu(nguon="thuoc")
         self.assertTrue(j["ok"], j)

@@ -46,7 +46,7 @@ class TestTrang(unittest.TestCase):
         for f in ("templates/index.html", "static/calib.js", "static/tagview.css"):
             self.assertNotIn("redbox", doc(f), f)
         self.assertNotIn("cal-warn", html)
-        self.assertGreater(html.index('id="nhat-ky"'), html.index('id="gap-verify"'))
+        self.assertGreater(html.index('id="nhat-ky"'), html.index('id="hc-kq"'))
         self.assertLess(html.index("nhatky.js"), html.index("tagview.js"))
 
 
@@ -74,6 +74,18 @@ class TestNhatKy(unittest.TestCase):
         self.c.eval(dau + ".onclick({ stopPropagation: function () {} });")
         self.assertTrue(self.j("__els['nhat-ky'].open"))
         self.assertIn("pitch −4,24°", self.j("__els['nk-ds'].innerHTML"))
+
+    def test_ke_hoach_loi_hien_ly_do(self):
+        self.c.eval("var __html = ''; document.getElementById('cal-info').insertAdjacentHTML = function (v, h) { __html += h; };"
+                    "__plan = { ok: false, error: 'tag 4 thiếu trường <zt>' };")
+        self.c.eval(doc("static", "calib.js"))
+        self.assertIn("Không lập được kế hoạch điểm đo: tag 4 thiếu trường &lt;zt&gt;.", self.j("__html"))
+        self.assertIn("tag 4 thiếu trường", self.j("__els['nk-ds'].innerHTML"))
+
+    def test_ke_hoach_cu_bao_loi_lap_lai(self):
+        self.c.eval("__plan.loi_lap_lai = 'hỏng';")
+        self.c.eval(doc("static", "calib.js"))
+        self.assertIn("lập lại bị lỗi: hỏng.", self.j("__els['nk-ds'].innerHTML"))
 
     def test_gop_trung_toi_da_100_va_xoa(self):
         self.c.eval("NhatKy.them('tin', 'a'); NhatKy.them('tin', 'b'); NhatKy.them('tin', 'a');")

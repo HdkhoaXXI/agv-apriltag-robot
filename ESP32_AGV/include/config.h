@@ -22,7 +22,9 @@
 // Chan va mach KHONG doi (board_new.h giu nguyen 21 / 35).
 // Ban 1.8.2 (24/12/2026, nguoi dung duyet): $EVT,PAUSE,TOF them truong CUOI <tof_mm> (so do ToF da loc luc dung,
 // pause_evt_core.h, test_pauseevt). Ly do PAUSE khac giu nguyen khung.
-#define FW_VERSION "1.8.2"
+// Ban 1.8.3-bien (26/12/2026, THU NGHIEM, nguoi dung duyet): lenh $EXIT - tien thang ra khoi vung sat bien (exit_core.h,
+// test_exit). Khong co ai gui $EXIT thi hanh vi y het 1.8.2.
+#define FW_VERSION "1.8.3-bien"
 
 // ---------- FIRMWARE QUET TAG (ban 1.9.0, env new_scan, -DSCAN_FW=1; new_release KHONG co co nay) ----------
 // Xe tu di qua cac diem + huong dung cua include/config_scan.h (AGV Map sinh, khong vao git) de camera Pi do lai tag.
@@ -484,6 +486,14 @@ constexpr uint32_t NAV_RUN_MAX_MS = 180000;    // ca 1 lenh GOTO
 constexpr uint32_t NAV_STALL_MS = 1000;        // |%| >= 10 ma rpm ~ 0 lien tuc -> dung (nhu t06 / t07)
 // Lenh TURN (ban 1.5.0): goc tuong doi, mrad; +-180 do = +-3141,6 mrad -> nhan toi +-3142.
 constexpr long TURN_MAX_MRAD = 3142;
+// Lenh EXIT (ban 1.8.3-bien, thu nghiem): tien thang ra khoi vung sat bien / hinh cam.
+constexpr float EXIT_V_MM_S = 60.0f;
+constexpr int EXIT_MAX_MM = 300;               // quang toi da
+constexpr int EXIT_STEP_MM = 10;               // buoc thu khi kiem duong thang
+constexpr int EXIT_LOSS_MM = 10;               // luc dau da < MAP_MARGIN_MM: khong duoc giam qua muc nay
+constexpr int EXIT_EXTRA_MM = 20;              // da ra roi: di them toi da
+constexpr float EXIT_YAW_MAX_RAD = 0.174533f;  // lech huong > 10 do -> dung
+static_assert(EXIT_V_MM_S >= MOVE_V_MIN_MM_S && EXIT_V_MM_S <= V_XE_MAX_MM_S, "EXIT_V_MM_S ngoai dai toc do");
 constexpr uint32_t NAV_CSV_MS = 100;           // $CSV,NAV khi dang RUN (env thu)
 
 // ---------- BO DEM DIEM KY VONG THAY THE (luat R.P.V; FINALFIX muc 1, 2026-11-28) ----------

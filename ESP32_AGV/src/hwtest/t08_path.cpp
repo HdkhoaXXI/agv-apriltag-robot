@@ -565,8 +565,10 @@ static void tick() {
     NavMode before = navMode();
     navTick(now, dt);
     if (navMode() != before) {
-        if (navMode() == NavMode::PAUSE) linkLog("PAUSE: %s (node %d/%d) - 'go' de chay tiep, 'stop' de huy", navPauseWhy(), pathIdx, finalPathLen);
+        if (navMode() == NavMode::PAUSE && navLastWasExit()) linkLog("PAUSE: %s - EXIT dung giua chung, 'go' khong chay not", navPauseWhy());
+        else if (navMode() == NavMode::PAUSE) linkLog("PAUSE: %s (node %d/%d) - 'go' de chay tiep, 'stop' de huy", navPauseWhy(), pathIdx, finalPathLen);
         if (navMode() == NavMode::DONE && navLastWasTurn()) { linkLog("XONG TURN (goc: xem EVT TURN_DONE)"); logPose(); }
+        else if (navMode() == NavMode::DONE && navLastWasExit()) { linkLog("XONG EXIT (quang: xem EVT EXIT)"); logPose(); }
         else if (navMode() == NavMode::DONE) { linkLog("XONG: sai so toi tam o dich %.0f mm (odometry)", followerLastErrMm()); logPose(); }
     }
     if (++s_tickN >= (int)(ODOM_PRINT_MS / CTRL_PERIOD_MS)) {

@@ -55,6 +55,8 @@ _EVT_FIELDS = {
     "PAUSE": (("why", str), ("path_idx", int), ("tof_mm", int)),
     # Lệnh TURN quay xong (firmware 1.5.0): góc yêu cầu, góc thực, sai số = thực - yêu cầu (mrad).
     "TURN_DONE": (("req_mrad", int), ("act_mrad", int), ("err_mrad", int)),
+    # Lệnh EXIT kết thúc (firmware 1.8.3-bien, thử nghiệm): OK hoặc lý do dừng, quãng đã đi, lệch hướng.
+    "EXIT": (("ket", str), ("mm", int), ("lech_mrad", int)),
     # Trường "dir" THÊM Ở CUỐI 2026-12-20 (khung xe 4 cản, firmware suy hướng lúc chạm):
     # F / B / CCW / CW / 0. Firmware cũ chỉ gửi 1 trường -> dir = None ("không rõ").
     "LIMIT": (("side", str), ("dir", str)),

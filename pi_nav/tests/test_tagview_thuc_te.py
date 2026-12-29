@@ -140,12 +140,12 @@ class TestJs(unittest.TestCase):
         with open(os.path.join(TV, "static", "place.js"), encoding="utf-8") as fh:
             c.eval(fh.read())
         j = lambda e: json.loads(c.eval("JSON.stringify(%s)" % e))
-        c.eval("window.PlaceBox.chonTuDo(); __els['pl-huong'].value = '90';")
-        self.assertEqual(j("[__els['pl-box'].hidden, __els['pl-huong-hang'].hidden]"), [False, False])
+        c.eval("window.PlaceBox.chon({ tu_do: true, yaw_deg: 0 }); __els['pl-huong'].value = '90';")
+        self.assertEqual(j("[__els['pl-huong-hang'].hidden, __els['pl-hc'].checked]"), [False, True])
         self.assertEqual(j("__els['pl-csv'].href"), "/api/place/csv?loai=tudo")
         c.eval("['Lx','Ly','Rx','Ry'].forEach(function (n, k) { __els['pl-' + n].value = String(100 + k); });"
                " __els['pl-luu'].on_click();")
-        self.assertEqual(j("__post[0]"), ["/api/place/save", {"diem": "TUDO", "rong": 192, "luot": "", "ghi_chu": "",
+        self.assertEqual(j("__post[0]"), ["/api/do/luu", {"diem": "TUDO", "rong": 192, "luot": "", "ghi_chu": "", "hieu_chuan": True,
                          "Lx": 100, "Ly": 101, "Rx": 102, "Ry": 103, "huong": 90}])
 
     def test_bang_thong_ke(self):

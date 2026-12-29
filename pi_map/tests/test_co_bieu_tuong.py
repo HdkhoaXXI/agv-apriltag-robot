@@ -73,9 +73,10 @@ class TestCoThat(unittest.TestCase):
             self.kiem(self.j("__arc")[0], 32, s, 0.5)
             self.kiem(self.j("__icon")[0][1], 60, s)
             self.ve(s, "live.tags_du_doan = { ids: [6] }; drawPredictedTags();")
-            self.kiem(self.j("__arc")[0], 169 * 2.2, s, 0.5)
-            self.ve(s, "drawTags();")
-            self.kiem(self.j("__sq")[0], 169, s)
+            self.assertEqual(self.j("__arc"), [])                  # khung theo thanh tag, không còn vòng tròn
+            h = self.j("tagHinh(mapData.tags[0])")
+            self.kiem(h["dai"], 250, s)
+            self.kiem(h["day"], 250, s, 0.25)
         self.assertEqual(self.j("__errors"), [])
 
 

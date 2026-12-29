@@ -53,9 +53,9 @@ camera_extrinsic:
   x_m: 0.143    # 20/12 KHUNG V11: ĐO THƯỚC tâm trục bánh -> mặt kính = 143 mm. Đối chiếu Inventor V11: 115,9 (trung điểm 2 lỗ gá M5 -> trục động cơ) + b 25 (lỗ gá -> mặt kính) = 140,9 mm, lệch +2,1 mm -> lấy số thước. Cũ 18/12: 0.1259 (suy từ mô hình)
   y_m: 0.000    # giữa thân xe (ĐO THƯỚC 2026-11-21: lệch ngang < 2 mm); 20/12 KHÔNG đo lại
   z_m: 0.310    # 20/12 KHUNG V11: ĐO THƯỚC sàn -> TÂM mặt kính = 310 mm (±5, sàn không phẳng), xe đủ 4 điểm tiếp đất. Cũ 18/12: 0.250 -> khung mới nâng camera +60 mm
-  roll_deg: 0.7   # 20/12: CHƯA ĐO LẠI trên khung V11 - giữ số 03/12 (TB 3 mẫu +1.4/+0.6/+0.1, phân tán ±0.65°)
-  pitch_deg: 0.0  # 20/12 KHUNG V11: ĐO BẰNG APP (chỉnh 0 trên sàn tại chỗ xe đứng, áp lên mặt trên thân camera) = 0,0 độ - camera song song sàn. Mô hình đoán xe chúi trước ~2,4° (bánh tự lựa thấp ~3 mm) KHÔNG thấy trên xe thật. Dương = chúi xuống. Cũ 18/12: 0.0 (tạm, chưa đo); cũ 03/12: -14.8
-  yaw_deg: 0.0   # dương = lệch sang trái
+  roll_deg: -0.45   # 20/12: CHƯA ĐO LẠI trên khung V11 - giữ số 03/12 (TB 3 mẫu +1.4/+0.6/+0.1, phân tán ±0.65°) | 8 vị trí đo thước 28/12/2026
+  pitch_deg: 0   # 20/12 KHUNG V11: ĐO BẰNG APP (chỉnh 0 trên sàn tại chỗ xe đứng, áp lên mặt trên thân camera) = 0,0 độ - camera song song sàn. Mô hình đoán xe chúi trước ~2,4° (bánh tự lựa thấp ~3 mm) KHÔNG thấy trên xe thật. Dương = chúi xuống. Cũ 18/12: 0.0 (tạm, chưa đo); cũ 03/12: -14.8 | 8 vị trí đo thước 28/12/2026
+  yaw_deg: -1.1   # dương = lệch sang trái | 8 vị trí đo thước 28/12/2026
 
 detector:
   nthreads: 2
@@ -139,13 +139,14 @@ send:
 # yt xuống dưới, zt đi VÀO tường). R_map_tag = [xt yt zt] (cột) – lúc nạp kiểm tra trực chuẩn và det = +1.
 # Pháp tuyến chỉ vào phòng = −zt. Tag cao hơn camera ~180–230 mm (z tag 429…481 – camera 250; ID7 z 760 cao hơn ~510 mm): xe tới quá gần tường thì tag ra khỏi mép trên khung (camera nằm ngang từ 18/12/2026).
 tags:
-  - {id: 7, size_mm: 168.5, x_mm:   -370, y_mm:   1800, z_mm: 450, yaw_deg: -90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 7, size_mm: 168.5, x_mm:   -390, y_mm:   1800, z_mm: 450, yaw_deg: -90}   # đo thước 28/12/2026
   - {id: 1, size_mm: 168.5, x_mm:  -1515, y_mm:   1000, z_mm: 465, yaw_deg: 0}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
   - {id: 2, size_mm: 168.5, x_mm:  -1515, y_mm:      0, z_mm: 430, yaw_deg: 0}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
-  - {id: 3, size_mm: 168.5, x_mm:   -120, y_mm:  -1575, z_mm: 468, yaw_deg: 90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 3, size_mm: 168.5, x_mm:   -120, y_mm:  -1575, z_mm: 465, yaw_deg: 90}   # đo thước 28/12/2026
   - {id: 4, size_mm: 168.5, x_mm:   1353, y_mm:   -553, z_mm: 485, yaw_deg: 180}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
   - {id: 5, size_mm: 168.5, x_mm:   1353, y_mm:    537, z_mm: 482, yaw_deg: 180}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
-  - {id: 8, size_mm: 168.5, x_mm:   -955, y_mm:   1800, z_mm: 230, yaw_deg: -90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
-  - {id: 9, size_mm: 168.5, x_mm:   -525, y_mm:  -1575, z_mm: 292, yaw_deg: 90}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
-  - {id: 10, size_mm: 168.5, x_mm:   1353, y_mm:      0, z_mm: 140, yaw_deg: 180}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 8, size_mm: 168.5, x_mm:  -1000, y_mm:   1830, z_mm: 230, yaw_deg: -90}   # đo thước 28/12/2026; dán trên cửa, lõm 30 mm so với tường
+  - {id: 9, size_mm: 168.5, x_mm:   -525, y_mm:  -1575, z_mm: 290, yaw_deg: 90}   # đo thước 28/12/2026
+  - {id: 10, size_mm: 168.5, x_mm:   1353, y_mm:     11, z_mm: 148, yaw_deg: 180}   # đo thước 28/12/2026
   - {id: 11, size_mm: 168.5, x_mm:  -1515, y_mm:    500, z_mm: 150, yaw_deg: 0}   # so do thuoc 2026-12-20, phong_thu_thuc_te e9f8a8bc
+  - {id: 12, size_mm: 168.5, x_mm:  -1515, y_mm:   -391, z_mm: 360, yaw_deg: 0}   # đo thước 28/12/2026

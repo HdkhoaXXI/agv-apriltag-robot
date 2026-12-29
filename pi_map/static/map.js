@@ -555,7 +555,8 @@ function tkLamLai() {
 function tkToaVe(b) {
     const el = document.getElementById("tk-toa");
     if (!el) return;
-    if (!b) { el.textContent = tkChon >= 0 && tkNhap ? tkDinhChu() : ""; el.classList.remove("err"); return; }
+    el.hidden = !tkNhap;                                  // chỉ có khi đang chỉnh sửa, khi đó luôn có chữ
+    if (!b) { el.textContent = !tkNhap ? "" : tkChon >= 0 && tkDinhChu() || "Chưa chọn đỉnh"; el.classList.remove("err"); return; }
     el.textContent = tkKeoKhong ? tkKeoKhong
         : `x ${Math.round(b.x)} · y ${Math.round(b.y)} mm` + (b.nhan ? " · bám " + b.nhan : "");
     el.classList.toggle("err", !!tkKeoKhong);
@@ -605,6 +606,7 @@ function tkNhapVe() {
     const d = tkNhapDoc(), btns = document.getElementById("tk-nhap-btns");
     el.textContent = tkNhap ? (d ? "Bản nháp tự lưu lúc " + tkGio(d.luc) : "Chưa có thay đổi")
                             : (d ? "Có bản nháp CHƯA LƯU lúc " + tkGio(d.luc) : "");
+    el.hidden = !el.textContent;
     el.classList.toggle("err", !tkNhap && !!d);
     if (btns) btns.hidden = !!tkNhap || !d;
 }
@@ -1176,7 +1178,7 @@ function tkPhongVe() {
     el.tabIndex = bam ? 0 : -1;
     const nap = document.getElementById("tk-nap");
     if (nap && p && tkNapMa && tkNapMa !== p.ma) { tkNapMa = null; nap.hidden = true; }   // đổi bản đồ: bỏ khối cũ
-    if (!p) { el.textContent = ""; return; }
+    if (!p) { el.textContent = "Mã –"; return; }
     const xe = p.esp ? (p.khop ? "khớp xe" : "KHÁC xe") : "xe chưa báo";
     el.textContent = `Mã ${p.ma} · ${p.so_hinh}/${p.obst_max} hình cấm · ${xe}`;
     el.title = `Mã khung của bản đồ đang dùng: ${p.ma}. Diện tích chạy có ${p.so_hinh} hình cấm`
@@ -1224,7 +1226,15 @@ function fitBox() {
 
 function fitView() {
     if (!mapData) return;
-    setView(viewFitBounds(view, fitBox(), 200));
+    const hop = fitBox();
+    setView(viewFitBounds(view, hop, 200));
+    for (let k = 0; showTags && k < 10; k++) {           // thanh / chữ của tag sát mép còn tràn thì nới khung
+        const t = tagTran();
+        if (Math.max(...t) <= 0.5) return;           // tagTran đã chừa lề 2 px
+        hop.x_min_mm -= t[0] / scale; hop.x_max_mm += t[1] / scale;
+        hop.y_max_mm += t[2] / scale; hop.y_min_mm -= t[3] / scale;
+        setView(viewFitBounds(view, hop, 200));
+    }
 }
 
 // Nút "Căn giữa gốc O" (btn-center): đưa khung nhìn về gốc toạ độ (0, 0), GIỮ NGUYÊN mức zoom.
@@ -1281,17 +1291,19 @@ function draw() {
     if (typeof drawQuetVong === "function") drawQuetVong();   // vòng phạm vi quét tag: dưới tag (live.js)
     if (showTags) drawTags();
     if (showTags && typeof drawTagSel === "function") drawTagSel();   // tag đang chọn ở thẻ Tag (tags.js)
-    if (typeof drawTagPick === "function") drawTagPick();             // ô vuông đang đặt, bám chuột (tags.js)
+    if (typeof drawTagPick === "function") drawTagPick();             // thanh tag đang đặt, bám chuột (tags.js)
     if (showGrid) drawOrigin();                        // gốc (0,0) đi cùng ô "Lưới"
     if (typeof drawLive === "function") drawLive();   // xe LIVE + nón camera + đường đi (live.js)
     if (typeof drawVttNon === "function") drawVttNon();               // nón + khung xe tại pose đang nhập (vitri.js)
     // ô / cạnh bị chướng ngại chặn: đi cùng lớp "Hình vẽ"
     if (typeof drawCtlChan === "function" && layerHien(mapData, LAYER_HINH)) drawCtlChan();
+    if (typeof drawThoat === "function") drawThoat();       // quạt hướng ra khỏi biên (thoat_bien.js)
     if (typeof drawCtlPick === "function") drawCtlPick();   // lớp chọn đích (ctl.js)
     if (typeof drawLoTrinhVe === "function") drawLoTrinhVe();   // lớp lộ trình, ô vừa chọn, xe ảo (lotrinh_ve.js)
     if (typeof drawQuetLo === "function") drawQuetLo();         // lớp "Lộ trình dò tag" (quet_sua.js)
     if (typeof drawXeVe === "function") drawXeVe();             // neo + tay nắm hình xe đang sửa
     if (drawing) drawDrawing();
+    if (typeof drawQuetNhan === "function") drawQuetNhan();     // "… m · chưa đặt" cạnh vòng quét (live.js)
     if (typeof drawOSangNhan === "function") drawOSangNhan();
 }
 
@@ -1500,7 +1512,7 @@ function drawObstacles() {
 }
 
 // ===== Nhiều tag cùng chỗ, chỉ khác z (2.0.0) =====
-// Cùng chỗ = |Δx| và |Δy| ≤ TAG_TRUNG_MM. Mỗi chùm vẽ MỘT ô vuông + MỘT nhãn "N Tag" (không chồng số).
+// Cùng chỗ = |Δx| và |Δy| ≤ TAG_TRUNG_MM. Mỗi chùm vẽ MỘT thanh + MỘT nhãn "N Tag" (không chồng số).
 const TAG_TRUNG_MM = 1;
 const TAG_CO_MD_MM = 169;                               // size_mm thiếu thì lấy mặc định này
 
@@ -1519,79 +1531,143 @@ function tagChum(tags) {
     return out;
 }
 
-// Chùm tag tại (mx, my) mm – vùng bấm = đúng ô vuông đang vẽ trên bản đồ; null = không có tag ở đó.
+// ===== Hình tag trên bản đồ: THANH chữ nhật nhìn từ trên xuống. MỌI chỗ vẽ / bấm tag dùng chung `tagHinh`. =====
+// Cạnh trước nằm đúng toạ độ mặt tag, phần dày lùi về sau mặt tag. Chỉ là hình vẽ: không liên quan size_mm, định vị.
+const TAG_DAI_O = 1;                                    // dài dọc mặt tag, theo cạnh ô lưới
+const TAG_DAY_O = 1 / 4;                                // dày, theo cạnh ô lưới
+const TAG_BAM_MIN_PX = 24;                              // mỗi chiều vùng bấm tối thiểu
+const TAG_CHU_MIN_PX = 10, TAG_CHU_O = 0.3;             // cỡ chữ: px tối thiểu, phần cạnh ô
+const TAG_CHU_KHE_PX = 4;                               // khe giữa đầu mũi tên và chữ
+const TAG_YAW_TUONG = { "+x": 180, "-x": 0, "+y": -90, "-y": 90 };
+
+const tagOMm = () => (mapData && mapData.grid && mapData.grid.cell_mm) || TK_O_MM;
+
+// hướng pháp tuyến mặt tag (vào phòng), độ: yaw_deg; thiếu thì suy từ −zt, rồi từ tên tường
+function tagYaw(t) {
+    if (t.yaw_deg !== undefined && t.yaw_deg !== null) return t.yaw_deg;
+    if (t.zt) return Math.atan2(-t.zt[1], -t.zt[0]) * 180 / Math.PI;
+    return TAG_YAW_TUONG[t.tuong] || 0;
+}
+
+// -> px CSS: x, y = điểm giữa cạnh trước; n = pháp tuyến, d = dọc mặt tag (vectơ đơn vị trên canvas, y xuống);
+//    dai, day; tam = tâm thanh; mui = chiều dài mũi tên pháp tuyến
+function tagHinh(t) {
+    const [x, y] = mmToCanvas(t.x_mm, t.y_mm), g = tagYaw(t) * Math.PI / 180;
+    const n = [Math.cos(g), -Math.sin(g)], o = sanPx(tagOMm());
+    const dai = o * TAG_DAI_O, day = o * TAG_DAY_O;
+    return { x, y, n, d: [-n[1], n[0]], dai, day, tam: [x - n[0] * day / 2, y - n[1] * day / 2],
+             mui: sanPx(t.size_mm || TAG_CO_MD_MM) };
+}
+
+// 4 góc của thanh, nới đều `le` px
+function tagGoc(h, le) {
+    const a = h.dai / 2 + (le || 0), b = h.day / 2 + (le || 0);
+    return [[-a, b], [a, b], [a, -b], [-a, -b]].map(([u, v]) =>
+        [h.tam[0] + u * h.d[0] + v * h.n[0], h.tam[1] + u * h.d[1] + v * h.n[1]]);
+}
+
+function tagDuongVien(h, le) {
+    ctx.beginPath();
+    tagGoc(h, le).forEach((p, k) => { if (k) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+    ctx.closePath();
+}
+
+// chữ của tag: luôn đứng thẳng, nằm trước mặt tag, quá đầu mũi tên. x, y = tâm chữ; rong tính theo phông đơn cách
+function tagNhanHop(h, chu) {
+    const co = Math.max(TAG_CHU_MIN_PX, Math.min(20, h.dai * TAG_CHU_O));
+    const rong = chu.length * Math.ceil(co * 0.62);      // trình duyệt làm tròn bề rộng từng ký tự
+    const xa = h.mui + TAG_CHU_KHE_PX + Math.abs(h.n[0]) * rong / 2 + Math.abs(h.n[1]) * co / 2;
+    return { x: h.x + h.n[0] * xa, y: h.y + h.n[1] * xa, rong, cao: co, co };
+}
+
+function tagVeNhan(h, chu) {
+    const k = tagNhanHop(h, chu), nen = nenVungChay();
+    ctx.font = `bold ${k.co}px monospace`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineJoin = "round"; ctx.lineWidth = 3; ctx.setLineDash([]);
+    ctx.strokeStyle = nen;                              // viền màu nền: đọc được khi đè lên lưới / chỉ số ô
+    if (ctx.strokeText) ctx.strokeText(chu, k.x, k.y);
+    ctx.fillStyle = themeTextOn(nen);
+    ctx.fillText(chu, k.x, k.y);
+}
+
+function tagVeMuiTen(h) {
+    ctx.strokeStyle = TH.tagNormal;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(h.x + h.n[0] * h.mui, h.y + h.n[1] * h.mui); ctx.stroke();
+}
+
+const tagChumChu = c => (c.tags.length > 1 ? `${c.tags.length} Tag` : `${c.tags[0].id}`);
+const tagChumHinh = c => tagHinh(Object.assign({}, c.tags[0], { x_mm: c.x_mm, y_mm: c.y_mm, size_mm: c.size_mm }));
+// tag đề xuất: hướng theo tường sẽ dán (yaw_tuong_deg, thiếu thì theo tên tường)
+const tagMoiHinh = d => tagHinh({ x_mm: d.x_mm, y_mm: d.y_mm, size_mm: d.size_mm, tuong: d.tuong, yaw_deg: d.yaw_tuong_deg });
+
+// Chùm tag tại (mx, my) mm: trong thanh đã xoay, mỗi chiều nới tới TAG_BAM_MIN_PX; nhiều tag thì lấy tâm gần nhất.
 function tagChumTai(mx, my) {
+    const [px, py] = mmToCanvas(mx, my), EPS = 0.01;
+    let tot = null, xa = Infinity;
     for (const c of tagChum(mapData && mapData.tags)) {
-        const nua = sanPx(c.size_mm) / 2 / scale;
-        if (Math.abs(mx - c.x_mm) <= nua && Math.abs(my - c.y_mm) <= nua) return c;
+        const h = tagChumHinh(c), dx = px - h.tam[0], dy = py - h.tam[1];
+        if (Math.abs(dx * h.d[0] + dy * h.d[1]) > Math.max(h.dai, TAG_BAM_MIN_PX) / 2 + EPS
+            || Math.abs(dx * h.n[0] + dy * h.n[1]) > Math.max(h.day, TAG_BAM_MIN_PX) / 2 + EPS) continue;
+        const r = Math.hypot(dx, dy);
+        if (r < xa) { xa = r; tot = c; }
     }
-    return null;
+    return tot;
+}
+
+// Tag sát mép: phần thanh / chữ tràn khỏi khung nhìn, px mỗi phía [trái, phải, trên, dưới]. Tag ở hẳn ngoài khung: bỏ qua.
+function tagTran() {
+    const LE = 2, tran = [0, 0, 0, 0];
+    const xet = (h, chu) => {
+        if (h.x < 0 || h.x > view.w || h.y < 0 || h.y > view.h) return;
+        const k = tagNhanHop(h, chu);
+        for (const [x, y] of tagGoc(h, LE).concat([[k.x - k.rong / 2 - LE, k.y - k.cao / 2 - LE],
+                                                   [k.x + k.rong / 2 + LE, k.y + k.cao / 2 + LE]])) {
+            tran[0] = Math.max(tran[0], -x); tran[1] = Math.max(tran[1], x - view.w);
+            tran[2] = Math.max(tran[2], -y); tran[3] = Math.max(tran[3], y - view.h);
+        }
+    };
+    for (const c of tagChum(mapData.tags)) xet(tagChumHinh(c), tagChumChu(c));
+    if (typeof tinTagMoi === "function") for (const d of tinTagMoi()) xet(tagMoiHinh(d), `${d.id}?`);
+    return tran;
 }
 
 function drawTags() {
     if (!mapData.tags) return;
-    for (const c of tagChum(mapData.tags)) {
-        const t = c.tags[0], n = c.tags.length;
-        const [cx, cy] = mmToCanvas(c.x_mm, c.y_mm);
-        const sz = sanPx(c.size_mm) / 2;
-        // hướng pháp tuyến mặt tag (vào phòng), độ: yaw_deg của bản đồ, thiếu thì suy từ −zt
-        const yawDeg = (t.yaw_deg !== undefined && t.yaw_deg !== null)
-            ? t.yaw_deg
-            : (t.zt ? Math.atan2(-t.zt[1], -t.zt[0]) * 180 / Math.PI : 0);
-        // hình vuông tag – xoay theo yaw (canvas y hướng xuống nên dùng dấu âm); tag nghiêng góc tuỳ ý vẽ đúng
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.save();
-        ctx.rotate(-yawDeg * Math.PI / 180);
+    const ds = tagChum(mapData.tags).map(c => ({ c, h: tagChumHinh(c) }));
+    ctx.save();
+    for (const { c, h } of ds) {
         // màu theo điểm tin cậy (tintag.js): đạt / chưa rõ / nghi dời; chưa xếp loại -> màu tag thường
-        const mauTin = (typeof tinTagMau === "function" && c.tags.length === 1) ? tinTagMau(t.id) : null;
+        const mauTin = (typeof tinTagMau === "function" && c.tags.length === 1) ? tinTagMau(c.tags[0].id) : null;
+        tagDuongVien(h);
         ctx.fillStyle = mauTin || TH.tag;
-        ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
+        ctx.fill();
         ctx.strokeStyle = TH.tagEdge;
         ctx.lineWidth = typeof quetTrong === "function" && quetTrong(c.x_mm, c.y_mm) ? 2.5 : 1;   // trong vòng quét: viền đậm
-        ctx.strokeRect(-sz, -sz, sz * 2, sz * 2);
-        ctx.restore();
-        // mũi tên hướng pháp tuyến (−zt chỉ vào phòng)
-        if (t.zt) {
-            const nx = -t.zt[0], ny = -t.zt[1];  // pháp tuyến vào phòng
-            const len = sz * 2;
-            ctx.strokeStyle = TH.tagNormal;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            // canvas: x sang phải, y xuống; map: x sang phải, y lên → đảo ny
-            ctx.lineTo(nx * len, -ny * len);
-            ctx.stroke();
-        }
-        // ID (hoặc "N Tag" khi nhiều tag cùng chỗ) – chữ đen / trắng theo độ chói của nền tag
-        ctx.fillStyle = themeTextOn(mauTin || TH.tag, nenVungChay());
-        ctx.font = `bold ${Math.max(10, sz * (n > 1 ? 0.45 : 0.9))}px monospace`;
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(n > 1 ? `${n} Tag` : `${t.id}`, 0, 0);
-        ctx.restore();
+        ctx.stroke();
+        tagVeMuiTen(h);
     }
+    for (const { c, h } of ds) tagVeNhan(h, tagChumChu(c));           // chữ sau cùng: không bị thanh khác che
+    ctx.restore();
     drawTagMoi();
 }
 
-// Tag MỚI đang được đề xuất (chưa có trong apriltag.yaml): ô vuông nét ĐỨT màu tím + "ID?" – chỉ là đề xuất,
+// Tag MỚI đang được đề xuất (chưa có trong apriltag.yaml): thanh nét ĐỨT màu tím + "ID?" – chỉ là đề xuất,
 // phải bấm "Áp dụng các dòng đã chọn" ở thẻ Tag mới thành tag thật.
 function drawTagMoi() {
     if (typeof tinTagMoi !== "function") return;
     for (const d of tinTagMoi()) {
-        const [cx, cy] = mmToCanvas(d.x_mm, d.y_mm);
-        const sz = sanPx(d.size_mm || TAG_CO_MD_MM) / 2;
+        const h = tagMoiHinh(d);
         ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(-(d.yaw_tuong_deg || 0) * Math.PI / 180);
+        tagDuongVien(h);
         ctx.setLineDash([5, 4]);
         ctx.strokeStyle = TH.tagMoi;
         ctx.lineWidth = 2;
-        ctx.strokeRect(-sz, -sz, sz * 2, sz * 2);
+        ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = TH.tagMoi;
-        ctx.font = `bold ${Math.max(10, sz * 0.8)}px monospace`;
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(`${d.id}?`, 0, 0);
+        tagVeMuiTen(h);
+        tagVeNhan(h, `${d.id}?`);
         ctx.restore();
     }
 }

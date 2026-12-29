@@ -154,7 +154,7 @@ function ltVatTren(k) {
 }
 
 // ----- mẫu xem trước: chỉ ở thẻ Hiển thị, cho lớp đang chỉnh; hình tạm, KHÔNG vào danh sách vật cản, không lưu -----
-let ltThu = "";                              // "" | "chon" | "vat" | "vien" | "non-that" | "non-pose"
+let ltThu = "";                              // "" | "chon" | "vat" | "vien" | "non-<khoá của NON>"
 function ltThuTat() { ltThu = ""; }
 
 function ltThuO() {                          // ô chọn gần nhất, chưa có thì ô giữa diện tích chạy
@@ -755,15 +755,16 @@ function drawXeVe() {
 }
 
 
-// ---------------------------------------------------------------- menu "Nón cam", trình duyệt nhớ (vẽ: live.js)
-const NON_KHOA_NHO = "non-cam";
-const NON_TRUONG = ["hien", "mau", "alpha", "net"];
+// ---------------------------------------------------------------- menu "Nón xe", trình duyệt nhớ (vẽ: live.js, thoat_bien.js)
+const NON_KHOA_NHO = "non-cam";       // tên cũ của mục: GIỮ để cấu hình đã lưu không mất
+const NON_TRUONG = k => ["hien", "mau", "alpha", "net"].filter(f => f in NON[k]);
+const nonNetOk = (k, v) => LAYER_NET.indexOf(v) >= 0 || (v === "khong" && k in NON_QUAT_ALPHA);     // "không" viền: chỉ hai quạt
 
 function nonDat(k, f, v) {
     const l = NON[k];
     if (f === "hien") l.hien = !!v;
     else if (f === "mau") l.mau = String(v);
-    else if (f === "net") l.net = LAYER_NET.indexOf(v) >= 0 ? v : "lien";
+    else if (f === "net") l.net = nonNetOk(k, v) ? v : "lien";
     else l.alpha = v === null ? null : Math.max(0, Math.min(100, Number(v) || 0)) / 100;
 }
 
@@ -771,7 +772,7 @@ function nonHien() {
     for (const k in NON) {
         $(`non-${k}-hien`).checked = NON[k].hien;
         $(`non-${k}-mau`).value = themeHex(NON[k].mau || nonNen(k));
-        $(`non-${k}-alpha`).value = String(Math.round(nonAlpha(k) * 100));
+        if ("alpha" in NON[k]) $(`non-${k}-alpha`).value = String(Math.round(nonAlpha(k) * 100));
         $(`non-${k}-net`).value = NON[k].net;
     }
 }
@@ -779,7 +780,7 @@ function nonHien() {
 function nonGan() {
     let nho = {};
     try { nho = JSON.parse(uiRecall(NON_KHOA_NHO, "{}")) || {}; } catch (e) {}
-    for (const k in NON) for (const f of NON_TRUONG) {
+    for (const k in NON) for (const f of NON_TRUONG(k)) {
         const v = nho[k] && nho[k][f];
         if (v !== undefined) nonDat(k, f, f === "alpha" && v !== null ? v * 100 : v);
     }
@@ -795,6 +796,7 @@ function nonMauVe(k) {
         if (!o) return;
         p = { x_mm: l.x0_mm + (o[0] + .5) * l.cell_mm, y_mm: l.y0_mm + (o[1] + .5) * l.cell_mm, th_deg: 0 };
     }
+    if (nonLaQuat(k)) { if (!drawThoatCo()) tbVe(Object.assign({ cho: "OK" }, TB_MAU, { x_mm: p.x_mm, y_mm: p.y_mm }), [k]); return; }
     if (k === "pose") drawNonPose(p); else drawCamCone({ x_mm: p.x_mm, y_mm: p.y_mm, th_mrad: p.th_deg * Math.PI / .18 }, k);
 }
 
@@ -804,7 +806,7 @@ $("non-gear").addEventListener("click", () => {
     if (!g.hidden) { nonHien(); ltThu = "non-pose"; } else if (ltThu.indexOf("non-") === 0) ltThu = "";
     ctlDraw();
 });
-for (const k in NON) for (const f of NON_TRUONG) {
+for (const k in NON) for (const f of NON_TRUONG(k)) {
     const el = $(`non-${k}-${f}`);
     el.addEventListener(f === "mau" || f === "alpha" ? "input" : "change", () => {
         nonDat(k, f, f === "hien" ? el.checked : el.value);

@@ -8,7 +8,8 @@
 
 Phát hiện + lọc tag = đúng `localize.Localizer` với `pi_nav/config/apriltag.yaml` (không có bộ lọc riêng).
 Chỉ xử lý khi có người đang mở trang (yêu cầu trong 15 s gần nhất); không ai xem -> ngắt luồng camlive.
-Không mở /dev/video, không bật / tắt camlive, không tự gửi gì cho ESP32, không ghi apriltag.yaml.
+Không mở /dev/video, không bật / tắt camlive, không tự gửi gì cho ESP32. apriltag.yaml: CHỈ ghi khối
+`camera_extrinsic` khi người dùng bấm "Áp dụng" / "Quay lại bộ cũ" ở mục Hiệu chuẩn extrinsic (ext_web.py).
 Ngoại lệ duyệt 2026-12-02: nút "Bật định vị" (/api/loc/start) CHỈ `start` agv-loc.service (dịch vụ đó gửi POSE).
 Control v4l2 được GHI khi người dùng thao tác trên trang, và (1.8.4) tự nạp file đã lưu mới nhất khi khởi động /
 cắm lại camera; chỉ các control trong `v4l2mon.ALLOW_CTRLS` – xem v4l2mon.py. Chế độ "Agent tự chỉnh": che_do.py, tu_chinh.py.
@@ -40,7 +41,6 @@ PI_NAV = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, PI_NAV)
 
-import cam_center                                                # noqa: E402
 import calib_session                                             # noqa: E402
 import check_pose                                                # noqa: E402
 import imgstd                                                    # noqa: E402
@@ -48,14 +48,16 @@ import loc_service                                               # noqa: E402
 import place_log                                                 # noqa: E402
 import thuc_te                                                  # noqa: E402
 import do_tag                                                   # noqa: E402
+import ext_web                                                  # noqa: E402
 import prof                                                      # noqa: E402
 import tagdiag                                                   # noqa: E402
 import che_do                                                    # noqa: E402
 import tu_chinh                                                  # noqa: E402
 import v4l2mon                                                   # noqa: E402
+import do_xe                                                     # noqa: E402
 import verify                                                    # noqa: E402
 from mjpeg import MjpegReader                                    # noqa: E402
-from localize import Localizer, SourceError, mem_mb              # noqa: E402
+from localize import Localizer, SourceError, mem_mb, tao_detector  # noqa: E402
 from sysload import CpuMeter                                     # noqa: E402
 from navconfig import ConfigError, TagWatch, ack_path, load_config   # noqa: E402
 
@@ -119,6 +121,7 @@ class State:
         self.reader = None
         self.sim = None
         self.plan = None          # dữ liệu điểm đo (plan_calib_poses.plan_data)
+        self.plan_loi = None      # lý do ngắn của lần lập kế hoạch gần nhất bị lỗi (None = lập được)
         self.calib_loc = None     # Localizer RIÊNG cho lúc chụp (không dùng chung với luồng hiển thị)
         self.capturing = False
         self.data_root = check_pose.DATA_ROOT
@@ -127,8 +130,9 @@ class State:
         self.live_url = None      # /api/live của pi_map (CHỈ GET)
         self.pose_file = None     # pose_last.json của localize (chỉ đọc)
         self.tk = None            # thuc_te.ThongKe
-        # mẫu "tâm tag ở điểm chính" (hiệu chuẩn roll / pitch / z trực tiếp, 2026-11-19)
-        self.center = {"busy": None, "last": None}
+        # "Hiệu chuẩn extrinsic" (ext_web.py)
+        self.ext = {"busy": None, "last": None}
+        self.chay_fn = None       # () -> lý do KHÔNG được ghi extrinsic (xe chạy / có lộ trình); None = không kiểm được
         self.slots = {}           # tên chặng -> Slot (chỉ để /api/diag báo số khung bỏ)
 
     def touch(self):
@@ -165,6 +169,17 @@ S = State()
 CPU = CpuMeter()                    # CPU của agv-tag và của cả Pi (đọc /proc, mốc lần hỏi trước)
 
 
+def lap_ke_hoach():
+    """Lập (lại) kế hoạch điểm đo. Lỗi -> giữ kế hoạch cũ (nếu có) và nhớ lý do cho trang."""
+    try:
+        S.plan, S.plan_loi = calib_session.build_plan(S.cfg, S.plan_K), None
+    except Exception as e:                       # noqa: BLE001 – trang vẫn chạy
+        loi = calib_session.ly_do(e)
+        if loi != S.plan_loi:                    # trang hỏi lại nhiều lần: chỉ ghi log khi lý do đổi
+            print(f"CANH BAO: khong lap duoc ke hoach diem do: {type(e).__name__}: {e}", flush=True)
+        S.plan_loi = loi
+
+
 def reload_tags():
     """apriltag.yaml đổi -> thay bảng tag tại chỗ (cfg dùng chung mọi chặng) và lập lại kế hoạch điểm đo."""
     with S.lock:
@@ -172,10 +187,7 @@ def reload_tags():
     if not msg:
         return
     print(msg, flush=True)
-    try:
-        S.plan = calib_session.build_plan(S.cfg, S.plan_K)
-    except Exception as e:                       # noqa: BLE001 – trang vẫn chạy
-        print(f"CANH BAO: khong lap lai duoc ke hoach diem do: {e}", flush=True)
+    lap_ke_hoach()
 
 
 def stage_tags():
@@ -266,9 +278,7 @@ def _err(e, nap=0.0):
 def set_det_threads(loc, cfg, nthreads):
     """Đặt `nthreads` của detector RIÊNG cho tagview, KHÔNG sửa `apriltag.yaml` (localize.py dùng chung file đó).
     Họ tag / quad_decimate giữ nguyên theo cấu hình."""
-    from pupil_apriltags import Detector
-    loc.detector = Detector(families=cfg.family, nthreads=int(nthreads),
-                            quad_decimate=float(cfg.detector["quad_decimate"]))
+    loc.detector = tao_detector(cfg, nthreads)
     return loc
 
 
@@ -707,7 +717,7 @@ def _tc_do_khung(loc, n, kiem, du):
         t_xl += time.monotonic() - t_a
         dung = [o for o in res["tags"] if "reject" not in o]
         ex, p = tagdiag.exposure_stats(und), res["pose"]
-        khung.append({"ids": [o["id"] for o in dung], "margin": [o["margin"] for o in dung],
+        khung.append({"sang_tag": tagdiag.sang_vung_tag(und, [o["goc_px"] for o in dung]), "ids": [o["id"] for o in dung], "margin": [o["margin"] for o in dung],
                       "reproj": [o["reproj"] for o in dung], "sat": ex["sat"], "dark": ex["dark"], "mean": ex["mean"],
                       "pose": None if p is None else (p[0], p[1], math.degrees(p[2]))})
         if len(khung) == 3 and not any(k["ids"] for k in khung):
@@ -909,7 +919,7 @@ def api_v4l2_tu_chinh(viec):
         return _json_err("khong theo doi v4l2 (--no-v4l2)")
     ten, lech = None, []
     if viec == "bat":
-        loi = S.tc.bat("khoi_dong" if d.get("nguon") == "khoi_dong" else "web")
+        loi = S.tc.bat("khoi_dong" if d.get("nguon") == "khoi_dong" else "web", d.get("cach"))
     elif viec == "dung":
         loi = S.tc.dung()
     elif viec == "ap_dung":
@@ -979,12 +989,12 @@ def api_calib_plan():
     """Kế hoạch điểm đo (hướng dẫn đo thước + bảng 'camera thấy tag nào' + sơ đồ phòng). CHỈ ĐỌC."""
     S.touch()
     reload_tags()
-    if calib_session.plan_cu(S.plan):                # "Cập nhật map" bên pi_map đổi tường
-        try:
-            S.plan = calib_session.build_plan(S.cfg, S.plan_K)
-        except Exception as e:                       # noqa: BLE001 – giữ kế hoạch cũ
-            print(f"CANH BAO: khong lap lai duoc ke hoach diem do: {e}", flush=True)
-    return jsonify(S.plan or {})
+    # "Cập nhật map" bên pi_map đổi tường / vùng chạy, hoặc lần trước lỗi -> lập lại
+    if S.cfg is not None and S.plan_K is not None and (S.plan_loi or not S.plan or calib_session.plan_cu(S.plan)):
+        lap_ke_hoach()
+    if not S.plan:
+        return _json_err(S.plan_loi or "chưa có cấu hình định vị", 200)      # trang vẫn chạy, chỉ hiện lý do
+    return jsonify(dict(S.plan, loi_lap_lai=S.plan_loi) if S.plan_loi else S.plan)
 
 
 # ----------------------------------------------- "Đặt xe theo bảng tag": mốc lộ trình + đo thước rìa bánh (2.0.0)
@@ -994,9 +1004,9 @@ def _walls():
 
 def _marks():
     """Mốc của AGV Map + cảnh báo sát tường (cùng luật với các điểm Tag)."""
-    walls = _walls()
+    walls, khung = _walls(), place_log.tuong_phong.khung_dang_dung(S.maps_dir)
     pcp = calib_session.pcp
-    return [dict(m, warns=pcp.check_bounds(m["x_mm"], m["y_mm"], walls))
+    return [dict(m, warns=pcp.check_bounds(m["x_mm"], m["y_mm"], walls, khung))
             for m in place_log.moc_lo_trinh(S.maps_dir)]
 
 
@@ -1017,11 +1027,19 @@ def _pose_web():
     return place_log.pose_web(live, info)
 
 
+@app.route("/api/pin")
+def api_pin():
+    """Pin + cờ mức của ESP, chép từ AGV Map (CHỈ GET). AGV Map không trả lời -> live = null. Không đánh thức xử lý ảnh."""
+    d = _read_json(S.live_url) if S.live_url else None
+    return jsonify({"live": {k: d.get(k) for k in ("frame_age_s", "sta", "batt")} if isinstance(d, dict) else None})
+
+
 @app.route("/api/place/marks")
 def api_place_marks():
     S.touch()
     wx, wy = place_log.goc_tuong(_walls())
-    return jsonify({"marks": _marks(), "wall_x": wx, "wall_y": wy, "rong": place_log.RONG_MM})
+    return jsonify({"marks": _marks(), "wall_x": wx, "wall_y": wy, "rong": place_log.RONG_MM,
+                    "tuong": {t: place_log.cac_tuong(t, _walls(), getattr(S.cfg, "tags", None)) for t in "xy"}})
 
 
 @app.route("/api/place/log")
@@ -1048,6 +1066,17 @@ def _odo_web():
     return p["x_mm"], p["y_mm"], math.degrees(p["th_mrad"] / 1000.0)
 
 
+def _pose_cam():
+    """Tâm xe theo camera (mm, mm, độ): Live còn mới thì lấy từ đó, không thì POSE localize vừa gửi (≤ 5 s); không có -> None."""
+    with S.lock:
+        diag = S.diag if S.diag_fresh() else None
+    if diag is not None:
+        p = diag.get("pose")
+        return p and (1000 * p["x"], 1000 * p["y"], p["yaw"])
+    c = thuc_te.camera_moi(os.path.dirname(S.pose_file)) if S.pose_file else None
+    return c and (c["x_mm"], c["y_mm"], c["yaw_deg"])
+
+
 def _save_tu_do(d, do, rong, wall):
     """Tab "Tự do": không có điểm kế hoạch. Ghi data/<ngày>/vi_tri_thuc.csv (đúng cột thuc_te.COT)."""
     try:
@@ -1056,29 +1085,43 @@ def _save_tu_do(d, do, rong, wall):
         row, canh = thuc_te.ghi(S.data_root, do, huong, wall, web=_odo_web(), cam=cam,
                                 luot=d.get("luot", ""), ghi_chu=d.get("ghi_chu", ""), rong=rong)
     except ValueError as e:
-        return _json_err(str(e))
+        return {"ok": False, "error": str(e)}, 400
     except OSError as e:
-        return _json_err(f"khong ghi duoc file: {e}", 500)
+        return {"ok": False, "error": f"khong ghi duoc file: {e}"}, 500
     kq = {k: row[k] for k in ("x_that", "y_that", "th_that", "kc_banh_mm")}
-    return jsonify({"ok": True, "file": os.path.join(S.data_root, time.strftime("%Y-%m-%d"), thuc_te.TEN),
-                    "kq": kq, "canh": canh})
+    return {"ok": True, "file": os.path.join(S.data_root, time.strftime("%Y-%m-%d"), thuc_te.TEN), "kq": kq, "canh": canh,
+            "row": row}, 200
 
 
 @app.route("/api/place/save", methods=["POST"])
 def api_place_save():
-    """Ghi MỘT lượt đo. Toạ độ kế hoạch do máy chủ tự lấy (không tin số của trang), trừ hướng sửa tay của mốc."""
+    """Ghi MỘT lượt đo (đường cũ; trang dùng /api/do/luu). Điểm Tag / mốc đòi Live bật."""
     S.touch()
     d = request.get_json(silent=True)
     if not isinstance(d, dict):
         return _json_err("can than JSON")
+    j, ma = _luu_luot(d, True)
+    j.pop("row", None)
+    return jsonify(j), ma
+
+
+def _luu_luot(d, can_live):
+    """Ghi một lượt đo -> (dict trả lời, mã HTTP); ghi được thì có thêm `row`. Toạ độ kế hoạch do máy chủ tự lấy (không tin số
+    của trang), trừ hướng sửa tay của mốc. Lệch camera quá ngưỡng mà chưa `xac_nhan` -> 409, không ghi. can_live = False: Live tắt vẫn ghi, cột camera để trống."""
+    def _json_err(msg, code=400):
+        return {"ok": False, "error": msg}, code
     diem = str(d.get("diem", ""))
     try:
         do = [_so(d, k) for k in place_log.DO]
         rong = _so(d, "rong", 50, 600)
-    except ValueError as e:
+        tags = getattr(S.cfg, "tags", None)
+        wall = place_log.chon_tuong_tu(_walls(), tags, d)
+        cam_xe = None if d.get("xac_nhan") is True else _pose_cam()
+        so = place_log.doi_chieu(do, wall, cam_xe, _walls(), tags) if cam_xe else {"qua": False}
+    except (TypeError, ValueError) as e:
         return _json_err(str(e))
-    walls = _walls()
-    wall = place_log.goc_tuong(walls)
+    if so["qua"]:
+        return {"ok": False, "can_xac_nhan": True, "error": f"lệch camera {so['lech_mm']} mm, {so['lech_deg']:g}°, chưa xác nhận", **so}, 409
     if diem == place_log.TU_DO:
         return _save_tu_do(d, do, rong, wall)
     extra, tag = {}, None
@@ -1102,9 +1145,12 @@ def api_place_save():
         kh = (m["x_mm"], m["y_mm"], yaw)
         extra = {"o_i": m["i"], "o_j": m["j"], "xoay_deg": m["xoay"]}
     if not S.diag_fresh():
-        return _json_err("Live dang tat: bat Live de co khung moi truoc khi ghi")
-    with S.lock:
-        diag = S.diag or {}
+        if can_live:
+            return _json_err("Live dang tat: bat Live de co khung moi truoc khi ghi")
+        diag = {}
+    else:
+        with S.lock:
+            diag = S.diag or {}
     c = diag.get("camera")
     cam = (place_log.tron(c["x"] * 1000), place_log.tron(c["y"] * 1000), c["yaw"]) if c else None
     try:
@@ -1123,13 +1169,13 @@ def api_place_save():
                  "cam_dat_y": place_log.tron(kq["y_that"] + cx * math.sin(th)),
                  "dist_m": seen.get("dist_m", "")}
     row, kq = place_log.dong_moi(diem, do, kh, wall, rong, luot=str(d.get("luot", ""))[:20],
-                                 ghi_chu=str(d.get("ghi_chu", ""))[:200], gio=time.strftime("%H:%M"),
+                                 ghi_chu=str(d.get("ghi_chu", ""))[:200], gio=time.strftime("%H:%M:%S"),
                                  web=_pose_web(), cam=cam, extra=extra)
     try:
         path = place_log.them_dong(S.data_root, place_log.loai_diem(diem), time.strftime("%Y-%m-%d"), row)
     except OSError as e:
         return _json_err(f"khong ghi duoc file: {e}", 500)
-    return jsonify({"ok": True, "file": path, "kq": kq})
+    return {"ok": True, "file": path, "kq": kq, "row": row}, 200
 
 
 @app.route("/api/place/delete", methods=["POST"])
@@ -1285,9 +1331,16 @@ def _tk():
 # ------------------------------------------------------------------------- kiểm chứng định vị (2026-11-22)
 @app.route("/api/verify/write", methods=["POST"])
 def api_verify_write():
-    """Ghi 1 dòng kiểm chứng -> data/<ngày>/verify_<HHMMSS>.csv (không ghi đè)."""
+    """Ghi 1 dòng kiểm chứng -> data/<ngày>/verify_<HHMMSS>.csv (không ghi đè). {"nguon": "thuoc"} = vị trí thật lấy từ lượt đo
+    thước mới nhất (mục "Kiểm tra sai số"); không có = ô "Vị trí xe THẬT" như cũ."""
     S.touch()
-    r, real, d = _verify_now()
+    if (request.get_json(silent=True) or {}).get("nguon") == "thuoc":
+        s = SO_SANH()
+        if "so" not in s:
+            return _json_err(s["ly_do"], 409)
+        r, real, d = s["so"], s["_that"], s["_diag"]
+    else:
+        r, real, d = _verify_now()
     if real is None:
         return _json_err("chua nhap 'Vi tri xe THAT'")
     if not S.diag_fresh():
@@ -1302,58 +1355,9 @@ def api_verify_write():
     return jsonify({"ok": True, "file": path, "verify": r})
 
 
-# ------------------------------------------------------- mẫu "tâm tag ở ĐIỂM CHÍNH" (roll / pitch / z)
-def _center_job(frames):
-    def tick():
-        S.hold_cam()                             # giữ luồng camlive trong lúc chụp
-        with S.lock:
-            if S.center["busy"]:
-                S.center["busy"]["n"] += 1
-
-    rows, path, err = [], None, ""
-    try:
-        loc = _calib_loc()
-        if S.sim is not None:
-            src = calib_session.SimSource(S.cfg, S.sim.render, S.robot or (0.0, 0.0, 0.0), on_frame=tick)
-        else:
-            src = calib_session.StreamSource(S.reader, on_frame=tick)
-        rows = cam_center.measure_sample(loc, S.cfg, src, frames)
-        if rows:
-            path = cam_center.write_sample(os.path.join(S.data_root, time.strftime("%Y-%m-%d")), rows)
-        else:
-            err = "khong tag nao xep duoc 4 goc trong cac khung vua lay - KHONG ghi file"
-    except Exception as e:                       # noqa: BLE001 – báo lên trang, không chết luồng
-        err = f"{type(e).__name__}: {e}"
-    finally:
-        with S.lock:
-            S.center = {"busy": None, "last": {"rows": rows, "file": path, "error": err,
-                                               "time": time.strftime("%H:%M:%S")}}
-        S.capturing = False
-
-
-@app.route("/api/center/state")
-def api_center_state():
-    S.touch()
-    with S.lock:
-        c = dict(S.center)
-    return jsonify({**c, "frames_min": cam_center.FRAMES_MIN, "tol_px": cam_center.CENTER_TOL_PX,
-                    "fields": cam_center.SAMPLE_FIELDS})
-
-
-@app.route("/api/center/sample", methods=["POST"])
-def api_center_sample():
-    """Ghi 1 mẫu: trung vị >= 30 khung -> data/<ngày>/cam_center_<HHMMSS>.csv. KHÔNG ghi yaml, không ghi v4l2."""
-    S.touch()
-    if S.capturing:
-        return _json_err("dang chup diem khac hoac dang tu chinh camera, cho xong")
-    if S.cfg is None or (S.reader is None and S.sim is None):
-        return _json_err("chua co nguon anh")
-    frames = cam_center.clamp_frames((request.get_json(silent=True) or {}).get("frames"))
-    S.capturing = True
-    with S.lock:
-        S.center = {"busy": {"n": 0, "total": frames}, "last": None}
-    threading.Thread(target=_center_job, args=(frames,), daemon=True).start()
-    return jsonify({"ok": True, "frames": frames})
+# ------------------------------------------------------- "Hiệu chuẩn extrinsic": 3 cách + kết quả chung
+SO_SANH = do_xe.gan(app, S, {"luu_luot": _luu_luot, "odo_web": lambda: _odo_web()},
+                    ext_web.gan(app, S, _calib_loc, _walls, _json_err, lambda: _pose_cam()), _json_err)
 
 
 def main():
@@ -1362,7 +1366,7 @@ def main():
         dung=["Agvtag start | stop | sim", "python3 pi_nav/tagview/app.py [tuy chon]"],
         vi_du=[("Agvtag start", "bat trang o cong 8083"),
                ("Agvtag sim", "anh tong hop, khong can camera")],
-        luu_y=["Khong ghi apriltag.yaml, khong mo esp.sock.",
+        luu_y=["Khong mo esp.sock. Chi ghi extrinsic vao apriltag.yaml khi bam Ap dung / Quay lai bo cu.",
                "Ghi control v4l2 khi nguoi dung thao tac tren trang.",
                "Khi khoi dong / cam lai camera: tu nap file moi nhat trong data/v4l2/ (--no-v4l2 de tat)."],
         xem_them=["pi_nav/tagview/README.md"])
@@ -1422,10 +1426,8 @@ def main():
     if sim is None:
         S.live_url = "http://127.0.0.1:8082/api/live?trail_s=0"
         S.pose_file = os.path.join(os.path.dirname(os.path.expanduser(cfg.send["sock"])), "pose_last.json")
-    try:
-        S.plan = calib_session.build_plan(cfg, loc.K)
-    except Exception as e:                       # noqa: BLE001 – trang vẫn chạy, panel báo lỗi
-        print(f"CANH BAO: khong lap duoc ke hoach diem do: {e}", flush=True)
+        S.chay_fn = lambda: v4l2mon.lock_from_map() or tu_chinh.odo_tu_map()
+    lap_ke_hoach()                               # lỗi thì trang vẫn chạy, panel hiện lý do
     if not a.no_v4l2:
         if sim is not None:          # giả lập: không chạm camera, lịch sử ở thư mục tạm
             che_do.TEP = os.path.join("/tmp", "agvtag_v4l2_sim", "che_do.json")

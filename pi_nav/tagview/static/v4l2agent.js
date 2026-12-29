@@ -17,11 +17,13 @@ function V4L2Agent(panel, visible) {
 
     function bangKq(k) {
         if (!k) return "";
-        const dong = (a, b, c) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td><td>${esc(c)}</td></tr>`;
-        return "<table><thead><tr><th></th><th>Trước</th><th>Sau</th></tr></thead><tbody>" +
-            HANG.map(([t, m, le]) => dong(t, so(k.truoc[m], le), so(k.sau[m], le))).join("") +
-            k.doi.map((d) => dong(d.name === "auto_exposure" ? "Phơi tự động" : d.ten,
-                d.name === "auto_exposure" ? "bật" : d.cu, d.name === "auto_exposure" ? "tắt" : d.moi)).join("") +
+        const dong = (ten, ds) => `<tr><td>${esc(ten)}</td>${ds.map((o) => `<td>${o}</td>`).join("")}</tr>`;
+        const gt = (d, c) => esc(so(d[c], 0)) + (d.cham[c] ? ` <span class="dim">(${esc(d.cham[c])})</span>` : "");
+        const tuDong = k.doi.some((d) => d.name === "auto_exposure");
+        return "<table><thead><tr><th></th><th>Đang dùng</th><th>Mặc định</th><th>Đề xuất</th></tr></thead><tbody>" +
+            HANG.map(([t, m, le]) => dong(t, [k.truoc, k.mac_dinh, k.sau].map((o) => so(o[m], le)))).join("") +
+            (tuDong ? dong("Phơi tự động", ["bật", "tắt", "tắt"]) : "") +
+            k.bang.map((d) => dong(d.ten, ["cu", "mac_dinh", "moi"].map((c) => gt(d, c)))).join("") +
             "</tbody></table>";
     }
 
@@ -32,8 +34,9 @@ function V4L2Agent(panel, visible) {
         if (t.trang_thai === "loi") return [t.loi, !t.bo_qua];
         if (t.trang_thai !== "xong" || !k) return ["", false];
         if (k.da_ap_dung) return [k.file ? `Đã áp dụng, lưu ${k.file}` : "Đã ghi vào camera nhưng chưa lưu file", !k.file];
-        if (!k.tot_hon) return [`Không đề xuất${k.ly_do_giu ? ": " + k.ly_do_giu : ""}. Camera giữ bộ cũ.`, false];
-        return [`Có đề xuất (${k.so_thu} phép thử, ${k.giay} s). Camera đang ở bộ cũ.`, false];
+        const them = k.ghi_chu ? ` Lưu ý: ${k.ghi_chu}.` : "";
+        if (!k.tot_hon) return [`Không đề xuất${k.ly_do_giu ? ": " + k.ly_do_giu : ""}. Camera giữ bộ cũ.${them}`, false];
+        return [`Có đề xuất (${k.so_thu} phép thử, ${k.giay} s). Camera đang ở bộ cũ.${them}`, false];
     }
 
     function show(j) {
@@ -53,6 +56,8 @@ function V4L2Agent(panel, visible) {
         ok.disabled = chay || dangGui || chon.value === cheDo;
         bat.disabled = !agent || chay || dangGui || !j.tu_chinh;
         el("tc-dung").hidden = !agent;
+        el("tc-cach").hidden = !agent;
+        el("tc-cach").disabled = chay || dangGui;
         el("tc-ap").hidden = !agent;
         el("tc-lai").hidden = !agent;
         el("tc-dung").disabled = !chay;
@@ -105,7 +110,7 @@ function V4L2Agent(panel, visible) {
 
     chon.addEventListener("change", () => { ok.disabled = chay || dangGui || chon.value === cheDo; });
     ok.addEventListener("click", () => gui("/api/v4l2/che_do", { che_do: chon.value, confirm: true }));
-    bat.addEventListener("click", () => gui("/api/v4l2/tu_chinh/bat"));
+    bat.addEventListener("click", () => gui("/api/v4l2/tu_chinh/bat", { cach: el("tc-cach").value }));
     el("tc-dung").addEventListener("click", () => gui("/api/v4l2/tu_chinh/dung"));
     el("tc-ap").addEventListener("click", () => gui("/api/v4l2/tu_chinh/ap_dung"));
     el("tc-lai").addEventListener("click", () => gui("/api/v4l2/tu_chinh/quay_lai"));

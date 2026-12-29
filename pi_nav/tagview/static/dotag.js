@@ -1,4 +1,4 @@
-// "Đo tag tại chỗ" (2.3.0): bảng tag camera đang thấy + toạ độ trên bản đồ + Δ so bảng; lưu MỘT tag (trung vị N khung).
+// Mục 4, "Vị trí tag so với bảng tag" (2.3.0): bảng tag camera đang thấy + toạ độ trên bản đồ + Δ so bảng; lưu MỘT tag (trung vị N khung).
 // Máy chủ tính hết; trang chỉ hiện và gửi. Chỉ hỏi khi mục đang mở (không đánh thức gì khi đóng).
 "use strict";
 (function () {
@@ -8,7 +8,8 @@
   const nhap = {};                                   // id tag -> {z, doc, ghi}: giữ số đang gõ giữa các lần vẽ lại
   let timer = null, dangLuu = false, lan = 0;
 
-  const diem = () => (window.PlaceBox && window.PlaceBox.diem ? window.PlaceBox.diem() : "");
+  // vị trí của lượt đo thước mới nhất; chưa có thì vị trí đang chọn ở mục 3
+  const diem = () => (window.SaiSo && window.SaiSo.diem()) || (window.PlaceBox && window.PlaceBox.diem ? window.PlaceBox.diem() : "");
   const nguon = () => $d("dt-nguon").value;
   function say(text, bad) {
     const m = $d("dt-msg"); m.textContent = text; m.className = bad ? "err" : "";
@@ -107,10 +108,15 @@
     veSo();
   }
 
-  $d("dt-box").addEventListener("toggle", () => {
+  const dangXem = () => $d("dt-box").open && $d("hc-c4").open && (!window.HieuChuan || window.HieuChuan.dangXem());
+  function doi() {
     if (timer) { clearInterval(timer); timer = null; }
-    if ($d("dt-box").open) { xem(); veSo(); timer = setInterval(xem, 1000); }
-  });
+    if (!$d("dt-box").open || !$d("hc-c4").open) return;
+    const mot = async () => { if (window.SaiSo) await window.SaiSo.xem(); xem(); };
+    mot(); veSo();
+    timer = setInterval(() => { if (dangXem() && !document.hidden) mot(); }, 1000);
+  }
+  for (const i of ["dt-box", "hc-c4"]) $d(i).addEventListener("toggle", doi);
   $d("dt-nguon").addEventListener("change", xem);
   $d("dt-xoa").addEventListener("click", xoa);
   window.DoTag = { xem, veSo, luu, veBang };

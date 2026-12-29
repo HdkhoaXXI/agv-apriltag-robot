@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """ĐƯỜNG GHI DUY NHẤT của pi_map tới ``~/agv_link/esp.sock`` (Pha 2, người dùng duyệt 2026-12-03).
 
-- Chỉ 6 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, chỉ lộ trình dùng) và ``SCAN`` (bản 2.3.0, người dùng
+- Chỉ 7 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, chỉ lộ trình dùng) và ``SCAN`` (bản 2.3.0, người dùng
   yêu cầu 2026-12-18: CHỈ ``SCAN START`` / ``SCAN STOP``, chỉ do nút SCAN / TAGOK gửi; chỉ firmware QUÉT TAG hiểu, firmware thường
   trả NAK UNK). Tên khác (hoặc tham số sai) bị từ chối NGAY trong module: không nối socket, không ghi byte nào.
+- ``EXIT`` (thử nghiệm, người dùng duyệt 2026-12-26): không tham số, chỉ do nút "Ra khỏi biên" gửi sau hộp xác nhận; chỉ firmware
+  1.8.3-bien trở lên hiểu, bản cũ trả NAK UNK.
 - ``GOTO`` chỉ nhận đúng TÂM của 54 ô lập đường được (= ``gridPlanOk`` của firmware).
 - ``TURN`` chỉ nhận một số nguyên mrad trong ±``TURN_MAX_MRAD`` (= ±180°, + = ngược chiều kim đồng hồ).
 - Mỗi lệnh một kết nối riêng (kết nối thứ hai, tách khỏi lớp đọc ``esp_listen``), gửi ĐÚNG MỘT khung,
@@ -34,7 +36,7 @@ import esp_frames  # noqa: F401  (thêm pi_link vào sys.path)
 from agvlink import protocol
 from esp_listen import LineSplitter
 
-COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN")
+COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN", "EXIT")
 SCAN_ARGS = ("START", "STOP")
 TURN_MAX_MRAD = 3142           # = config.h
 SEQ_MOD = 60000

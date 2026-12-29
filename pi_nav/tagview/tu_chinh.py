@@ -1,16 +1,20 @@
 # -*- coding: utf-8 -*-
 """Tự chỉnh camera V4L2 cho AprilTag (người dùng yêu cầu 2026-12-24).
 
-Dò lần lượt từng control (coordinate descent) quanh cấu hình đang nạp: vòng 1 bước rộng, vòng 2 bước nhỏ quanh giá trị tốt
-nhất, giá trị kém bị bỏ sau 2–4 khung, vòng nào không cải thiện thì thôi. Chấm điểm bằng chính bộ dò tag, rồi TRẢ
-camera về bộ cũ và đưa ra ĐỀ XUẤT. Chỉ ghi bộ đề xuất khi người dùng bấm "Áp dụng".
+Đo bộ đang nạp, đưa các control được dò về MẶC ĐỊNH CỦA DRIVER rồi dò lần lượt từng control từ đó (26/12/2026: kết quả không
+phụ thuộc lần chỉnh trước); từ mặc định không tìm được tag thì dò từ bộ đang nạp, trừ khi chính bộ đó cũng không thấy tag
+(27/12/2026: khi đó bỏ qua, báo `KHONG_TAG`). Hai cách dò (`CACH`):
+- 2 giai đoạn: vòng kín độ sáng tới Y ≈ 150, rồi tỉ lệ vàng trên log2(phơi sáng) và thử một mức mỗi phía cho 4 control còn lại;
+- 2 vòng: vòng 1 bước rộng tới hai đầu thang, vòng 2 bước nhỏ quanh giá trị tốt nhất, giá trị kém bị bỏ sau 2–4 khung.
+Cuối cùng đo xen kẽ bộ dò được và bộ cũ, TRẢ camera về bộ cũ và đưa ra ĐỀ XUẤT. Chỉ ghi bộ đề xuất khi bấm "Áp dụng".
 
-Chỉ chạy khi chế độ = Agent tự chỉnh, không có lượt chạy, xe đứng yên theo ODO, thấy ≥ 1 tag. Các điều kiện xe được kiểm
+Chỉ chạy khi chế độ = Agent tự chỉnh, không có lượt chạy, xe đứng yên theo ODO. Các điều kiện xe được kiểm
 lại trong lúc dò: hỏng là dừng và trả bộ cũ. Chỉ chạm `auto_exposure` + `THU`; không bao giờ độ phân giải / focus / zoom.
 Module không tự mở camera / mạng: hàm đo và hàm kiểm điều kiện do app.py (hoặc test) đưa vào.
 """
 import csv
 import json
+import math
 import os
 import subprocess
 import threading
@@ -22,6 +26,7 @@ import v4l2mon
 
 THU = ("exposure_time_absolute", "gain", "brightness", "contrast", "gamma", "sharpness")
 AE = "auto_exposure"
+PHOI = "exposure_time_absolute"
 AE_TAY = 1                    # mục "Manual Mode" của driver UVC
 SO_VONG = 2
 N_KHUNG = 10                  # số khung của một phép đo đủ (bộ cũ, giá trị được chọn, bộ đề xuất)
@@ -31,7 +36,25 @@ LECH_TAG = 0.3                # khi mới có N_THO khung: chênh dưới ngần
 KEM_RO = 30.0                 # kém ngần này điểm = kém rõ rệt: không thử giá trị xa hơn cùng phía
 ON_DINH_S = 0.5               # sau khi ghi: bỏ khung nhận trước mốc này (ống camera + MJPEG còn khung cũ)
 CHO_KHUNG_S = 15.0            # không có khung mới quá ngần này -> báo lỗi (camlive có thể vừa phải bật camera)
-T_MAX_S = 105.0               # hết giờ thì dừng dò, còn chỗ cho phép đo cuối + trả bộ cũ (tổng ≤ ~2 phút)
+T_TONG_S = 180.0              # tổng thời gian tối đa của một lượt
+T_MAX_S = 150.0               # hết giờ thì dừng dò, phần còn lại dành cho so xen kẽ + trả bộ cũ
+SO_CAP = 2                    # so cuối: ngần này cặp (bộ dò được, bộ cũ) đo xen kẽ
+CHO_AE_S = 1.5                # bộ cũ ở phơi sáng tự động: chờ thêm cho camera tự ổn định
+CO_TAG = 0.5                  # số tag trung bình dưới ngần này = không thấy tag
+SO_MUC_THO = 5                # quét thô: tối đa ngần này mức mỗi control
+HAI_GIAI_DOAN, HAI_VONG = "2_giai_doan", "2_vong"
+CACH = {HAI_GIAI_DOAN: "2 giai đoạn", HAI_VONG: "2 vòng"}
+CACH_MAC_DINH = HAI_VONG      # so trên camera giả 26/12: 2 giai đoạn nhanh hơn nhưng điểm cuối thấp hơn, dễ sót tag hơn (README)
+Y_DICH, Y_THAP, Y_CAO = 150.0, 135.0, 165.0                    # vòng kín độ sáng: đích và dải dừng
+K_SANG, BUOC_SANG = 0.8, 6
+GAIN_LOG2 = 3.0               # cả thang gain coi như ngần này nấc log2 độ sáng (đo 26/12: 24..40 trên 63 đổi 0,5 nấc)
+VANG = (5 ** 0.5 - 1) / 2
+RONG_VANG = 0.25              # tỉ lệ vàng: dừng khi khoảng log2(phơi sáng) hẹp hơn ngần này
+COT_VONG = ("k", "E", "gain", "Y", "sai_so_log2", "vung", "so_tag", "diem", "t_s")
+TU_MD = "Bắt đầu từ mặc định"
+TU_CU = "mặc định không thấy tag, dò từ bộ đang nạp"
+CU_MU = "bộ đang dùng không thấy tag, thử từ mặc định"
+KHONG_TAG = "Không thấy tag ở mức sáng nào. Kiểm tra hướng xe, vật che, đèn phòng."
 CHENH_MIN = 3.0               # phải hơn ngần này điểm mới đổi (chống chọn theo nhiễu: đo lại cùng một bộ vẫn chênh vài điểm)
 FPS_CAM = 30.0                # nhịp camlive xin camera
 FPS_GIU = 0.85                # nhịp đo được dưới ngần này lần mốc = camera đã chậm đi
@@ -91,7 +114,8 @@ def _lech(v):
 
 def tong_hop(khung):
     """[{ids, margin: [...], reproj: [...], pose: (x, y, th_độ) | None, sat, dark, mean}] -> số đo của một phép thử.
-    Độ rung chỉ tính trên các khung thấy CÙNG bộ tag hay gặp nhất (đổi bộ tag tự nó đã làm pose nhảy)."""
+    Độ rung chỉ tính trên các khung thấy CÙNG bộ tag hay gặp nhất (đổi bộ tag tự nó đã làm pose nhảy).
+    `sang_tag` (nếu có) = độ sáng TB vùng tag, chỉ dùng cho vòng kín độ sáng."""
     n = len(khung)
     if not n:
         raise ValueError("không có khung nào")
@@ -102,12 +126,14 @@ def tong_hop(khung):
             nhom.setdefault(tuple(sorted(k["ids"])), []).append(k["pose"])
     ps = max(nhom.values(), key=len) if nhom else []
     rung = len(ps) >= 3
+    sang_tag = [k["sang_tag"] for k in khung if k.get("sang_tag") is not None]
     return {"so_tag": _tb([len(k["ids"]) for k in khung]), "margin": _tb(margin),
             "chieu_lai_px": _tb([r for k in khung for r in k["reproj"]]),
             "rung_mm": 1000 * (_lech([p[0] for p in ps]) ** 2 + _lech([p[1] for p in ps]) ** 2) ** 0.5 if rung else None,
             "rung_do": _lech([p[2] for p in ps]) if rung else None,
             "chay_pt": 100 * _tb([k["sat"] for k in khung]), "toi_pt": 100 * _tb([k["dark"] for k in khung]),
-            "sang_tb": _tb([k["mean"] for k in khung]), "so_khung": n}
+            "sang_tb": _tb([k["mean"] for k in khung]), "so_khung": n,
+            "sang_tag": _tb(sang_tag) if sang_tag else None}
 
 
 def diem(m):
@@ -144,13 +170,24 @@ def xau_hon(m, truoc):
     return ""
 
 
+def cham_nhip(m):
+    return (m.get("fps") or FPS_CAM) < FPS_GIU * FPS_CAM
+
+
+def lai_nhip(truoc, sau):
+    """`truoc` làm camera chậm mà `sau` trả lại đủ nhịp, không mất tag."""
+    return cham_nhip(truoc) and FPS_GIU * FPS_CAM <= (sau.get("fps") or 0) and sau["so_tag"] >= truoc["so_tag"] - LECH_TAG
+
+
 def nen_de_xuat(truoc, sau):
-    """-> (có đề xuất, lý do không). Bộ cũ làm camera chậm mà bộ mới trả lại đủ nhịp, không mất tag: đề xuất dù điểm không hơn."""
+    """-> (có đề xuất, lý do không). Bộ cũ làm camera chậm mà bộ mới trả lại đủ nhịp, không mất tag: đề xuất dù điểm không hơn.
+    Bộ cũ không thấy tag mà bộ mới thấy: luôn đề xuất."""
+    if truoc["so_tag"] < CO_TAG <= sau["so_tag"]:
+        return True, ""
     why = xau_hon(sau, truoc)
     if why:
         return False, why
-    nhanh = (truoc.get("fps") or FPS_CAM) < FPS_GIU * FPS_CAM <= (sau.get("fps") or 0)
-    if sau["diem"] > truoc["diem"] + CHENH_MIN or (nhanh and sau["so_tag"] >= truoc["so_tag"] - LECH_TAG):
+    if sau["diem"] > truoc["diem"] + CHENH_MIN or lai_nhip(truoc, sau):
         return True, ""
     return False, "điểm không hơn bộ cũ"
 
@@ -174,7 +211,12 @@ def chu_doi(cu, moi):
 
 
 def chu_do(m):
-    return f"{m['so_tag']:g} tag · margin {m['margin']:.0f}"
+    return f"{m['so_tag']:g} tag · margin " + (f"{m['margin']:.0f}" if m["so_tag"] else "–")
+
+
+def bo_trong(m):
+    """Số đo cho bảng kết quả: không thấy tag thì các số tính từ tag là None (trang hiện "–"), không phải 0."""
+    return m if m["so_tag"] else dict(m, margin=None, chieu_lai_px=None, rung_mm=None, rung_do=None)
 
 
 def bo_som(khung, tot):
@@ -194,25 +236,98 @@ def bo_som(khung, tot):
     return lech <= -LECH_TAG or diem(dict(m, so_tag=1)) <= diem(dict(tot, so_tag=1)) + CHENH_MIN
 
 
-def ung_vien(name, c, v, vong, rong=False):
+def _khop(c, t):
+    """Giá trị hợp lệ (đúng bước, trong khoảng) gần `t` nhất."""
+    lo, buoc = c["min"], max(1, int(c.get("step") or 1))
+    return int(lo + buoc * max(0, min((c["max"] - lo) // buoc, round((t - lo) / buoc))))
+
+
+def ung_vien(name, c, v, vong):
     """Các giá trị thử quanh `v` (gần trước, xa sau), trong khoảng + đúng bước của driver, không gồm `v`.
-    Phơi sáng thử theo TỈ LỆ (`rong` = trước đó đang tự động, giá trị tay chưa biết đúng cỡ nên quét rộng)."""
+    Vòng 1 đi hết thang về cả hai phía (1/8 thang mỗi bước; phơi sáng theo TỈ LỆ, căn 2 mỗi bước), vòng 2 = nửa bước đó."""
     lo, hi, buoc = c["min"], c["max"], max(1, int(c.get("step") or 1))
-    if name == "exposure_time_absolute":
-        he = ((0.06, 0.125, 0.25, 0.5, 2.0) if rong else (0.5, 0.7, 1.4, 2.0)) if vong == 1 else (0.85, 1.18)
-        tho = [v * h for h in he]
+    ti_le = name == PHOI
+    goc = max(1, v)
+    tho = []
+    for phia in (-1, 1):
+        for k in range(1, 40) if vong == 1 else (0.5,):
+            t = goc * 2 ** (phia * k / 2) if ti_le else v + phia * k * (hi - lo) / 8
+            if round((t - lo) / buoc) == round((v - lo) / buoc):         # khoảng hẹp (vd độ nét 0..6): ít nhất một bước
+                t = v + phia * buoc
+            tho.append(t)
+            if not max(lo, 1 if ti_le else lo) < t < hi:
+                break
+    out = {_khop(c, t) for t in tho} - {v}
+    return sorted(out, key=lambda q: (max(q, goc) / max(1, min(q, goc)) if ti_le else abs(q - v), q))
+
+
+def chia_buoc(d, dang, c_phoi, c_gain):
+    """Đổi độ sáng `d` nấc log2 -> bộ mới. Tăng: phơi sáng tới trần rồi mới gain; giảm: gain xuống đáy rồi mới phơi sáng.
+    `c_gain` None = không đụng gain."""
+    moi = dict(dang)
+    moc_gain = (c_gain["max"] - c_gain["min"]) / GAIN_LOG2 if c_gain else 0.0        # số đơn vị gain cho một nấc
+
+    def phoi(d):
+        e = max(1, moi[PHOI])
+        moi[PHOI] = _khop(c_phoi, e * 2 ** d)
+        return d - math.log2(max(1, moi[PHOI]) / e) if moi[PHOI] in (c_phoi["max"], c_phoi["min"]) else 0.0
+
+    def gain(d):
+        if not moc_gain:
+            return d
+        g = moi["gain"]
+        moi["gain"] = _khop(c_gain, g + d * moc_gain)
+        return d - (moi["gain"] - g) / moc_gain if moi["gain"] in (c_gain["max"], c_gain["min"]) else 0.0
+    for viec in (phoi, gain) if d > 0 else (gain, phoi):
+        if abs(d) > 1e-6:
+            d = viec(d)
+    return moi
+
+
+def muc_tho(name, c, v):
+    """Các mức quét thô khi không thấy tag, từ sáng xuống tối, bỏ mức sát `v` (đã đo rồi)."""
+    if name == PHOI:
+        ds = [_khop(c, c["max"] / 3 ** k) for k in range(SO_MUC_THO)]
+        ds = [q for q in ds if max(q, v) > 1.2 * max(1, min(q, v))]
     else:
-        r = hi - lo
-        tho = [v + d * r for d in ((-0.25, -0.125, 0.125, 0.25) if vong == 1 else (-0.0625, 0.0625))]
-    out = []
-    for t in tho:
-        k = round((t - lo) / buoc)
-        if k == round((v - lo) / buoc):                       # khoảng hẹp (vd độ nét 0..6): ít nhất một bước
-            k += 1 if t >= v else -1
-        q = max(lo, min(lo + ((hi - lo) // buoc) * buoc, lo + k * buoc))
-        if q != v and q not in out:
-            out.append(int(q))
-    return sorted(out, key=lambda q: (max(q, v) / max(1, min(q, v)) if name == "exposure_time_absolute" else abs(q - v), q))
+        r = c["max"] - c["min"]
+        ds = [_khop(c, c["max"] - k * r / (SO_MUC_THO - 1)) for k in range(SO_MUC_THO)]
+        ds = [q for q in ds if abs(q - v) > r / 16]
+    return list(dict.fromkeys(ds))
+
+
+def mac_dinh(mo_ta, ten, tran):
+    """(giá trị mặc định của driver cho các control `ten`, [control driver không cho mặc định hợp lệ]). Phơi sáng ≤ `tran`."""
+    md, thieu = {}, []
+    for n in ten:
+        v = mo_ta[n].get("default")
+        if not isinstance(v, int) or v4l2mon.invalid_value(mo_ta[n], v):
+            thieu.append(n)
+        else:
+            md[n] = min(v, tran) if n == PHOI else v
+    return md, thieu
+
+
+def gop(ds):
+    """Trung bình các lần đo của cùng một bộ (bỏ ô không đo được), chấm điểm lại."""
+    m = {}
+    for k in ds[0]:
+        v = [d[k] for d in ds if d.get(k) is not None]
+        m[k] = round(_tb(v), 2) if v else None
+    m["so_khung"] = sum(d["so_khung"] for d in ds)
+    m["diem"] = diem(m)
+    return m
+
+
+def cham(name, c, v, tran):
+    """Ghi chú khi giá trị nằm ở đầu / cuối thang; "" = không."""
+    if v is None:
+        return ""
+    if v == c["min"]:
+        return "đầu thang"
+    if name == PHOI and v == tran:
+        return "trần dò"
+    return "cuối thang" if v == _khop(c, c["max"]) else ""
 
 
 # ------------------------------------------------------------------------------------------------- máy trạng thái
@@ -225,6 +340,7 @@ class TuChinh:
                  gio=time.monotonic):
         self.mon, self.do_fn, self.kiem_fn, self.giu_fn = mon, do_fn, kiem_fn, giu_fn
         self.csv_dir, self.t_max, self.gio = csv_dir, t_max, gio
+        self.cach = CACH_MAC_DINH
         self.khoa = threading.RLock()
         self.dung_co = threading.Event()
         self.luong = None
@@ -268,12 +384,14 @@ class TuChinh:
                 self._dat(trang_thai="nghi", tien_do=0, buoc="", loi="", bo_qua=False)
 
     # ---------------------------------------------------------------- lệnh từ trang
-    def bat(self, nguon="web"):
-        """-> "" (đã bắt đầu) hoặc lý do từ chối."""
+    def bat(self, nguon="web", cach=None):
+        """`cach` None = cách mặc định. -> "" (đã bắt đầu) hoặc lý do từ chối."""
+        cach = cach or CACH_MAC_DINH
         with self.khoa:
-            why = self._chan() or self.giu_fn(True)
+            why = "cách dò không hợp lệ" if cach not in CACH else self._chan() or self.giu_fn(True)
             if why:
                 return why
+            self.cach = cach
             self.dung_co.clear()
             self.kq = None
             self._dat(trang_thai="dang_do", tien_do=0, buoc="đo cấu hình đang nạp", loi="", bo_qua=False, nguon=nguon)
@@ -380,8 +498,8 @@ class TuChinh:
                 con = {n: v for n, v in bo.items() if (now.get(n) or {}).get("value") != v}
                 viec = [(n, con[n]) for n in THU if n in con]
                 tu_dong = bo.get(AE, AE_TAY) != AE_TAY
-                if tu_dong and "exposure_time_absolute" in con and (now.get(AE) or {}).get("value") != AE_TAY:
-                    viec = [q for q in viec if q[0] != "exposure_time_absolute"]     # đang tự động: giá trị vô nghĩa
+                if tu_dong and PHOI in con and (now.get(AE) or {}).get("value") != AE_TAY:
+                    viec = [q for q in viec if q[0] != PHOI]     # đang tự động: giá trị vô nghĩa
                 if AE in con:
                     viec = viec + [(AE, bo[AE])] if tu_dong else [(AE, bo[AE])] + viec
                 v4l2mon.apply_controls(self.mon.device, [{"name": n, "value": v} for n, v in viec], self.mon.set_fn)
@@ -412,10 +530,10 @@ class TuChinh:
             now = self.mon.read()
             bo_cu = {n: now[n]["value"] for n in (AE,) + THU if n in now and v4l2mon.is_writable(n)
                      and "read-only" not in str(now[n].get("flags") or "")}
-            if "exposure_time_absolute" not in bo_cu or AE not in bo_cu:
+            if PHOI not in bo_cu or AE not in bo_cu:
                 raise BoQua("camera không có control phơi sáng tay")
             che_do.nho_bo_cu(bo_cu)
-            kq = self._do(bo_cu)
+            kq = _Luot(self, bo_cu).chay()
         except Dung:
             loi, bo_qua = "đã dừng theo yêu cầu, camera về bộ cũ", True
         except BoQua as e:
@@ -443,107 +561,334 @@ class TuChinh:
             self.ghi_nk(f"xong {kq['giay']} s, {kq['so_thu']} phép thử · điểm {kq['truoc']['diem']:g} → {kq['sau']['diem']:g} · "
                         + (f"đề xuất: {doi}" if kq["tot_hon"] else f"không đề xuất ({kq['ly_do_giu']}); bộ dò được: {doi}"))
 
-    def _do(self, bo_cu):
-        t0 = self.gio()
-        nhat_ky = []
-        ten_csv = None
-        if self.csv_dir:
-            thu_muc = os.path.join(self.csv_dir, time.strftime("%Y-%m-%d"))
+
+class _Luot:
+    """Một lượt dò: đo bộ cũ, về mặc định, tìm (`CACH`), so xen kẽ. Không tự trả bộ cũ: `TuChinh._chay` luôn làm việc đó."""
+
+    def __init__(self, tc, bo_cu):
+        self.tc, self.bo_cu, self.t0 = tc, bo_cu, tc.gio()
+        self.thu_cu = {n: v for n, v in bo_cu.items() if n != AE}
+        self.moc = {}                                          # số đo lúc bắt đầu dò: mốc của độ rung và nhịp khung
+        self.so_thu, self.qua_gio, self.ghi_chu, self.dau = 0, False, [], TU_MD
+        self.csv, self.csv_vong = None, None
+        if tc.csv_dir:
+            thu_muc = os.path.join(tc.csv_dir, time.strftime("%Y-%m-%d"))
             os.makedirs(thu_muc, exist_ok=True)
-            ten_csv = os.path.join(thu_muc, "v4l2_tu_chinh_" + time.strftime("%H%M%S") + ".csv")
-            with open(ten_csv, "w", newline="", encoding="utf-8") as fh:
-                csv.writer(fh).writerow(COT + COT_THEM + tuple("ms_" + c for c in COT_GIO))
+            self.csv = os.path.join(thu_muc, "v4l2_tu_chinh_" + time.strftime("%H%M%S") + ".csv")
+            self._dong(self.csv, COT + COT_THEM + tuple("ms_" + c for c in COT_GIO), "w")
 
-        def thu(vong, name, value, bo, tot=None, ghi_ms=None):
-            self._kiem()
-            som = []
+    @staticmethod
+    def _dong(tep, hang, mode="a"):
+        with open(tep, mode, newline="", encoding="utf-8") as fh:
+            csv.writer(fh).writerow(hang)
 
-            def du(khung):
-                if tot is not None and bo_som(khung, tot):
-                    som.append(1)
-                return bool(som)
-            m = self.do_fn(N_KHUNG, self._kiem, du)
-            gio_ms = dict(m.pop("gio_ms", None) or {}, ghi=ghi_ms)
-            d = diem(m)
-            chon = not som and (tot is None or (d > tot["diem"] + CHENH_MIN and not xau_hon(m, truoc)))
-            nhat_ky.append(d)
-            if ten_csv:
-                with open(ten_csv, "a", newline="", encoding="utf-8") as fh:
-                    csv.writer(fh).writerow(
-                        [time.strftime("%H:%M:%S"), len(nhat_ky), vong, name, value] + [bo.get(n, "") for n in THU]
-                        + ["" if m[k] is None else round(m[k], 2) for k in COT[5 + len(THU):-2]] + [d, int(chon)]
-                        + ["" if m.get(c) is None else round(m[c], 1) for c in COT_THEM]
-                        + ["" if gio_ms.get(c) is None else round(gio_ms[c]) for c in COT_GIO])
-            return dict({k: None if v is None else round(v, 2) for k, v in m.items()}, diem=d), chon
+    # ---------------------------------------------------------------- viec nho
+    def thu(self, vong, name, value, bo, tot=None, ghi_ms=None, n=None):
+        """Một phép đo với bộ `bo` đang nằm trong camera. -> (số đo, có hơn `tot` không; không có `tot`: có thấy tag không)"""
+        self.tc._kiem()
+        som = []
 
-        truoc, _ = thu(0, "bo_cu", "", bo_cu)
-        if truoc["so_tag"] < 0.5:
-            raise BoQua("không thấy tag nào")
-        self.ghi_nk(f"bắt đầu · {chu_bo(bo_cu)} · điểm {truoc['diem']:g} · {chu_do(truoc)}")
-        dang = self.dang = {n: v for n, v in bo_cu.items() if n != AE}
+        def du(khung):
+            if tot is not None and not cham_nhip(tot) and bo_som(khung, tot):
+                som.append(1)
+            return bool(som)
+        m = self.tc.do_fn(n or N_KHUNG, self.tc._kiem, du)
+        gio_ms = dict(m.pop("gio_ms", None) or {}, ghi=ghi_ms)
+        d = diem(m)
+        chon = m["so_tag"] >= CO_TAG if tot is None else not som and self.hon(tot, dict(m, diem=d))
+        self.so_thu += 1
+        if self.csv:
+            self._dong(self.csv, [time.strftime("%H:%M:%S"), self.so_thu, vong, name, value] + [bo.get(n, "") for n in THU]
+                       + ["" if m[k] is None else round(m[k], 2) for k in COT[5 + len(THU):-2]] + [d, int(chon)]
+                       + ["" if m.get(c) is None else round(m[c], 1) for c in COT_THEM]
+                       + ["" if gio_ms.get(c) is None else round(gio_ms[c]) for c in COT_GIO])
+        return dict({k: None if v is None else round(v, 2) for k, v in m.items()}, diem=d), chon
 
-        def ghi_doi(vong, name, cu, moi, a, b):
-            self.ghi_nk(f"{f'vòng {vong}' if vong else 'chuẩn bị'} · {TEN_CTRL.get(name, name)} {_gt(name, cu)} → {_gt(name, moi)} · "
-                        f"điểm {a['diem']:g} → {b['diem']:g} · {chu_do(b)}")
-        tu_dong = bo_cu[AE] != AE_TAY
-        tot = truoc
-        if tu_dong:
-            if not self._ghi(AE, AE_TAY):
-                raise OSError("camera không chuyển được sang phơi sáng tay")
-            dang["exposure_time_absolute"] = self.mon.read()["exposure_time_absolute"]["value"]
-            tot = thu(0, AE, AE_TAY, dang)[0]
-            ghi_doi(0, AE, bo_cu[AE], AE_TAY, truoc, tot)
-        mo_ta = self.mon.read()
-        phoi = "exposure_time_absolute"
-        tran = max(mo_ta[phoi]["min"], tran_phoi(bo_cu[phoi], tu_dong, truoc.get("fps")))
-        mo_ta[phoi] = dict(mo_ta[phoi], max=min(mo_ta[phoi]["max"], tran))
-        if dang[phoi] > tran:                                  # bộ cũ đang làm camera chậm: dò từ trần trở xuống
-            if not self._ghi(phoi, tran):
-                raise OSError(f"camera không nhận {phoi} = {tran}")
-            cu, dang[phoi], a = dang[phoi], tran, tot
-            tot = thu(0, phoi, tran, dang)[0]
-            ghi_doi(0, phoi, cu, tran, a, tot)
-        nhan = TEN_CTRL
+    def hon(self, tot, m):
+        return (m["diem"] > tot["diem"] + CHENH_MIN or lai_nhip(tot, m)) and not xau_hon(m, self.moc)
+
+    def ghi_thu(self, vong, name, v, dang, tot=None, n=None):
+        """Ghi một control rồi đo. -> None nếu camera không nhận, không thì như `thu`."""
+        self.tc._kiem()
+        t = time.monotonic()
+        if not self.tc._ghi(name, v):
+            return None
+        return self.thu(vong, name, v, dict(dang, **{name: v}), tot, 1000 * (time.monotonic() - t), n)
+
+    def ghi_chac(self, name, v):
+        if not self.tc._ghi(name, v):
+            raise OSError(f"camera không nhận {name} = {v}")
+
+    def het_gio(self):
+        self.qua_gio = self.qua_gio or self.tc.gio() - self.t0 > self.tc.t_max
+        return self.qua_gio
+
+    def buoc(self, chu, phan=0.0):
+        self.tc._dat(buoc=f"{self.dau} · {chu}" if chu else self.dau,
+                     tien_do=int(min(95, 100 * max(phan, (self.tc.gio() - self.t0) / (self.tc.t_max + 10)))))
+
+    def ghi_doi(self, viec, name, cu, moi, a, b):
+        self.tc.ghi_nk(f"{viec} · {TEN_CTRL.get(name, name)} {_gt(name, cu)} → {_gt(name, moi)} · "
+                       f"điểm {a['diem']:g} → {b['diem']:g} · {chu_do(b)}")
+
+    def nap(self, bo):
+        """Phơi sáng tay + các giá trị của `bo` -> giá trị camera thật sự nhận."""
+        tc = self.tc
+        tc._kiem()
+        if tc.mon.read()[AE]["value"] != AE_TAY and not tc._ghi(AE, AE_TAY):
+            raise OSError("camera không chuyển được sang phơi sáng tay")
+        now = tc.mon.read()
+        for n in THU:
+            if n in bo and now[n]["value"] != bo[n]:
+                tc._ghi(n, bo[n])
+        now = tc.mon.read()
+        return {n: now[n]["value"] for n in THU if n in bo}
+
+    def dat_tran(self, tran):
+        c = self.c_goc[PHOI]
+        self.tran = max(c["min"], min(c["max"], tran))
+        self.mo_ta = dict(self.c_goc, **{PHOI: dict(c, max=self.tran)})
+
+    # ---------------------------------------------------------------- tìm chỗ xuất phát
+    def vong_sang(self, dang, tot):
+        """Vòng kín độ sáng trên log2: phơi sáng tới trần rồi mới tăng gain, giảm thì hạ gain trước. Trạng thái là giá trị đã
+        kẹp nên không cộng dồn khi chạm giới hạn. -> (bộ, số đo) của bước THẤY TAG gần 150 nhất, None nếu chưa bước nào thấy."""
+        if self.csv:
+            self.csv_vong = self.csv.replace("v4l2_tu_chinh_", "v4l2_vong_sang_")
+            if not os.path.exists(self.csv_vong):
+                self._dong(self.csv_vong, COT_VONG, "w")
+        dang, gain, tot_nhat = dict(dang), self.mo_ta["gain"] if "gain" in dang else None, None
+        for k in range(BUOC_SANG + 1):
+            y, vung = (tot["sang_tag"], "tag") if tot["so_tag"] >= CO_TAG and tot.get("sang_tag") else (tot["sang_tb"], "ảnh")
+            sai = math.log2(Y_DICH / max(1.0, y))
+            if self.csv_vong:
+                self._dong(self.csv_vong, [k, dang[PHOI], dang.get("gain", ""), round(y, 1), round(sai, 3), vung,
+                                           round(tot["so_tag"], 2), tot["diem"], round(self.tc.gio() - self.t0, 2)])
+            if tot["so_tag"] >= CO_TAG and (tot_nhat is None or abs(sai) < tot_nhat[0]):
+                tot_nhat = abs(sai), dict(dang), tot
+            if Y_THAP <= y <= Y_CAO or k == BUOC_SANG or self.het_gio():
+                break
+            moi = chia_buoc(K_SANG * sai, dang, self.mo_ta[PHOI], gain)
+            if moi == dang:
+                break                                          # chạm giới hạn: không còn gì để chỉnh
+            self.buoc(f"chỉnh độ sáng {k + 1}/{BUOC_SANG}: Y = {y:.0f}, Phơi sáng = {moi[PHOI]}, Gain = {moi.get('gain', '–')}")
+            self.tc._kiem()
+            for n in ("gain", PHOI):
+                if n in moi and moi[n] != dang[n]:
+                    self.ghi_chac(n, moi[n])
+            dang = moi
+            tot = self.thu(0, "vong_sang", k + 1, dang, n=N_THO)[0]
+        if tot_nhat is None:
+            return None
+        for n, v in tot_nhat[1].items():
+            if dang[n] != v:
+                self.ghi_chac(n, v)
+        _sai, dang, tot = tot_nhat
+        self.tc.ghi_nk(f"chỉnh độ sáng {k} bước · Phơi sáng {dang[PHOI]}, Gain {dang.get('gain', '–')} · {chu_do(tot)}")
+        return dang, tot
+
+    def quet_tho(self, dang, tot):
+        """Cách 2 vòng: thử vài mức phơi sáng, rồi gain (ở mức phơi cho ảnh sáng vừa nhất). -> (bộ, số đo) | None"""
+        dang = dict(dang)
+        for name in (PHOI, "gain"):
+            if name not in dang:
+                continue
+            camera, vua = dang[name], (abs(tot["sang_tb"] - Y_DICH), dang[name])
+            for v in muc_tho(name, self.mo_ta[name], dang[name]):
+                if self.het_gio():
+                    return None
+                self.buoc(f"không thấy tag, quét thô: {TEN_CTRL.get(name, name)} = {v}")
+                camera, kq = v, self.ghi_thu(0, name, v, dang)
+                if kq is None:
+                    continue
+                if kq[1]:
+                    self.ghi_doi("quét thô", name, dang[name], v, tot, kq[0])
+                    return dict(dang, **{name: v}), kq[0]
+                vua = min(vua, (abs(kq[0]["sang_tb"] - Y_DICH), v))
+            dang[name] = vua[1]
+            if camera != vua[1]:
+                self.ghi_chac(name, vua[1])
+        return None
+
+    # ---------------------------------------------------------------- cách 1: dò lần lượt từng control, 2 vòng
+    def hai_vong(self, dang, tot):
         cac = [n for n in THU if n in dang]
-        tong, xong, het_gio = SO_VONG * len(cac), 0, False
+        tong, xong = SO_VONG * len(cac), 0
         for vong in range(1, SO_VONG + 1):
             hon_vong = False
             for name in cac:
                 goc = dang[name]
                 camera = goc                                   # giá trị đang nằm trong camera
                 kem = set()                                    # phía (True = lớn hơn `goc`) đã thấy kém rõ rệt
-                for v in ung_vien(name, mo_ta[name], goc, vong, tu_dong):
-                    het_gio = het_gio or self.gio() - t0 > self.t_max
-                    if het_gio:
+                for v in ung_vien(name, self.mo_ta[name], goc, vong):
+                    if self.het_gio():
                         break
                     if (v > goc) in kem:
                         continue
-                    self._dat(buoc=f"vòng {vong}/{SO_VONG}: {nhan.get(name, name)} = {v}",
-                              tien_do=int(min(95, 100 * max(xong / tong, (self.gio() - t0) / (self.t_max + 10)))))
-                    self._kiem()
-                    camera, t_ghi = v, time.monotonic()
-                    if not self._ghi(name, v):
+                    self.buoc(f"vòng {vong}/{SO_VONG}: {TEN_CTRL.get(name, name)} = {v}", xong / tong)
+                    camera, kq = v, self.ghi_thu(vong, name, v, dang, tot)
+                    if kq is None:
                         continue                               # driver không nhận giá trị này: bỏ, thử giá trị khác
-                    kq, hon = thu(vong, name, v, dict(dang, **{name: v}), tot, 1000 * (time.monotonic() - t_ghi))
+                    m, hon = kq
                     if hon:
-                        ghi_doi(vong, name, dang[name], v, tot, kq)
-                        tot, dang[name], hon_vong = kq, v, True
-                    elif kq["diem"] < tot["diem"] - KEM_RO:
+                        self.ghi_doi(f"vòng {vong}", name, dang[name], v, tot, m)
+                        tot, dang[name], hon_vong = m, v, True
+                    elif tot["so_tag"] >= CO_TAG and m["diem"] < tot["diem"] - KEM_RO:
                         kem.add(v > goc)
-                if camera != dang[name] and not self._ghi(name, dang[name]):
-                    raise OSError(f"camera không nhận {name} = {dang[name]}")
+                if camera != dang[name]:
+                    self.ghi_chac(name, dang[name])
                 xong += 1
             if not hon_vong:
                 break                                          # cả vòng không giá trị nào hơn: dò tinh cũng vô ích
-        self._dat(buoc="đo lại bộ tốt nhất", tien_do=97)
-        sau, _ = thu(SO_VONG + 1, "de_xuat", "", dang)
+
+    # ---------------------------------------------------------------- cách 2: tỉ lệ vàng trên phơi sáng, rồi mỗi control một mức
+    def ti_le_vang(self, dang, tot):
+        """Tối đa điểm trên log2(phơi sáng) trong ±1 quanh giá trị đang có. -> số đo của giá trị được chọn (đã ghi)"""
+        c, goc = self.mo_ta[PHOI], dang[PHOI]
+        da_do = {goc: tot}
+
+        def f(x):
+            e = _khop(c, 2 ** x)
+            if e not in da_do and not self.het_gio():
+                self.buoc(f"tỉ lệ vàng: Phơi sáng = {e}", 0.4)
+                kq = self.ghi_thu(1, PHOI, e, dang)
+                da_do[e] = kq[0] if kq else dict(tot, diem=-1e9)
+            return da_do[e]["diem"] if e in da_do else -1e9
+        x = math.log2(max(1, goc))
+        a, b = max(math.log2(max(1, c["min"])), x - 1), min(math.log2(c["max"]), x + 1)
+        x1, x2 = b - VANG * (b - a), a + VANG * (b - a)
+        f1, f2 = f(x1), f(x2)
+        while b - a >= RONG_VANG and not self.het_gio():
+            if f1 >= f2 - CHENH_MIN:                           # coi như bằng nhau: giữ phía phơi sáng ngắn
+                b, x2, f2 = x2, x1, f1
+                x1 = b - VANG * (b - a)
+                f1 = f(x1)
+            else:
+                a, x1, f1 = x1, x2, f2
+                x2 = a + VANG * (b - a)
+                f2 = f(x2)
+        duoc = {e: m for e, m in da_do.items() if e == goc or not xau_hon(m, self.moc)}
+        nguong = max(m["diem"] for m in duoc.values()) - CHENH_MIN
+        e = min(e for e, m in duoc.items() if m["diem"] >= nguong)
+        self.ghi_chac(PHOI, e)
+        if e != goc:
+            self.ghi_doi("tỉ lệ vàng", PHOI, goc, e, tot, da_do[e])
+        dang[PHOI] = e
+        return da_do[e]
+
+    def hai_giai_doan(self, dang, tot):
+        tot = self.ti_le_vang(dang, tot)
+        cac = [n for n in THU if n in dang and n not in (PHOI, "gain")]
+        for i, name in enumerate(cac):
+            goc = camera = dang[name]
+            for phia in (-1, 1):
+                c = self.mo_ta[name]
+                v = _khop(c, goc + phia * max(c.get("step") or 1, (c["max"] - c["min"]) / 8))
+                if v == goc or self.het_gio():
+                    continue
+                self.buoc(f"thử {TEN_CTRL.get(name, name)} = {v}", 0.6 + 0.3 * i / len(cac))
+                camera, kq = v, self.ghi_thu(2, name, v, dang, tot)
+                if kq is None or not kq[1]:
+                    continue
+                lai, hon = self.thu(2, name, v, dict(dang, **{name: v}), tot)       # đo lại vẫn hơn mới đổi
+                if hon:
+                    m = gop([kq[0], lai])
+                    self.ghi_doi("thử một mức", name, dang[name], v, tot, m)
+                    tot, dang[name] = m, v
+            if camera != dang[name]:
+                self.ghi_chac(name, dang[name])
+
+    # ---------------------------------------------------------------- cả lượt
+    def chay(self):
+        tc, bo_cu, thu_cu = self.tc, self.bo_cu, self.thu_cu
+        truoc, cu_thay = self.thu(0, "bo_cu", "", bo_cu)
+        tc.ghi_nk(f"đang dùng · {chu_bo(bo_cu)} · điểm {truoc['diem']:g} · {chu_do(truoc)}")
+        if not cu_thay:
+            tc.ghi_nk(CU_MU, "canh")
+        self.c_goc = tc.mon.read()
+        self.dat_tran(TRAN_PHOI)
+        md, thieu = mac_dinh(self.c_goc, list(thu_cu), self.tran)
+        if thieu:
+            self._luu_y("driver không có mặc định, giữ nguyên: " + ", ".join(TEN_CTRL.get(n, n) for n in thieu))
+        self.buoc("")
+        dang = self.nap(dict(dict(thu_cu, **{PHOI: min(thu_cu[PHOI], self.tran)}), **md))
+        tu_choi = [n for n in md if dang[n] != md[n]]
+        if tu_choi:
+            self._luu_y("camera không nhận mặc định: " + ", ".join(TEN_CTRL.get(n, n) for n in tu_choi))
+        bo_md = dict(dang)
+        mac, thay = self.thu(0, "mac_dinh", "", dang)
+        tc.ghi_nk(f"{TU_MD} · {chu_bo(dang)} · điểm {mac['diem']:g} · {chu_do(mac)}")
+        hai_vong = tc.cach == HAI_VONG
+        if not hai_vong:
+            dau = self.vong_sang(dang, mac)
+        else:
+            dau = (dang, mac) if thay else self.quet_tho(dang, mac)
+        if dau is None and not cu_thay:                        # bộ cũ cũng không có tag: không có gì để quay về mà dò
+            if not hai_vong and not self.het_gio():            # vòng độ sáng chỉ đi một đường: quét thô nốt rồi mới bỏ cuộc
+                dau = self.quet_tho(self.nap(bo_md), mac)
+            if dau is None:
+                raise BoQua("hết giờ mà chưa thấy tag" if self.qua_gio else KHONG_TAG)
+        if dau is None:
+            self.dau = TU_CU
+            self._luu_y(TU_CU)
+            tu_dong = bo_cu[AE] != AE_TAY
+            self.dat_tran(tran_phoi(bo_cu[PHOI], tu_dong, truoc.get("fps")))
+            dang = self.nap(dict(thu_cu, **{PHOI: min(thu_cu[PHOI], self.tran)}))
+            dau = dang, truoc
+            if dict(dang, **{AE: AE_TAY}) != bo_cu:
+                m, thay = self.thu(0, "tu_bo_cu", "", dang)
+                dau = (not thay and not hai_vong and self.vong_sang(dang, m)) or (dang, m)
+        dang, tot = dict(dau[0]), dau[1]
+        if tot["so_khung"] < N_KHUNG:                          # vòng độ sáng chỉ đo ít khung: đo đủ trước khi chấm điểm
+            self.buoc("đo điểm xuất phát")
+            dang = self.nap(dang)
+            tot = self.thu(0, "xuat_phat", "", dang)[0]
+        tc.dang = dang
+        self.moc.update(tot, fps=max((m["fps"] for m in ((truoc, tot) if cu_thay else (tot,)) if m.get("fps")), default=None))
+        (self.hai_vong if hai_vong else self.hai_giai_doan)(dang, tot)
         de_xuat = dict(dang, **{AE: AE_TAY})
-        co, ly_do = nen_de_xuat(truoc, sau)
-        return {"truoc": truoc, "sau": sau, "bo_cu": bo_cu, "de_xuat": de_xuat, "so_thu": len(nhat_ky),
-                "tot_hon": co, "ly_do_giu": ly_do, "tran_phoi": tran, "het_gio": het_gio, "csv": ten_csv,
-                "giay": round(self.gio() - t0), "luc": time.strftime("%Y-%m-%d %H:%M:%S"), "da_ap_dung": False, "file": None,
-                "doi": [{"name": n, "ten": nhan.get(n, n), "cu": bo_cu[n], "moi": de_xuat[n]}
+        truoc, sau = self.so_cuoi(de_xuat)
+        if de_xuat == bo_cu:
+            co, ly_do = False, "bộ dò được trùng bộ đang dùng"
+        else:
+            co, ly_do = nen_de_xuat(truoc, sau)
+        bang = [{"name": n, "ten": TEN_CTRL.get(n, n), "cu": bo_cu[n], "mac_dinh": None if n in thieu else bo_md[n], "moi": dang[n]}
+                for n in THU if n in dang]
+        for d in bang:
+            d["cham"] = {k: cham(d["name"], self.c_goc[d["name"]], d[k], self.tran) for k in ("cu", "mac_dinh", "moi")}
+        return {"truoc": bo_trong(truoc), "mac_dinh": bo_trong(mac), "sau": bo_trong(sau), "bo_cu": bo_cu, "de_xuat": de_xuat, "so_thu": self.so_thu,
+                "tot_hon": co, "ly_do_giu": ly_do, "tran_phoi": self.tran, "het_gio": self.qua_gio, "csv": self.csv,
+                "csv_vong": self.csv_vong, "cach": tc.cach, "tu_mac_dinh": self.dau == TU_MD, "ghi_chu": "; ".join(self.ghi_chu),
+                "bang": bang, "giay": round(tc.gio() - self.t0), "luc": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "da_ap_dung": False, "file": None,
+                "doi": [{"name": n, "ten": TEN_CTRL.get(n, n), "cu": bo_cu[n], "moi": de_xuat[n]}
                         for n in (AE,) + THU if n in bo_cu and bo_cu[n] != de_xuat[n]]}
+
+    def _luu_y(self, chu):
+        self.ghi_chu.append(chu)
+        self.tc.ghi_nk(chu, "canh")
+
+    def so_cuoi(self, de_xuat):
+        """Đo xen kẽ bộ dò được và bộ cũ -> (bộ cũ, bộ dò được). Bộ cũ đo sau cùng nên camera đã nằm sẵn ở bộ cũ."""
+        tc, do_moi, do_cu = self.tc, [], []
+        for cap in range(SO_CAP):
+            if cap and tc.gio() - self.t0 > T_TONG_S - 15:
+                break
+            tc._dat(buoc=f"so bộ dò được với bộ đang dùng, lần {cap + 1}/{SO_CAP}", tien_do=96 + cap)
+            for ten, bo, ds in (("de_xuat", de_xuat, do_moi), ("bo_cu", self.bo_cu, do_cu)):
+                tc._kiem()
+                lech = tc._tra(bo)
+                if lech:
+                    raise OSError("camera LỆCH khi đo so sánh: " + "; ".join(lech))
+                han = time.monotonic() + (CHO_AE_S if bo[AE] != AE_TAY else 0)
+                while time.monotonic() < han:
+                    tc._kiem()
+                    time.sleep(0.05)
+                ds.append(self.thu(SO_VONG + 1, ten, "", bo)[0])
+        truoc, sau = gop(do_cu), gop(do_moi)
+        if max(sau["so_tag"], truoc["so_tag"]) < CO_TAG:
+            raise BoQua("mất tag khi so với bộ cũ")
+        return truoc, sau
 
 
 def tra_bo_do_dang(mon):

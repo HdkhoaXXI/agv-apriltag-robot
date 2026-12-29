@@ -23,11 +23,13 @@ TAGS = [(0, 1.5, 0.75, 180), (1, 1.5, -0.75, 180), (2, 0.75, 1.5, -90), (3, -0.7
 # THÊM ID8–11. ID10 / ID11 / ID9 / ID8 nằm THẤP (z 140…292 mm), thấp hơn camera (z 310).
 # ID3 (−120; −1575) và ID9 (−525; −1575) nằm trên tường TRONG của phòng chữ L, KHÔNG phải tường bao −y
 # (−2312): ghi đúng toạ độ thước, không chiếu lên mặt tường bao (người dùng chốt 20/12).
-REAL_TAGS = [(7, -0.370, 1.800, 0.450, -90, [0, 1, 0]), (8, -0.955, 1.800, 0.230, -90, [0, 1, 0]),
+# ĐO THƯỚC 28/12/2026: sửa ID3, 7, 8, 9, 10, thêm ID12. ID8 dán trên cửa, lõm 30 mm so với tường (y 1830).
+REAL_TAGS = [(7, -0.390, 1.800, 0.450, -90, [0, 1, 0]), (8, -1.000, 1.830, 0.230, -90, [0, 1, 0]),
              (1, -1.515, 1.000, 0.465, 0, [-1, 0, 0]), (2, -1.515, 0.000, 0.430, 0, [-1, 0, 0]),
-             (11, -1.515, 0.500, 0.150, 0, [-1, 0, 0]), (3, -0.120, -1.575, 0.468, 90, [0, -1, 0]),
-             (9, -0.525, -1.575, 0.292, 90, [0, -1, 0]), (4, 1.353, -0.553, 0.485, 180, [1, 0, 0]),
-             (5, 1.353, 0.537, 0.482, 180, [1, 0, 0]), (10, 1.353, 0.000, 0.140, 180, [1, 0, 0])]
+             (11, -1.515, 0.500, 0.150, 0, [-1, 0, 0]), (3, -0.120, -1.575, 0.465, 90, [0, -1, 0]),
+             (9, -0.525, -1.575, 0.290, 90, [0, -1, 0]), (4, 1.353, -0.553, 0.485, 180, [1, 0, 0]),
+             (5, 1.353, 0.537, 0.482, 180, [1, 0, 0]), (10, 1.353, 0.011, 0.148, 180, [1, 0, 0]),
+             (12, -1.515, -0.391, 0.360, 0, [-1, 0, 0])]
 
 
 class TestHandComputed(unittest.TestCase):
@@ -111,21 +113,21 @@ class TestFuseAndMisc(unittest.TestCase):
         self.assertAlmostEqual(geo.view_angle_deg([0, 0, 2], [1, 0, -1]), 45.0, places=6)
 
     def test_default_config_valid(self):
-        """CẤU HÌNH THẬT: bảng tag theo SỐ THƯỚC 20/12/2026, phòng «Phòng thử thực tế» (mã khung e9f8a8bc).
+        """CẤU HÌNH THẬT: bảng tag theo SỐ THƯỚC 20/12 và 28/12/2026, phòng «Phòng thử thực tế» (mã khung e9f8a8bc).
 
-        10 tag: giữ ID1–5 (lệch thước ≤ 20 mm), thay ID7 (lệch 349 mm), thêm ID8–11. Ghi theo TOẠ ĐỘ THƯỚC,
+        20/12, 10 tag: giữ ID1–5 (lệch thước ≤ 20 mm), thay ID7 (lệch 349 mm), thêm ID8–11. Ghi theo TOẠ ĐỘ THƯỚC,
         không chiếu lên mặt tường bao ngoài: ID3 / ID9 nằm trên tường TRONG của phòng chữ L (y = −1575), cách
         tường bao −y (−2312) 737 mm – đó là hình học thật, không phải sai số."""
         cfg = load_config()                      # CẤU HÌNH THẬT
-        self.assertEqual(sorted(cfg.tags), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+        self.assertEqual(sorted(cfg.tags), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12])
         self.assertEqual(cfg.image_size, (640, 480))
         self.assertEqual((cfg.map["x"], cfg.map["y"]), ((-1.51, 1.355), (-1.0, 1.2)))     # = config.h MAP_X/Y_*
         # Khung bao TƯỜNG của bản đồ đang dùng: 2877 × 4117 mm (phần chữ L nằm ở 5 hình cấm, không ở đây).
         self.assertEqual(cfg.map["room"], {"x": (-1.522, 1.355), "y": (-2.312, 1.805)})
         self.assertEqual(cfg.map["obstacles"], [])
         # extrinsic KHUNG V11 (đo thước + app 20/12/2026): x 143 mm, z 310 mm, pitch 0 (camera song song sàn).
-        # Trước đó: 03/12 pitch −14,8 / z 0,285; 18/12 z 0,250. roll 0,7 vẫn là số 03/12, CHƯA đo lại trên V11.
-        self.assertEqual(cfg.extrinsic.rpy_deg, (0.7, 0.0, 0.0))
+        # Trước đó: 03/12 pitch −14,8 / z 0,285; 18/12 z 0,250. roll / yaw: 8 vị trí đo thước 28/12/2026.
+        self.assertEqual(cfg.extrinsic.rpy_deg, (-0.45, 0.0, -1.1))
         # Ghi cứng CÓ CHỦ Ý: cả test này là bản sao các số ĐÃ DUYỆT trong apriltag.yaml để bắt thay đổi
         # vô tình (bảng tag, biên bản đồ cũng ghi cứng); đọc lại từ chính file đó sẽ thành so sánh rỗng.
         self.assertEqual(tuple(cfg.extrinsic.t), (0.143, 0.0, 0.310))

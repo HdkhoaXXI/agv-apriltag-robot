@@ -47,8 +47,10 @@ function V4L2Panel(opt) {
     // dựng lại chỉ khi danh sách / khoảng đổi; còn lại sửa tại chỗ (không mất tiêu điểm, không đè ô đang gõ)
     function show(j, force) {
         const lock = el("v4l2-lock");
-        lock.textContent = j.khoa ? `KHOÁ: ${j.ly_do}` : "";
-        lock.hidden = !j.khoa;
+        const chuKhoa = j.khoa ? `KHOÁ: ${j.ly_do}` : chiDoc ? "Agent tự chỉnh: bảng chỉ để xem" : "Không khoá: kéo thanh để chỉnh";     // luôn có chữ
+        if (lock.textContent !== chuKhoa) lock.textContent = chuKhoa;
+        lock.className = j.khoa ? "v4-khoa" : "";
+        lock.hidden = false;
         khoaNow = !!j.khoa;
         nut.disabled = khoaNow || ghiDang;
         if (khoaNow && cho) huyCho();

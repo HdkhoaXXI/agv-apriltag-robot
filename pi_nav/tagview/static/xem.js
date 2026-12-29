@@ -60,7 +60,8 @@
       veDoPhanGiai();
       if (xem && st.width && st.height) g("imgwrap").style.aspectRatio = `${st.width} / ${st.height}`;
     }
-    g("cam-khoa").textContent = khoa ? `Khoá Tắt camera, đổi độ phân giải, hiệu chuẩn: ${khoa}` : "";
+    g("cam-khoa").textContent = khoa ? `Khoá Tắt camera, đổi độ phân giải, hiệu chuẩn: ${khoa}` : "Khoá nút camera: " + (st ? "không" : "–");
+    g("cam-khoa").className = khoa ? "viol" : "dim";
     if (khoa) g("cam-hoi").hidden = true;
     const cho = !liveBat() ? "Live đang tắt – bấm “Bật Live” để xem ảnh"
       : !st ? "Không nối được camlive" : s === "streaming" ? "" : ten[s] || "";

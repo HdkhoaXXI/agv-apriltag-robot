@@ -10,6 +10,7 @@ data/v4l2/
 export/
 pi_nav/config/apriltag_web_*.yaml
 pi_nav/config/tag_undo.json
+pi_nav/config/ext_undo.json
 # Log chay may, ban sao luu, goi nen (file .log do luong can giu: git add -f)
 *.log
 *.bak

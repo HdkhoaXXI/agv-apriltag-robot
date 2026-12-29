@@ -128,12 +128,12 @@ function qHoi(chu, nut, them) {
     return hoiMoManHep(chu, nut, "quet", them);
 }
 
-// Lý do (từ chối / lỗi) LUÔN hiện thành chữ ngay dưới nút SCAN và, khi có hộp, trong hộp.
+// Lý do (từ chối / lỗi) LUÔN hiện thành thông báo nổi, lỗi ở lại tới khi đóng, và, khi có hộp, trong hộp.
 function qBao(text) {
     qMsg = text || "";
     const st = qEl("quet-st");
     st.textContent = qMsg;
-    st.className = "small giu-cho" + (qMsg && /KHÔNG|không|lỗi|Lỗi|chưa|CHƯA|mất|từ chối/.test(qMsg) ? " err" : "");
+    st.className = "small" + (qMsg && /KHÔNG|không|lỗi|Lỗi|chưa|CHƯA|mất|từ chối/.test(qMsg) ? " err" : "");
 }
 
 async function qBam() {

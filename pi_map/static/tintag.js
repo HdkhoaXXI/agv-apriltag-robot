@@ -20,7 +20,7 @@ function tinTagMau(id) {
     return l && TIN_LOAI_MAU[l] ? TH[TIN_LOAI_MAU[l]] : null;
 }
 
-// Các dòng đề xuất cho tag CHƯA có trong bảng (map.js vẽ ô vuông nét đứt màu tím).
+// Các dòng đề xuất cho tag CHƯA có trong bảng (map.js vẽ thanh nét đứt màu tím).
 function tinTagMoi() {
     return ((TIN && TIN.de_xuat) || []).filter(d => d.moi);
 }
@@ -43,7 +43,7 @@ function tinBao(text, loi) {
     const p = $("tin-msg");
     if (!p) return;
     p.textContent = text || "";
-    p.className = loi ? "err small giu-cho" : "mut small giu-cho";
+    p.className = loi ? "err" : "";
 }
 
 function tinRender() {

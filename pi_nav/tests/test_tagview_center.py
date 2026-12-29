@@ -272,34 +272,5 @@ class TestSummaryTool(unittest.TestCase):
         self.assertIn("pitch_deg: -11.1", cfg_txt)                 # script KHÔNG sửa yaml (số đã chốt 2026-11-21)
 
 
-class TestApi(unittest.TestCase):
-    """2 route mới của app.py – không cần camera."""
-
-    def setUp(self):
-        try:
-            import app as tv
-        except ImportError as e:                             # thiếu flask
-            self.skipTest(str(e))
-        self.tv = tv
-        self.c = tv.app.test_client()
-
-    def test_state_and_refuse_without_source(self):
-        j = self.c.get("/api/center/state").get_json()
-        self.assertEqual(j["frames_min"], cc.FRAMES_MIN)
-        self.assertEqual(j["tol_px"], cc.CENTER_TOL_PX)
-        self.assertEqual(j["fields"], cc.SAMPLE_FIELDS)
-        self.assertIsNone(j["busy"])
-        r = self.c.post("/api/center/sample", json={"frames": 30})    # chưa có S.cfg / nguồn ảnh
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("nguon anh", r.get_json()["error"])
-
-    def test_refuse_while_capturing(self):
-        self.tv.S.capturing = True
-        self.addCleanup(setattr, self.tv.S, "capturing", False)
-        r = self.c.post("/api/center/sample", json={})
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("dang chup", r.get_json()["error"])
-
-
 if __name__ == "__main__":
     unittest.main()

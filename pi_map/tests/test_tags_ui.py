@@ -88,16 +88,16 @@ class TestDatTrenBanDo(Base):
             g = self.j("tagBam(__BANG.room, %d, %d, 168.5)" % (x, y))
             self.assertEqual((g["tuong"], g["doc_mm"]), (tuong, doc), (x, y))
 
-    def test_o_vuong_cung_co_tag_va_co_nhan(self):
+    def test_thanh_dang_dat_cung_hinh_tag_va_co_nhan(self):
         self.c.eval('__click("tag-edit"); tagPickSet(true); var __r = [], __t = [];'
-                    ' ctx.strokeRect = function (x, y, w, h) { __r.push([x + w / 2, y + h / 2, w, h]); };'
+                    ' tagDuongVien = function (h) { __r.push(h); };'
                     ' ctx.fillText = function (s) { __t.push(String(s)); };'
                     ' var p = mmToCanvas(-1450, 970); canvas.fire("mousemove", { offsetX: p[0], offsetY: p[1] });')
         cx, cy = self.j("mmToCanvas(-1522, 970)")
-        w = 168.5 * self.j("scale")
-        o = self.j("__r[__r.length - 1]")
-        for got, want in zip(o, [cx, cy, w, w]):
-            self.assertAlmostEqual(got, want, delta=0.5)
+        o = 250 * self.j("scale")
+        h = self.j("__r[__r.length - 1]")
+        for got, want in zip([h["x"], h["y"], h["dai"], h["day"], h["n"][0]], [cx, cy, o, o / 4, 1]):
+            self.assertAlmostEqual(got, want, places=3)
         self.assertIn("tường -x, dọc tường 970 mm", self.j("__t"))
 
     def test_chu_tren_nut_va_esc(self):

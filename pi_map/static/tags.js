@@ -13,7 +13,7 @@ let tagEdit = false;        // đã mở khoá
 let tagNhap = null;         // bản nháp {ver, rows: [{k, goc, v, st}]}, null = không có thay đổi
 let tagSel = null;          // khoá `k` của dòng đang chọn; null = đang thêm mới
 let tagPicking = false;     // đang đặt tag trên bản đồ
-let tagGhost = null;        // {tuong, doc_mm, x_mm, y_mm} ô vuông bám chuột
+let tagGhost = null;        // {tuong, doc_mm, x_mm, y_mm} thanh tag bám chuột
 let tagHoi = null;          // "update" | "undo" đang chờ bấm lần hai
 let tagHoiSo = 0;
 let tagDangGhi = false;
@@ -493,23 +493,27 @@ function tagEsc() {
 function drawTagPick() {
     const g = tagPicking && tagGhost;
     if (!g) return;
-    const [cx, cy] = mmToCanvas(g.x_mm, g.y_mm);
-    const canh = sanPx(tagCo());                        // cùng cỡ với drawTags
+    const h = tagHinh(Object.assign({ size_mm: tagCo() }, g));      // cùng hình với drawTags
     const chu = `tường ${g.tuong}, dọc tường ${g.doc_mm} mm`;
     ctx.save();
+    tagDuongVien(h);
     ctx.fillStyle = TH.tag;
-    ctx.fillRect(cx - canh / 2, cy - canh / 2, canh, canh);
+    ctx.fill();
     ctx.strokeStyle = TH.acc;
     ctx.lineWidth = 2;
-    ctx.strokeRect(cx - canh / 2, cy - canh / 2, canh, canh);
-    // nhãn nằm về phía trong phòng để không bị cắt ở mép
+    ctx.stroke();
+    tagVeMuiTen(h);
+    // nhãn nằm trước mặt tag, quá đầu mũi tên; gần góc phòng thì dời ngang cho đủ chữ trong khung nhìn
     ctx.font = "bold 13px monospace";
-    ctx.textAlign = g.tuong === "+x" ? "right" : g.tuong === "-x" ? "left" : "center";
+    ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    const nua = ctx.measureText(chu).width / 2, xa = h.mui + 6 + Math.abs(h.n[0]) * nua + Math.abs(h.n[1]) * 7;
+    const x = Math.max(nua + 4, Math.min(view.w - nua - 4, h.x + h.n[0] * xa)), y = h.y + h.n[1] * xa;
+    ctx.lineJoin = "round"; ctx.lineWidth = 3;
+    ctx.strokeStyle = nenVungChay();
+    if (ctx.strokeText) ctx.strokeText(chu, x, y);
     ctx.fillStyle = TH.acc;
-    const lui = canh / 2 + 12;
-    ctx.fillText(chu, g.tuong === "+x" ? cx - lui : g.tuong === "-x" ? cx + lui : cx,
-                 g.tuong === "+y" ? cy + lui : g.tuong === "-y" ? cy - lui : cy);
+    ctx.fillText(chu, x, y);
     ctx.restore();
 }
 
@@ -523,12 +527,13 @@ function tagPanel(open) {
 function drawTagSel() {
     const r = tagSel !== null && $("tag-form").hidden === false ? tagRow(tagSel) : null;
     if (!r) return;
-    const [cx, cy] = mmToCanvas(r.v.x_mm, r.v.y_mm);
+    const le = tagVongLe(TAG_VONG_CHON);
     ctx.save();
     ctx.strokeStyle = TH.acc;
-    const ban = sanPx(r.v.size_mm * 2) / 2;
-    ctx.lineWidth = Math.max(1, Math.min(3, ban / 5));
-    ctx.beginPath(); ctx.arc(cx, cy, ban, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = Math.max(1, Math.min(3, le / 2));
+    ctx.lineJoin = "round";
+    tagDuongVien(tagHinh(r.v), le);
+    ctx.stroke();
     ctx.restore();
 }
 

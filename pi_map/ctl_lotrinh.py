@@ -95,6 +95,9 @@ log = logging.getLogger("agvmap.ctl")
 DUNG_CHO_S = 0.4            # NAK STATE về trước khung $STA mới (200 ms một khung): chờ tối đa chừng này
 
 
+EXIT_CU = "firmware trên xe chưa có lệnh này – cần nạp bản 1.8.3-bien"
+
+
 def is_nak(res):
     return not res["ok"] and res["ma_loi"] not in TRANSPORT_ERR
 
@@ -214,6 +217,7 @@ class LoTrinh(tu_ne.TuNe):
         self._quet_bat = None                # hàm() -> công tắc quét tag (đọc ở MỖI lần dừng)
         self._quet_tag = None                # tag_predict.TagPredictor; None = không quét
         self._quet_r = None                  # hàm() -> phạm vi quét (m), đọc ở MỖI lần dừng
+        self._exit_unk = None                # số lần $BOOT lúc ESP trả NAK UNK cho EXIT (firmware cũ); None = chưa
         self._ne_khoi_tao()
         self._sat_fn = None                  # hàm(x, y) -> ô tự động sát xe | None (CAUTION); None = không xét
         self._sat = self._sat_hien = None    # ô ở lần xét gần nhất / ô đang hiện trên trang (mất vị trí thì không hiện)
@@ -865,6 +869,37 @@ class LoTrinh(tu_ne.TuNe):
                       else f"LỖI {res['ma_loi']} – web CHƯA khoá"), not res["ok"])
         if name != "PAUSE" and is_nak(res):
             self.cancel(f"{name} bị NAK {res['ma_loi']}")
+        return res
+
+    # ---------- "Ra khỏi biên" (thử nghiệm, 26/12/2026): CHỈ nút của người dùng gọi, lộ trình không bao giờ gọi ----------
+    def thoat_khoa(self):
+        """Firmware trên xe đã trả NAK UNK cho EXIT: không gửi lại tới khi ESP khởi động lại. "" = chưa thấy gì."""
+        return EXIT_CU if self._exit_unk is not None and self._exit_unk == self.state.route_now()["boot_n"] else ""
+
+    def thoat(self, owner):
+        """Gửi EXIT đúng MỘT lần (người gọi đã xét vị trí + hộp xác nhận). Lộ trình đang PAUSE thì huỷ trước, giữ tiến độ."""
+        def tu_choi(ma, info):
+            return {"ok": False, "ma_loi": ma, "info": info, "da_gui": False}
+        with self._gate:
+            if self.watch.khoa:
+                return tu_choi("KHOA", "web dang khoa lenh")
+            cu = self.thoat_khoa()
+            if cu:
+                return tu_choi("UNK", cu)
+            sta = self.state.sta_now()
+            if sta["mode"] not in ("IDLE", "DONE", "PAUSE") or sta["age_s"] > ctl_watch.STA_FRESH_S:
+                return tu_choi("STATE", "xe đang chạy hoặc không rõ trạng thái")
+            if self.active() and sta["mode"] != "PAUSE":
+                return tu_choi("LO_TRINH", "dang co lo trinh chay")
+            self.cancel("người dùng bấm Ra khỏi biên")
+            self._doan = None                           # ESP bỏ đường cũ
+            boot = self.state.route_now()["boot_n"]
+            res = self.watch.execute("EXIT", owner)
+            if res["ma_loi"] == "UNK":
+                self._exit_unk = boot
+                res = dict(res, info=EXIT_CU)
+        self.note("Ra khỏi biên: " + (f"ESP nhận, dự kiến đi {res['info']} mm" if res["ok"]
+                  else f"KHÔNG chạy, {res['ma_loi']}" + (f" – {EXIT_CU}" if res["ma_loi"] == "UNK" else "")), not res["ok"])
         return res
 
     def cho_het_run(self):

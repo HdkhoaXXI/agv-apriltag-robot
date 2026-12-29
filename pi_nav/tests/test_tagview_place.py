@@ -97,7 +97,7 @@ class TestTrangJs(unittest.TestCase):
                 c.eval(fh.read())
         j = lambda e: json.loads(c.eval("JSON.stringify(%s)" % e))
         self.assertEqual(j("__els['cal-tags'].children.map(function (b) { return [b.textContent, b.className || '']; })"),
-                         [["Tag 5", ""], ["a", "moc"], ["Tự do", "moc"]])
+                         [["Tag 5", ""], ["a", "moc"]])
         c.eval("__els['cal-tags'].children[1].onclick()")
         self.assertIn("<td>1983</td><td>1952</td><td>1791</td><td>1952</td>", j("__els['pl-kv'].innerHTML"))
         self.assertIn("bánh trái phía +x", j("__els['pl-kv'].innerHTML"))
@@ -105,7 +105,7 @@ class TestTrangJs(unittest.TestCase):
         self.assertIn("bánh trái phía −x", j("__els['pl-kv'].innerHTML"))
         c.eval("['Lx','Ly','Rx','Ry'].forEach(function (n, k) { __els['pl-' + n].value = String(100 + k); });"
                " __els['pl-luu'].on_click();")
-        self.assertEqual(j("__post[0]"), ["/api/place/save", {"diem": "a", "rong": 192, "luot": "", "ghi_chu": "",
+        self.assertEqual(j("__post[0]"), ["/api/do/luu", {"diem": "a", "rong": 192, "luot": "", "ghi_chu": "", "hieu_chuan": False,
                          "Lx": 100, "Ly": 101, "Rx": 102, "Ry": 103, "yaw": 90, "o_i": 7, "o_j": 5}])
 
 

@@ -15,7 +15,7 @@ Graduation project, Control & Automation Engineering, UTE – University of Da N
 A differential-drive AGV that moves inside a measured room on a 0.25 m grid. The user picks a goal or a route in a web
 page; the robot plans a path, turns in place and drives to the goal. Its pose comes from wheel encoders and a gyro, and is
 corrected by a camera that reads AprilTags on the walls when the robot stops. It halts on a bumper hit, an obstacle
-ahead, a critical battery, a lost link or leaving the map.
+ahead, an empty battery, a lost link or leaving the map.
 
 > This is a cleaned public copy of the project. Lab notes, raw measurement logs and the thesis report are kept private.
 > Comments and some docs are in Vietnamese.
@@ -35,34 +35,39 @@ one part of the system. Drag to rotate, tap a node to read what it does and open
 |---|---|
 | **Embedded firmware** (ESP32, C++, PlatformIO) | 20 ms wheel-speed PID, 4x quadrature decoding with PCNT, encoder + MPU6050 odometry, trapezoidal speed profile, wavefront path planner on the grid, pose correction from the Pi |
 | **Safety layer** | 500 ms command watchdog, VL53L0X stop distance that scales with speed, four corner bumpers, 3S battery cut-off via INA219, tilt cut-off, map-boundary stop |
-| **Computer vision** (Raspberry Pi 4, Python, OpenCV) | AprilTag `tag36h11` detection, `solvePnP` camera pose, camera extrinsic calibration tool, tag map of the room, tag survey and trust score, pose filtering against room walls |
+| **Computer vision** (Raspberry Pi 4, Python, OpenCV) | AprilTag `tag36h11` detection, `solvePnP` camera pose, three-way camera extrinsic calibration with cross-validation, tag map of the room, tag survey and trust score, pose filtering against room walls |
 | **Pi ↔ ESP32 link** | Custom checksummed UART frame protocol, link daemon with recovery, flashing the ESP32 from the Pi through GPIO (IO0/EN) |
 | **Web apps** (Flask, vanilla JS) | Map editor + route control with single-operator lock, live camera with tag overlay, V4L2 camera settings panel |
 | **Linux / deployment** | systemd services, auto-start on boot, CPU profiling on the Pi (localization 75 % → 32 % CPU) |
-| **Testing & releases** | 328 Unity unit tests for firmware logic (`pio test -e native`), ~2 300 Python unit tests, versioned release notes |
+| **Testing & releases** | 347 Unity unit tests for firmware logic (`pio test -e native`), ~2 700 Python unit tests, versioned release notes |
 | **Mechanical** | 3D-printed chassis designed in Autodesk Inventor (PLA / PETG) |
 
 ## Current version
 
-The `main` branch holds firmware **1.8.2** · Pi software **2.8.0**, an **experimental** build (December 2026).
-The stable build used in the thesis is firmware **1.8.1** · Pi **2.7.0**: [browse it at commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
+The `main` branch holds firmware **1.8.3-bien** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026). This is the build running on the
+robot and described in the thesis. Items marked "experimental" have not met their target yet or need more testing on the robot.
+Previous build, firmware **1.8.1** · Pi **2.7.0**: [browse it at commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Main additions since the first public copy:
 
 | Version | What changed |
 |---|---|
-| Pi 2.8.0 (experimental) | Obstacle auto-avoidance after a ToF stop (off by default), speed setting, CAUTION label near obstacles, PAUSE / STOP messages that match the real robot state |
-| AGV Live (experimental) | Searches V4L2 camera settings for AprilTag detection and proposes them; the user applies them. Two-step POSE button, not yet tried on the robot |
+| Firmware 1.8.3-bien (experimental) | `$EXIT` command: when the robot sits too close to the boundary it drives straight out, up to 300 mm at 60 mm/s, checking its rules every 20 ms. On the map it is the "Ra khỏi biên" (leave the boundary) button |
+| AGV Live 2.3.0 | "Measure and calibrate" section: three-way camera extrinsic calibration, tape measurement of the robot to any wall, comparison with the camera before saving. Low and empty battery warnings on both pages |
+| Configuration, 28 December 2026 | Map of 11 tags re-measured with a tape, camera angles re-estimated from 8 positions |
+| Pi 2.8.0 | Obstacle auto-avoidance after a ToF stop (experimental, off by default), speed setting, CAUTION label near obstacles, PAUSE / STOP messages that match the real robot state |
+| AGV Live (experimental) | Searches V4L2 camera settings for AprilTag detection and proposes them; the user applies them. Two-step POSE button |
 | Firmware 1.8.2 | The PAUSE event for a ToF stop carries the measured distance |
-| Pi 2.7.0 | One browser at a time holds control; others watch and can request it. Any browser on the page can still press PAUSE / STOP. Tested in software only, not yet on the robot |
+| Pi 2.7.0 | One browser at a time holds control; others watch and can request it. Any device on the private network can still press PAUSE / STOP. Tried on a laptop and a phone on 23 December 2026 |
 | Pi 2.6.x | "Localizable area" map layer; tags that are detected but too far to correct the pose are labelled as such |
 | Pi 2.5.x | Per-tag trust score that drops tags that seem to have been moved; weighted least squares (Huber) tag survey accumulated over several scans |
 | Pi 2.3–2.4 | Tag survey mode: plan a scan route on the map, scored by wall coverage. Uses a separate experimental firmware build |
 | Firmware 1.8.1 | Four corner bumpers on two input pins; front / rear is inferred from the motion just before contact, and only the way out is allowed |
 
-> **⚠ Experimental build.** In the 24 December runs the robot still touched obstacles while avoiding them. Automatically marked
-> obstacles block only their own grid cell during planning, even with auto-avoidance off, so the robot can brush against them.
-> Keep someone next to the robot, ready to cut the battery switch.
+> **⚠ Auto-avoidance does not work reliably yet.** In 6 runs with a real box on 24 December the robot hit a bumper 4 times on the detour and never
+> reached the waypoint, so it is off by default. Automatically marked obstacles block only their own grid cell during planning, even with
+> auto-avoidance off, so the robot can brush against them. Keep someone next to the robot, ready to cut the battery switch.
+> The STOP button in the web page is not an emergency stop.
 
 ## Architecture
 
@@ -82,12 +87,27 @@ More detail (Vietnamese): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), release 
 
 ## Results from real runs
 
+Current chassis, measured with a tape, December 2026:
+
 | Test | Result |
 |---|---|
-| Wheel speed step 0 → 70 rpm | overshoot 0.6 %, rise 0.34 s |
-| Odometry, 600 mm square on the floor | loop-closure error 26 mm |
-| Go-to-goal on the grid | final error 8 mm |
-| AprilTag lateral error | about 10–41 mm depending on the tag |
+| 12 m route (6 laps), AprilTag correction **off**, 5 runs, one goal point | position error 11.5 ± 4.5 mm, heading 2.0° |
+| Same route, AprilTag correction **on**, 5 runs | position error 18.9 ± 4.1 mm, heading 0.9° |
+| Static AprilTag localization, 7 points | RMS 24.0 mm and 1.87° |
+
+All 10 runs ended within 30 mm. Heading was better with AprilTag on, although 5 runs per mode are too few to be sure. Position was not better:
+all 5 runs with it on stopped about 18 mm short along y.
+
+Earlier tests, previous robot and chassis, November 2026:
+
+| Test | Result | Read from |
+|---|---|---|
+| Right wheel speed step 0 → 70 rpm, wheels lifted, no load (12 Nov) | overshoot 0.6 %, rise 0.34 s | encoder |
+| 600 mm square on the floor (21 Nov) | loop-closure error 26 mm | the robot's own odometry |
+| Go-to-goal on the grid (23 Nov) | final error 8 mm | the robot's own odometry |
+| AprilTag lateral error, old tag map (28 Nov) | about 10–41 mm depending on the tag | tape measure |
+
+Values read from the robot's own odometry are not the true error on the floor.
 
 <p align="center">
   <img src="media/pid_step_en.png" width="32%" alt="PID step response">

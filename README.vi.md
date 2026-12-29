@@ -14,7 +14,7 @@
 
 Xe AGV hai bánh vi sai chạy trong một phòng đã đo toạ độ, trên lưới ô 0,25 m. Người dùng chọn đích hoặc lộ trình trên
 trang web; xe lập đường, quay tại chỗ rồi đi tới đích. Vị trí ước lượng bằng encoder và gyro, được camera sửa lại khi
-xe dừng bằng cách đọc thẻ AprilTag dán trên tường. Xe dừng khi chạm cản, có vật phía trước, pin nguy kịch, mất liên lạc
+xe dừng bằng cách đọc thẻ AprilTag dán trên tường. Xe dừng khi chạm cản, có vật phía trước, pin cạn, mất liên lạc
 hoặc ra ngoài bản đồ.
 
 > Đây là bản công khai đã làm gọn. Ghi chú nội bộ, dữ liệu đo thô và báo cáo đồ án được giữ riêng.
@@ -34,33 +34,38 @@ thống. Kéo để xoay, bấm một nút để xem nó làm gì và mở tệp
 |---|---|
 | **Firmware nhúng** (ESP32, C++, PlatformIO) | PID tốc độ bánh chu kỳ 20 ms, giải mã encoder 4x bằng PCNT, odometry encoder + MPU6050, profile tốc độ hình thang, lập đường wavefront trên lưới, nhận pose sửa từ Pi |
 | **Lớp an toàn** | Watchdog lệnh 500 ms, khoảng dừng VL53L0X theo tốc độ, bốn công tắc cản ở góc, cắt khi pin 3S thấp (INA219), cắt khi xe ngóc, dừng khi ra biên bản đồ |
-| **Thị giác máy tính** (Raspberry Pi 4, Python, OpenCV) | Nhận thẻ AprilTag `tag36h11`, ước lượng pose bằng `solvePnP`, công cụ hiệu chuẩn vị trí camera, bảng toạ độ thẻ trong phòng, khảo sát và chấm tin cậy thẻ, lọc pose theo tường |
+| **Thị giác máy tính** (Raspberry Pi 4, Python, OpenCV) | Nhận thẻ AprilTag `tag36h11`, ước lượng pose bằng `solvePnP`, hiệu chuẩn vị trí camera ba cách có kiểm chéo, bảng toạ độ thẻ trong phòng, khảo sát và chấm tin cậy thẻ, lọc pose theo tường |
 | **Liên kết Pi ↔ ESP32** | Giao thức khung UART có checksum, dịch vụ liên kết tự phục hồi, nạp firmware ESP32 từ Pi qua GPIO (IO0/EN) |
 | **Ứng dụng web** (Flask, JavaScript) | Vẽ bản đồ + điều khiển lộ trình, khoá một người lái, xem camera trực tiếp có vẽ thẻ, bảng chỉnh camera V4L2 |
 | **Linux / triển khai** | Dịch vụ systemd, tự chạy khi bật Pi, đo và giảm CPU trên Pi (định vị 75 % → 32 % CPU) |
-| **Kiểm thử và phát hành** | 328 unit test Unity cho logic firmware (`pio test -e native`), khoảng 2 300 unit test Python, ghi chú phát hành theo phiên bản |
+| **Kiểm thử và phát hành** | 347 unit test Unity cho logic firmware (`pio test -e native`), khoảng 2 700 unit test Python, ghi chú phát hành theo phiên bản |
 | **Cơ khí** | Khung xe in 3D, thiết kế trên Autodesk Inventor (PLA / PETG) |
 
 ## Phiên bản hiện tại
 
-Mã ở nhánh `main`: firmware **1.8.2** · phần mềm Pi **2.8.0**, là **bản thử nghiệm** (12/2026).
-Bản ổn định dùng trong đồ án là firmware **1.8.1** · Pi **2.7.0**: [xem mã tại commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
+Mã ở nhánh `main`: firmware **1.8.3-bien** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026). Đây là bản đang chạy trên xe và là
+bản ghi trong báo cáo đồ án. Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
+Bản trước, firmware **1.8.1** · Pi **2.7.0**: [xem mã tại commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Thay đổi chính so với bản công khai đầu tiên:
 
 | Bản | Nội dung |
 |---|---|
-| Pi 2.8.0 (thử nghiệm) | Tự né vật cản khi ToF dừng xe (mặc định tắt), ô đặt tốc độ, nhãn CAUTION khi sát vật, thông báo PAUSE / STOP theo đúng trạng thái xe |
-| AGV Live (thử nghiệm) | Tự dò bộ thông số camera V4L2 cho AprilTag rồi đề xuất, người dùng bấm mới áp dụng. Nút đặt POSE hai bước, chưa thử trên xe |
+| Firmware 1.8.3-bien (thử nghiệm) | Lệnh `$EXIT`: xe đang sát biên thì tiến thẳng ra, tối đa 300 mm ở 60 mm/s, tự kiểm luật mỗi 20 ms. Trên bản đồ là nút "Ra khỏi biên" |
+| AGV Live 2.3.0 | Mục "Đo và hiệu chuẩn": hiệu chuẩn vị trí camera ba cách, đo xe bằng thước tới mọi tường, so với camera trước khi lưu. Cảnh báo pin yếu, pin cạn trên cả hai trang |
+| Cấu hình 28/12/2026 | Bảng 11 thẻ đo lại bằng thước, góc camera ước lượng lại từ 8 vị trí |
+| Pi 2.8.0 | Tự né vật cản khi ToF dừng xe (thử nghiệm, mặc định tắt), ô đặt tốc độ, nhãn CAUTION khi sát vật, thông báo PAUSE / STOP theo đúng trạng thái xe |
+| AGV Live (thử nghiệm) | Tự dò bộ thông số camera V4L2 cho AprilTag rồi đề xuất, người dùng bấm mới áp dụng. Nút đặt POSE hai bước |
 | Firmware 1.8.2 | Sự kiện PAUSE vì ToF kèm khoảng cách đo được |
-| Pi 2.7.0 | Một thời điểm chỉ một trình duyệt giữ quyền điều khiển, máy khác xem và xin quyền; PAUSE / STOP thì máy nào mở trang cũng bấm được. Mới kiểm bằng phần mềm, chưa chạy trên xe |
+| Pi 2.7.0 | Một thời điểm chỉ một trình duyệt giữ quyền điều khiển, máy khác xem và xin quyền; PAUSE / STOP thì máy nào trong mạng riêng cũng bấm được. Đã thử trên laptop và điện thoại ngày 23/12/2026 |
 | Pi 2.6.x | Lớp bản đồ "Vùng định vị được"; thẻ nhìn thấy nhưng quá xa để sửa pose được ghi rõ |
 | Pi 2.5.x | Điểm tin cậy từng thẻ, loại thẻ nghi đã bị dời; khảo sát vị trí thẻ bằng bình phương tối thiểu có trọng số (Huber), cộng dồn qua nhiều lần quét |
 | Pi 2.3–2.4 | Chế độ khảo sát thẻ: lập lộ trình dò trên bản đồ, chấm theo độ phủ tường. Dùng firmware thử nghiệm riêng |
 | Firmware 1.8.1 | Bốn công tắc cản ở 4 góc trên hai chân đọc; suy trước / sau từ hướng chuyển động ngay trước lúc chạm, chỉ cho chạy ra hướng thoát |
 
-> **⚠ Bản thử nghiệm.** Trong các lượt chạy ngày 24/12 xe vẫn chạm vật trên đường né. Ô vật cản tự động chỉ chặn đúng ô của nó
-> khi lập đường, kể cả khi đã tắt Tự né, nên xe có thể quẹt hông vào vật. Khi thử phải có người đứng cạnh để ngắt công tắc pin.
+> **⚠ Tự né chưa đạt.** Trong 6 lượt với thùng thật ngày 24/12, xe chạm cản 4 lần trên đường né và chưa lượt nào tới được mốc, nên mặc định tắt.
+> Ô vật cản tự động chỉ chặn đúng ô của nó khi lập đường, kể cả khi đã tắt Tự né, nên xe có thể quẹt hông vào vật. Khi thử phải có người
+> đứng cạnh để ngắt công tắc pin. Nút STOP trên web không phải dừng khẩn cấp.
 
 ## Kiến trúc
 
@@ -80,12 +85,27 @@ Chi tiết: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), ghi chú phát hành �
 
 ## Kết quả đo trên xe thật
 
+Khung xe hiện tại, đo bằng thước, tháng 12/2026:
+
 | Bài đo | Kết quả |
 |---|---|
-| Đáp ứng bậc tốc độ bánh 0 → 70 vòng/phút | vọt lố 0,6 %, thời gian lên 0,34 s |
-| Odometry, chạy hình vuông 600 mm trên sàn | sai số khép vòng 26 mm |
-| Đi tới đích trên lưới | sai số cuối 8 mm |
-| Sai số ngang định vị AprilTag | khoảng 10–41 mm tuỳ thẻ |
+| Lộ trình 12 m (6 vòng), **tắt** hiệu chỉnh AprilTag, 5 lượt, tại một đích | sai số vị trí 11,5 ± 4,5 mm, hướng 2,0° |
+| Cùng lộ trình, **bật** hiệu chỉnh AprilTag, 5 lượt | sai số vị trí 18,9 ± 4,1 mm, hướng 0,9° |
+| Định vị tĩnh bằng AprilTag, 7 điểm | RMS 24,0 mm và 1,87° |
+
+Cả 10 lượt đều dưới 30 mm. Bật AprilTag thì hướng có tốt hơn, nhưng 5 lượt mỗi chế độ chưa đủ để khẳng định. Vị trí thì chưa tốt hơn:
+cả 5 lượt bật đều dừng thiếu khoảng 18 mm theo y.
+
+Các phép đo trước đó, xe và khung cũ, tháng 11/2026:
+
+| Bài đo | Kết quả | Số lấy từ |
+|---|---|---|
+| Đáp ứng bậc tốc độ bánh phải 0 → 70 vòng/phút, kê bánh, không tải (12/11) | vọt lố 0,6 %, thời gian lên 0,34 s | encoder |
+| Chạy hình vuông 600 mm trên sàn (21/11) | sai số khép vòng 26 mm | odometry của xe |
+| Đi tới đích trên lưới (23/11) | sai số cuối 8 mm | odometry của xe |
+| Sai số ngang định vị AprilTag, bảng thẻ cũ (28/11) | khoảng 10–41 mm tuỳ thẻ | thước |
+
+Số "odometry của xe" là xe tự tính, không phải sai số thật trên sàn.
 
 <p align="center">
   <img src="media/pid_step.png" width="32%" alt="Đáp ứng bậc PID">

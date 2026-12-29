@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Đo thước "Tự do" + thống kê sai số đo thước (AGV Live › Hiệu chỉnh › Đo thực tế), chuyển từ pi_map 2.3.5.
+"""Đo thước "Tự do" + thống kê sai số đo thước (AGV Live › Hiệu chỉnh › Đo và hiệu chuẩn), chuyển từ pi_map 2.3.5.
 
 Phép tính bốn số đo bánh dùng CHUNG ``place_log.py``. Chỉ TÍNH và GHI sổ CSV: không đổi tham số nào, không mở
 esp.sock. Ghi duy nhất ``data/<ngày>/vi_tri_thuc.csv`` (đúng cột ``COT``); thống kê đọc CẢ BA tệp:
@@ -25,7 +25,7 @@ import yaml
 import place_log
 
 TEN = place_log.TEP["tudo"]
-COT = place_log.COT_CU["tudo"]
+COT = place_log.COT_CU["tudo"] + place_log.COT_MOI["tudo"]
 TEP_DOC = (TEN, place_log.TEP["moc"], place_log.TEP["tag"])
 HUONG_LECH_DEG = 30.0                          # hướng tính được lệch hướng khai quá ngần này -> nhắc xem lại bánh
 CAM_MOI_S = place_log.POSE_MOI_S               # POSE cũ hơn ngần này -> coi như không có camera
@@ -67,21 +67,14 @@ def ghi(root, do, huong_deg, wall, web=None, cam=None, luot="", ghi_chu="", rong
     row = dict.fromkeys(COT, "")
     row.update(kq, gio=time.strftime("%H:%M:%S"), luot=str(luot)[:20], ghi_chu=str(ghi_chu)[:200],
                huong_kh_deg=round(float(huong_deg), 1), tuong_x=round(wall[0]), tuong_y=round(wall[1]),
-               rong_banh_mm=round(rong), nguon_pose="NOFIX")
+               rong_banh_mm=round(rong), nguon_pose="NOFIX", **place_log.cot_phia(wall))
     row.update(zip(place_log.DO, (round(float(v)) for v in do)))
     if web:
         row.update(x_web=round(web[0]), y_web=round(web[1]), th_web=round(web[2], 1))
     if cam:
         row.update(cam_xe_x=cam["x_mm"], cam_xe_y=cam["y_mm"], cam_xe_yaw=cam["yaw_deg"], tag_dung=cam["tags"],
                    dist_m=cam["dist_m"], nguon_pose="POSE")
-    path = Path(root) / time.strftime("%Y-%m-%d") / TEN
-    path.parent.mkdir(parents=True, exist_ok=True)
-    moi = not path.exists()
-    with open(path, "a", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, COT, lineterminator="\n")
-        if moi:
-            w.writeheader()
-        w.writerow(row)
+    place_log.them_dong(str(root), "tudo", time.strftime("%Y-%m-%d"), row)      # tệp hôm nay còn header cũ: cột mới thêm vào cuối
     return row, canh
 
 

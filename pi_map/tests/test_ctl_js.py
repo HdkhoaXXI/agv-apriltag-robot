@@ -384,11 +384,11 @@ class TestDanhSachDiem(CtlBase):
         self.assertEqual(self.j("ctlList.length"), 2)                             # không tự xoá
 
     def ly(self):
-        """[chữ dưới nút] của hai nút chạy; chữ = title của nút lúc khoá, và khoá <=> có chữ."""
+        """[chữ dưới nút] của hai nút chạy; chữ = title của nút lúc khoá, và không khoá thì "Sẵn sàng"."""
         ra = self.j('["ctl-run", "ctl-tiep"].map(function (i) { var b = document.getElementById(i),'
                     ' p = document.getElementById(i + "-ly"); return [!!b.disabled, b.title, p.textContent, p.title]; })')
         for khoa, title, chu, ptitle in ra:
-            self.assertEqual((khoa, chu), (bool(chu), ptitle))
+            self.assertEqual((khoa, chu), (chu != "Sẵn sàng", ptitle))
             if khoa:
                 self.assertTrue(chu.startswith("Khoá: "), chu)
                 self.assertEqual(chu, title)
@@ -397,7 +397,7 @@ class TestDanhSachDiem(CtlBase):
     def test_dong_ly_do_khoa_ngay_duoi_hai_nut_chay(self):
         self.assertEqual(self.ly(), ["Khoá: chưa có mốc nào", "Khoá: chưa có chặng dừng"])
         self.add((6, 4), (8, 4))
-        self.assertEqual(self.ly()[0], "")                                    # bấm được: không dòng nào
+        self.assertEqual(self.ly()[0], "Sẵn sàng")                            # bấm được
         self.c.eval("ctlSetLock(true); ctlRender();")
         self.assertEqual(self.ly()[0], "Khoá: bấm Mở khoá")
         self.c.eval("__unlock(); ctlInfo.o.chay_that = false; ctlRender();")
@@ -635,7 +635,7 @@ class TestChayTiep(CtlBase):
     def test_mo_theo_tien_do_va_pose(self):
         self.c.eval("__unlock()")
         self.live("IDLE")
-        self.assertEqual((self.nut(), self.dong()), ([True, "Khoá: chưa có chặng dừng"], ""))
+        self.assertEqual((self.nut(), self.dong()), ([True, "Khoá: chưa có chặng dừng"], "Còn lại: –"))
         self.live("PAUSE", "USER")                              # đường terminal: không resume từ web
         self.assertEqual(self.nut(), [True, "Khoá: chưa có chặng dừng"])
         self.live("IDLE", td="{ k: 1, con: 2, tong: 3, pose_ok: false }")
@@ -1204,7 +1204,7 @@ class TestKhoaChinhLoTrinh(CtlBase):
         """ctlBanWhy() phải hiện dưới nút chạy, kể cả khi xe chạy bằng lệnh terminal."""
         self.c.eval("CTL_ON.tien_do = { k: 1, con: 1, tong: 2, pose_ok: true };")
         self.live("IDLE")
-        self.assertEqual(self.ly(), ["", ""])
+        self.assertEqual(self.ly(), ["Sẵn sàng"] * 2)
         self.live("RUN")
         self.assertEqual(self.ly(), ["Khoá: xe đang RUN"] * 2)
         self.c.eval('__click("ctl-run"); __click("ctl-tiep")')
@@ -1212,9 +1212,9 @@ class TestKhoaChinhLoTrinh(CtlBase):
         self.live("RUN", R % (1, "true", "false", 1, ""))
         self.assertEqual(self.ly(), ["Khoá: lộ trình đang chạy"] * 2)
         self.live("PAUSE", R % (1, "true", "true", 1, ""))              # dừng dở: chỉ "Chạy mốc hiện tại" bấm được
-        self.assertEqual(self.ly(), ["Khoá: lộ trình đang dừng dở", ""])
+        self.assertEqual(self.ly(), ["Khoá: lộ trình đang dừng dở", "Sẵn sàng"])
         self.live("PAUSE")                                              # không còn lộ trình: luật 2.5.1, cho chạy
-        self.assertEqual(self.ly(), ["", ""])
+        self.assertEqual(self.ly(), ["Sẵn sàng"] * 2)
 
     def test_pause_stop_huy_van_bam_duoc(self):
         self.live("RUN", R % (1, "true", "false", 1, ""))

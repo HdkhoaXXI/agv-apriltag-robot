@@ -1023,6 +1023,125 @@ class TestTrangTrongV8(unittest.TestCase):
         self.assertTrue(j("__ctx.__ops.some(function (o) { return o[0] === 'stroke' && o[1] === TH.scan; })"))
         self.assertLess(j("draw.toString().indexOf('drawQuetVong')"), j("draw.toString().indexOf('drawTags()')"))
 
+    # ---- xem trước "Phạm vi quét (m)": đồng hồ, khung hình, hẹn giờ và POST giả
+    XEM_TRUOC = r"""
+      var __t = 0, __raf = [], __hen = {}, __henN = 0, __post = [], __giam = false, __tra = null;
+      var performance = { now: function () { return __t; } };
+      requestAnimationFrame = function (f) { __raf.push(f); return __raf.length; };
+      cancelAnimationFrame = function () { __raf = []; };
+      setTimeout = function (f, ms) { __hen[++__henN] = [f, ms]; return __henN; };
+      clearTimeout = function (n) { delete __hen[n]; };
+      window.matchMedia = function (q) { return { matches: q.indexOf("reduced-motion") >= 0 && __giam }; };
+      ctlPost = function (u, b) { __post.push([u, b]); return Promise.resolve(__tra); };
+      function __khung(ms) { __t += ms; var f = __raf; __raf = []; f.forEach(function (g) { g(__t); }); }
+      function __het() { var n = 0; while (__raf.length && n < 500) { __khung(16); n++; } return n; }
+      function __henChay() { var h = __hen; __hen = {}; Object.keys(h).forEach(function (k) { h[k][0](); }); }
+      ctlRunning = function () { return false; };
+      ctlMayWhy = function () { return ""; };
+      showScanR = true;
+      live = { pose: { x_mm: 100, y_mm: 200, th_mrad: 0 } };
+      ctlInfo = { bat: true, quet_tag: true, quet_r: { r_m: 1.0, min: 0.3, max: 3.0 } };
+      var __o = document.getElementById("ctl-quet-r");
+      function __go(v) { document.activeElement = __o; __o.value = v; __o.fire("input"); }
+      function __roi() { document.activeElement = document.body; __o.fire("blur"); }
+      function __r() { return quetVong().r_mm; }
+      ctlQuetRender(); draw();
+    """
+
+    def xem_truoc(self):
+        c = self.ctx()
+        c.eval(_doc("static", "ctl.js"))
+        c.eval(_doc("static", "vitri.js"))
+        c.eval("__boot();")
+        c.eval(self.XEM_TRUOC)
+        return c, lambda e: json.loads(c.eval("JSON.stringify(%s)" % e))
+
+    def test_quet_r_xem_truoc_co_gian_roi_dung(self):
+        c, j = self.xem_truoc()
+        self.assertEqual(j("[__r(), __raf.length]"), [1000, 0])
+        c.eval("__go('2');")
+        self.assertEqual(j("[__r(), __raf.length]"), [1000, 1])       # chưa có khung hình nào: không nhảy
+        c.eval("__khung(125);")
+        giua = j("__r()")
+        self.assertAlmostEqual(giua, 1875, places=6)                  # nửa thời gian đi 7/8 quãng: chậm dần
+        c.eval("__go('0,5');")                                        # đổi giữa chừng: đi tiếp từ chỗ đang hiện
+        self.assertEqual(j("[__r(), __raf.length]"), [giua, 1])
+        c.eval("__khung(16);")
+        self.assertTrue(500 < j("__r()") < giua)
+        c.eval("__het(); var __ve = __ctx.__clear; __khung(16); __khung(500);")
+        self.assertEqual(j("[__r(), __raf.length, __ctx.__clear - __ve]"), [500, 0, 0])   # tới nơi: dừng hẳn
+        self.assertEqual(j("[__post, ctlInfo.quet_r.r_m]"), [[], 1.0])                    # không gửi gì
+
+    def test_quet_r_xem_truoc_kep_va_o_sai(self):
+        c, j = self.xem_truoc()
+        for vao, ra in (("9", 3000), ("0", 300), ("-1", 300), ("1,2", 1200), ("1.2", 1200),
+                        ("", 1000), ("abc", 1000)):
+            c.eval("__go(%s); __het();" % json.dumps(vao))
+            self.assertAlmostEqual(j("__r()"), ra, places=6, msg=vao)
+        c.eval("__go('2'); __het();")                                 # viền đậm của tag theo vòng xem trước
+        self.assertEqual(j("[quetTrong(100, 2100), quetTrong(100, 2300)]"), [True, False])
+        self.assertEqual(j("__post"), [])
+
+    def test_quet_r_nhan_chua_dat_va_dat(self):
+        c, j = self.xem_truoc()
+        nhan = "__ctx.__ops.filter(function (o) { return o[0] === 'text' && /chưa đặt/.test(o[1]); })" \
+               ".map(function (o) { return o[1]; })"
+        self.assertEqual(j(nhan), [])
+        c.eval("__go('1.2'); __het();")
+        self.assertEqual(j(nhan), ["1,2 m · chưa đặt"])
+        c.eval("ctlQuetRender();")                                    # khung live tới lúc đang gõ: không ghi đè
+        self.assertEqual(j("__o.value"), "1.2")
+        c.eval("__roi(); __tra = { ok: true, r_m: 1.2 }; document.getElementById('ctl-quet-r-dat').fire('click');")
+        c.eval("0;")                                                  # cho Promise chạy xong
+        self.assertEqual(j("__post"), [["quet_tag", {"r_m": 1.2}]])
+        self.assertEqual(j("[%s, __r(), __o.value, Object.keys(__hen).length]" % nhan), [[], 1200, "1.2", 0])
+        # "Mặc định" và máy khác đổi: cũng co giãn
+        c.eval("__tra = { ok: true, r_m: 1.0 }; document.getElementById('ctl-quet-r-md').fire('click');")
+        c.eval("0;")
+        self.assertEqual(j("[__post[1], __r(), __raf.length]"), [["quet_tag", {"mac_dinh": True}], 1200, 1])
+        c.eval("__het(); ctlInfo.quet_r.r_m = 2.5; ctlQuetRender(); draw();")
+        self.assertEqual(j("[__r(), __raf.length, __o.value]"), [1000, 1, "2.5"])
+        c.eval("__het();")
+        self.assertEqual(j("__r()"), 2500)
+
+    def test_quet_r_dat_loi_thi_van_chua_dat(self):
+        c, j = self.xem_truoc()
+        c.eval("__go('2'); __het(); __roi(); __tra = { ok: false, info: 'x' };"
+               " document.getElementById('ctl-quet-r-dat').fire('click');")
+        c.eval("0;")
+        self.assertEqual(j("[ctlQuetRNhan(), Object.keys(__hen).length]"), ["2,0 m · chưa đặt", 1])
+
+    def test_quet_r_roi_o_5s_va_bi_khoa(self):
+        c, j = self.xem_truoc()
+        c.eval("__go('2'); __het();")
+        self.assertEqual(j("Object.keys(__hen).length"), 0)           # còn trong ô: không hẹn
+        c.eval("__roi();")
+        self.assertEqual(j("Object.keys(__hen).map(function (k) { return __hen[k][1]; })"), [5000])
+        c.eval("document.activeElement = __o; __o.fire('focus');")    # quay lại ô: huỷ hẹn
+        self.assertEqual(j("Object.keys(__hen).length"), 0)
+        c.eval("__roi(); __henChay();")
+        self.assertEqual(j("[__o.value, ctlQuetRSua, __r(), __raf.length]"), ["1.0", False, 2000, 1])
+        c.eval("__het();")
+        self.assertEqual(j("__r()"), 1000)
+        # lộ trình bắt đầu chạy lúc đang gõ: ô khoá như cũ, bỏ số gõ dở
+        c.eval("__go('2'); ctlRunning = function () { return true; }; ctlQuetRender();")
+        self.assertEqual(j("[__o.disabled, __o.value, ctlQuetRSua]"), [True, "1.0", False])
+        self.assertEqual(j("__post"), [])
+
+    def test_quet_r_lan_chuot_dau_phay_giam_chuyen_dong(self):
+        c, j = self.xem_truoc()
+        c.eval("var __chan = 0; function __lan(d) { __o.fire('wheel', { deltaY: d, deltaMode: 0,"
+               " preventDefault: function () { __chan++; } }); } __lan(-100);")
+        self.assertEqual(j("[__o.value, __chan]"), ["1.0", 0])        # con trỏ không ở trong ô: để trang cuộn
+        c.eval("document.activeElement = __o; __lan(-100); __lan(-100); __lan(100); __lan(-20);")
+        self.assertEqual(j("[__o.value, __chan, ctlQuetRNhan()]"), ["1.1", 4, "1,1 m · chưa đặt"])
+        c.eval("var __chen = []; document.execCommand = function (l, u, v) { __chen.push([l, v]); };"
+               " __o.fire('beforeinput', { data: ',', preventDefault: function () { __chan++; } });"
+               " __o.fire('beforeinput', { data: '5', preventDefault: function () { __chan++; } });")
+        self.assertEqual(j("[__chen, __chan]"), [[["insertText", "."]], 5])
+        c.eval("__het(); __giam = true; __go('3');")                  # giảm chuyển động: đổi ngay
+        self.assertEqual(j("[__r(), __raf.length, __post]"), [3000, 0, []])
+
     def test_nho_lop_khi_localStorage_nem_loi(self):
         c = self.ctx(ls_throw=True)
         c.eval(_doc("static", "ctl.js"))
@@ -1110,7 +1229,7 @@ class TestTrangTrongV8(unittest.TestCase):
             canvas.fire("mousedown", { button: 0, offsetX: 200, offsetY: 200 });
             if (!(k % 2)) canvas.fire("mousedown", { button: 0, offsetX: 400, offsetY: 260 });
             var dangVe = !!drawing;
-            if (the[k] === "dong") document.getElementById("drawer-close").fire("click");
+            if (the[k] === "dong") __rails.filter(function (b) { return b.dataset.panel === "draw"; })[0].fire("click");
             else if (the[k] === "esc") document.fire("keydown", { key: "Escape" });
             else setPanel(the[k]);
             r.push([the[k], dangVe, currentTool, drawing, shapes.length, b.classList.contains("active"),

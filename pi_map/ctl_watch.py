@@ -3,7 +3,7 @@
 
 Module này KHÔNG chạm socket: mọi lệnh đi qua ``client.command()`` (``esp_ctl.EspCtl``).
 
-Luật: sau một ``GOTO`` / ``GO`` / ``TURN`` của web, nếu quá ``HB_TIMEOUT_S`` không nhận nhịp sống của ĐÚNG trình
+Luật: sau một ``GOTO`` / ``GO`` / ``TURN`` / ``EXIT`` của web, nếu quá ``HB_TIMEOUT_S`` không nhận nhịp sống của ĐÚNG trình
 duyệt đã ra lệnh trong khi ``$STA`` (còn mới) báo ``RUN`` → gửi ``PAUSE`` ĐÚNG MỘT lần, ghi log,
 giữ cảnh báo cho trang. Thôi theo dõi khi: web ``PAUSE`` / ``STOP`` được ACK; lượt chạy đã kết thúc
 (RUN → khác); hoặc sau lệnh ``NO_RUN_GRACE_S`` mà xe vẫn không chạy – để lượt chạy sau do chương trình
@@ -11,7 +11,7 @@ KHÁC ra lệnh không bị web dừng.
 
 pi_map chết thì cơ chế này không còn gì bảo vệ.
 
-KHOÁ LỆNH CỦA WEB (bản 1.4.2, người dùng duyệt 2026-12-03, phương án A): đang khoá thì ``GOTO`` / ``GO`` / ``TURN`` của web
+KHOÁ LỆNH CỦA WEB (bản 1.4.2, người dùng duyệt 2026-12-03, phương án A): đang khoá thì ``GOTO`` / ``GO`` / ``TURN`` / ``EXIT`` của web
 bị từ chối (``KHOA``), không byte nào được gửi. ``STOP`` được ACK → khoá; mở khoá không gửi gì. pi_map khởi động
 là ĐANG KHOÁ. Chỉ chặn đường đi qua web: lệnh gõ từ terminal vẫn tới xe.
 """
@@ -25,7 +25,7 @@ HB_TIMEOUT_S = 3.0
 STA_FRESH_S = 1.0          # $STA cũ hơn mức này không được coi là "đang RUN"
 NO_RUN_GRACE_S = 2.0
 TICK_S = 0.2
-RUN_CMDS = ("GOTO", "GO", "TURN")
+RUN_CMDS = ("GOTO", "GO", "TURN", "EXIT")
 STOP_CMDS = ("PAUSE", "STOP")
 
 log = logging.getLogger("agvmap.ctl")

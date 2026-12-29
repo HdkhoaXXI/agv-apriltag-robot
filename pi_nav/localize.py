@@ -85,11 +85,28 @@ def ghi_tin_tag(thu_muc, payload):
 
 
 # --------------------------------------------------------------------------------------------- định vị
+def tao_detector(cfg, nthreads):
+    """Detector huỷ ĐÚNG thứ tự. `__del__` của pupil_apriltags giải phóng họ tag rồi mới huỷ detector, mà bước sau còn đọc họ tag:
+    huỷ nhiều detector liền nhau thì segfault."""
+    from pupil_apriltags import Detector
+
+    class _Detector(Detector):
+        def __del__(self):
+            ptr, self.tag_detector_ptr = getattr(self, "tag_detector_ptr", None), None
+            if ptr is None:
+                return
+            for ham, p in [("apriltag_detector", ptr)] + list(self.tag_families.items()):
+                huy = getattr(self.libc, ham + "_destroy")
+                huy.restype = None
+                huy(p)
+
+    return _Detector(families=cfg.family, nthreads=int(nthreads), quad_decimate=float(cfg.detector["quad_decimate"]))
+
+
 class Localizer:
     """Khung hình -> pose xe. camera_matrix != None: bỏ qua npz (test ảnh tổng hợp đã khử méo)."""
 
     def __init__(self, cfg, camera_matrix=None):
-        from pupil_apriltags import Detector
         self.cfg = cfg
         self.size = tuple(cfg.image_size)
         self.map1 = self.map2 = None
@@ -108,8 +125,7 @@ class Localizer:
             self.fov_deg = (2 * math.degrees(math.atan(w / 2 / self.K[0, 0])),
                             2 * math.degrees(math.atan(h / 2 / self.K[1, 1])))
             self.calib_id = "test"
-        self.detector = Detector(families=cfg.family, nthreads=int(cfg.detector["nthreads"]),
-                                 quad_decimate=float(cfg.detector["quad_decimate"]))
+        self.detector = tao_detector(cfg, cfg.detector["nthreads"])
         self.unknown_ids = set()
         # Điểm tin cậy tag (2026-12-20): xếp loại trong lúc chạy; tag "nghi dời" bị LOẠI khỏi pose và khỏi POSE.
         self.theo = tin_tag.TheoDoiTag(cfg.tin_tag)

@@ -46,8 +46,8 @@ class QuyenGia(quyen_lai.QuyenLai):
 
 
 @contextlib.contextmanager
-def ung_dung(quyen=None):
-    """`quyen`: bộ giữ quyền dùng cho trang (mặc định: trang đang mở là người lái)."""
+def ung_dung(quyen=None, xe=(-1500, -1577, -3141)):
+    """`quyen`: bộ giữ quyền dùng cho trang (mặc định: trang đang mở là người lái). `xe` = x mm, y mm, θ mrad."""
     t = pathlib.Path(tempfile.mkdtemp(prefix="uimap_"))
     luu = []
 
@@ -56,7 +56,7 @@ def ung_dung(quyen=None):
         setattr(obj, ten, moi)
     state = live_state.LiveState()
     for k in ({"kind": "STA", "mode": "PAUSE", "loc": 2},
-              {"kind": "ODO", "x_mm": -1500, "y_mm": -1577, "th_mrad": -3141}):
+              {"kind": "ODO", "x_mm": xe[0], "y_mm": xe[1], "th_mrad": xe[2], "v_mm_s": 0, "w_mrad_s": 0}):
         state.apply(k)
     for i in range(12):
         state.note_event(f"Sự kiện thử rất dài số {i}: Đặt pose (-1522, -1577, -180.0°) → (-1135, -875, 180°)", i % 3 == 0)
@@ -77,7 +77,7 @@ def ung_dung(quyen=None):
 
     def nhip():                                           # khung còn mới -> không hiện băng "MẤT LIÊN KẾT"
         while not dung.wait(0.2):
-            state.apply({"kind": "ODO", "x_mm": -1500, "y_mm": -1577, "th_mrad": -3141})
+            state.apply({"kind": "ODO", "x_mm": xe[0], "y_mm": xe[1], "th_mrad": xe[2], "v_mm_s": 0, "w_mrad_s": 0})
             state.apply({"kind": "STA", "mode": "PAUSE", "loc": 2})
     threading.Thread(target=nhip, daemon=True).start()
     gan(webapp, "V4L2", v4l2_cfg.make_monitor(sim=True, folder=str(t / "v4l2")))

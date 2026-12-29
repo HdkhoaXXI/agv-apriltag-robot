@@ -3,6 +3,7 @@ chiếu phối cảnh vào ảnh 640x480 đã khử méo theo một pose xe bi�
 Kèm test khung POSE và cổng ngoại lai."""
 import math
 import os
+import subprocess
 import sys
 import unittest
 
@@ -197,6 +198,20 @@ class TestSynthetic(unittest.TestCase):
         with self.assertRaises(SourceError):
             real.process_raw(np.zeros((720, 1280), np.uint8))
         self.assertIsNone(real.process_raw(np.zeros((480, 640), np.uint8))["pose"])
+
+
+class TestHuyDetector(unittest.TestCase):
+    def test_huy_nhieu_detector_lien_nhau(self):
+        """Tiến trình con: thứ tự huỷ của thư viện (họ tag trước, detector sau) segfault ở đây; `tao_detector` thì không."""
+        ma = ("import sys, types; sys.path.insert(0, sys.argv[1]); import numpy as np; from localize import tao_detector\n"
+              "cfg = types.SimpleNamespace(family='tag36h11', detector={'quad_decimate': 2.0})\n"
+              "ds = [tao_detector(cfg, 2) for _ in range(12)]\n"
+              "[d.detect(np.zeros((480, 640), np.uint8)) for d in ds]\n"
+              "while ds: ds.pop()\n"
+              "print('xong')\n")
+        r = subprocess.run([sys.executable, "-c", ma, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "xong"), r.stderr[-500:])
 
 
 class TestFrameAndGate(unittest.TestCase):

@@ -1,5 +1,5 @@
 "use strict";
-// ===== Ngăn kéo bên phải (phong cách web hiệu chuẩn) =====
+// ===== Ngăn kéo, bên phải hoặc bên trái (phong cách web hiệu chuẩn) =====
 // Nhớ trạng thái mở / thẻ đang mở + nút "Theo xe" bằng localStorage (BỌC try/catch: chế độ riêng tư,
 // site data bị chặn hay xem trong khung nhúng đều có thể làm localStorage ném lỗi).
 
@@ -92,8 +92,19 @@ function setPanel(name, nho) {
 
 drawer.querySelectorAll(".rail-btn").forEach(b =>
     b.addEventListener("click", () => setPanel(uiPanel === b.dataset.panel ? "" : b.dataset.panel)));
-$("drawer-close").addEventListener("click", () => setPanel(""));
-$("btn-drawer").addEventListener("click", () => setPanel(uiPanel ? "" : (uiRecall("panel", "map") || "map")));
+
+// Ngăn ở bên nào: CHỈ đổi chỗ (class trên <body>, style.css lật), KHÔNG qua setPanel nên thẻ đang mở, nháp tường, công cụ vẽ,
+// pose đang đặt giữ nguyên. Tâm và mức zoom của khung nhìn tính theo tâm canvas nên đo lại là đủ.
+let nganTrai = uiRecall("ben", "phai") === "trai";
+function nganBen(trai) {
+    nganTrai = trai;
+    document.body.classList.toggle("ngan-trai", trai);
+    const b = $("btn-drawer");
+    b.title = trai ? "Chuyển menu sang phải" : "Chuyển menu sang trái";
+    b.setAttribute("aria-label", b.title);
+    if (typeof resize === "function") resize();
+}
+$("btn-drawer").addEventListener("click", () => { nganBen(!nganTrai); uiRemember("ben", nganTrai ? "trai" : "phai"); });
 document.addEventListener("keydown", e => {
     if (typeof tagBan === "function" && tagBan()) return;          // đang ghi bảng tag: bỏ qua phím
     if (e.key === "Escape" && typeof tagEsc === "function" && tagEsc()) return;   // huỷ chọn tag / xác nhận
@@ -285,5 +296,6 @@ document.addEventListener("DOMContentLoaded", uiNhoLop);
 // ---------------------------------------------------------------- khôi phục trạng thái đã nhớ
 $("btn-theme").addEventListener("click", doiTheme);
 apTheme(themeDangLuu());
+nganBen(nganTrai);
 setPanel(uiRecall("open", "1") === "1" ? uiRecall("panel", "map") : "", false);
 if (uiRecall("follow", "0") === "1" && typeof setFollow === "function") setFollow(true);

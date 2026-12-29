@@ -29,6 +29,7 @@ import cho_pose
 import ctl_csv
 import tag_predict
 import tham_khao
+import thoat_bien
 import huong_dan_nap
 import quet_tag
 import quyen_lai
@@ -587,6 +588,7 @@ def ctl_info(allowed):
     # `khoa` = đang có lượt chạy, kể cả lúc PAUSE: web không đổi được tốc độ (terminal thì được)
     d["toc_do"] = dict(_route().toc_do() if CTL is not None else {"mm_s": None, "max": ctl_lotrinh.V_XE_MAX_MD, "khoa": True},
                        min=esp_ctl.V_MIN_MM_S, buoc=esp_ctl.V_BUOC)
+    d["thoat"] = thoat_info(khung)
     d["lo_trinh"] = None
     if CTL is not None:
         d.update(CTL.snapshot())
@@ -596,6 +598,41 @@ def ctl_info(allowed):
         d["can_pose"] = bool(d["can_pose_vi"])
         if allowed:
             d["ds"] = _route().points()
+    return d
+
+
+# ---------------------------------------------------------------- "RA KHỎI BIÊN" (thử nghiệm, người dùng duyệt 2026-12-26)
+THOAT = thoat_bien.Xem()
+THOAT_VI = {"ROOM": "xe ngoài khung phòng – đẩy tay", "NARROW": "khe hẹp hoặc ngõ cụt – đẩy tay",
+            "CLEAR": "xe không ở vùng sát biên", "WALL": "hướng mũi xe này không thoát được",
+            "VAT": "có vật cản phía trước"}
+
+
+def thoat_info(khung):
+    """Xe đứng trong vùng sát biên thì quạt hướng + quãng để trang vẽ; None = không ở đó / không biết. KHÔNG gửi gì tới xe.
+    Trang và /api/ctl/thoat cùng dùng kết luận này, mỗi lần gọi đều đọc lại vật cản của bản đồ đang dùng."""
+    if CTL is None:
+        return None
+    s, sta = STATE.route_now(), STATE.sta_now()
+    if s["pose"] is None or s["th_mrad"] is None or not s["loc"] or sta["mode"] not in ("IDLE", "DONE", "PAUSE") \
+            or sta["age_s"] > ctl_watch.STA_FRESH_S or STATE._clock() - s["pose"][2] > 2.0:
+        return None
+    x, y = s["pose"][:2]
+    loi, hinh, r = "", [], lap_duong.XE_BAN_KINH_MM
+    try:
+        hinh, r = hinh_dang_dung(), lap_duong.doc_cau_hinh()[0]
+    except (OSError, ValueError, KeyError, TypeError):
+        loi = "không đọc được vật cản của bản đồ"             # KHÔNG coi là không có vật cản
+    d = THOAT.xem(khung, x, y, math.degrees(s["th_mrad"] / 1000.0), s["still_since"] is not None, hinh, r)
+    if d["cho"] == thoat_bien.CLEAR:
+        return None
+    if loi:
+        d.update(nhat=[], dam=[], tot=None, loi=loi)
+        if d["di"] == thoat_bien.OK:
+            d["di"] = thoat_bien.VAT
+    tuoi = STATE.tuoi_pose()
+    d.update(x_mm=round(x), y_mm=round(y), pose_s=None if tuoi is None else round(tuoi),
+             khoa=_route().chi_mo_phong(khung) or _route().thoat_khoa())
     return d
 
 
@@ -662,22 +699,39 @@ def hinh_chan(ban_do):
     return hinh
 
 
-_SAT = {"khoa": None, "hinh": []}                   # hình ô tự động của bản đồ đang dùng, đọc lại khi tệp đổi
+_HINH = {"khoa": None, "hinh": []}                  # vật cản của bản đồ đang dùng, đọc lại khi tệp đổi
 
 
-def o_sat(x, y):
-    """CAUTION: ô tự động sát tâm xe trên bản đồ đang dùng, hoặc None. Gọi mỗi nhịp canh (5 Hz)."""
+def _tep_hinh():
+    """(tên bản đồ đang dùng, dấu nhận biết tệp vật cản | None = chưa có tệp)."""
     ten = lap_duong.tuong_phong.ten_dang_dung(map_store.USER_DIR)
     tep = map_store._obstacle_file(ten)
     try:
         st = tep.stat()
-        khoa = (str(tep), st.st_mtime_ns, st.st_size, st.st_ino)
     except OSError:
+        return ten, None
+    return ten, (str(tep), st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def hinh_dang_dung():
+    """Mọi hình vật cản của bản đồ đang dùng (tự động + vẽ tay, cả hình ẩn). Tệp hỏng → lỗi như hinh_chan. Gọi được mỗi nhịp."""
+    global _HINH
+    ten, khoa = _tep_hinh()
+    if khoa is None:
+        return hinh_chan(ten)                       # dữ liệu cũ: hình nằm trong tệp bản đồ
+    nho = _HINH
+    if khoa != nho["khoa"]:
+        nho = _HINH = {"khoa": khoa, "hinh": hinh_chan(ten)}     # thay cả cục: nhiều luồng cùng đọc
+    return nho["hinh"]
+
+
+def o_sat(x, y):
+    """CAUTION: ô tự động sát tâm xe trên bản đồ đang dùng, hoặc None. Gọi mỗi nhịp canh (5 Hz)."""
+    if _tep_hinh()[1] is None:
         return None                                 # chưa có tệp vật cản = chưa có ô tự động nào
-    if khoa != _SAT["khoa"]:
-        _SAT.update(hinh=[h for h in hinh_chan(ten) if h.get("tu_dong")], khoa=khoa)
-    r, le = lap_duong.doc_cau_hinh() if _SAT["hinh"] else (0, 0)
-    return lap_duong.o_sat(_SAT["hinh"], x, y, r + le + vat_tu_dong.NET_MM / 2)
+    hinh = [h for h in hinh_dang_dung() if h.get("tu_dong")]
+    r, le = lap_duong.doc_cau_hinh() if hinh else (0, 0)
+    return lap_duong.o_sat(hinh, x, y, r + le + vat_tu_dong.NET_MM / 2)
 
 
 def _ban_do(body):
@@ -735,7 +789,7 @@ def ctl_route(fn):
 # Một thời điểm chỉ MỘT tab được ra lệnh / sửa. Kiểm ở ĐÂY cho MỌI yêu cầu ghi dưới /api/ (mặc định là cần quyền);
 # chỉ các đường sau không cần. PAUSE / STOP: trình duyệt nào cũng bấm được. Terminal / Agvterm không đi qua web.
 KHONG_CAN_QUYEN = ("/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat")
-DAT_CHU = ("/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
+DAT_CHU = ("/api/ctl/thoat", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
 
 
 def _ghi_quyen(cau, xau):
@@ -897,7 +951,7 @@ CHEDO_CHO_PHEP = ("/api/quyen/", "/api/quet/", "/api/ctl/stop", "/api/ctl/unlock
                   "/api/live/trail", "/api/track")
 CHEDO_LY_DO = "Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét"
 # Firmware QUÉT còn trên xe (không ở SCAN): chặn các đường chạy lộ trình thường.
-SCAN_CHAN_FW = ("/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
+SCAN_CHAN_FW = ("/api/ctl/thoat", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
 
 
 @app.before_request
@@ -1087,6 +1141,23 @@ def api_ctl_goto(body, cid):
     if snap["ngay"] and snap["chay"]:
         res["lo_trinh"] = snap
     return jsonify(res)
+
+
+@app.route("/api/ctl/thoat", methods=["POST"])
+@ctl_route
+def api_ctl_thoat(body, cid):
+    """Nút "Ra khỏi biên": gửi EXIT. Đòi `xac_nhan` = true (hộp hỏi của trang). ESP tự kiểm lại hướng và quãng."""
+    if body.get("xac_nhan") is not True:
+        return _ctl_err("CHUA_HOI", "chưa xác nhận vị trí xe", 400)
+    d = thoat_info(khung_dung())
+    if d is None:
+        return _ctl_err("CLEAR", "xe không ở vùng sát biên, đang chạy, hoặc chưa rõ vị trí", 409)
+    if d["khoa"] or d["di"] != thoat_bien.OK:
+        return _ctl_err("CHAN", d["khoa"] or d.get("loi") or THOAT_VI[d["di"]], 409)
+    chan = _chua_xac_nhan(body)
+    if chan:
+        return chan
+    return jsonify(_route().thoat(cid))
 
 
 @app.route("/api/ctl/pose", methods=["POST"])
@@ -1454,9 +1525,9 @@ def v4l2_lock():
     return ""
 
 
-@app.route("/static_chung/<any('v4l2panel.js', 'v4l2panel.css', 'ui_chung.css', 'tip.js'):ten>")
+@app.route("/static_chung/<any('v4l2panel.js', 'v4l2panel.css', 'ui_chung.css', 'tip.js', 'chuyen_trang.js', 'pin.js', 'noi_bao.js'):ten>")
 def static_chung(ten):
-    """Bảng điều khiển camera dùng chung: MỘT bản ở pi_nav/tagview/static."""
+    """File dùng chung với AGV Live: MỘT bản ở pi_nav/tagview/static."""
     return send_from_directory(os.path.join(_PI_NAV, "tagview", "static"), ten)
 
 
