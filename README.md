@@ -45,8 +45,9 @@ Tap a line to ride it station by station. Tap a station to read what it does, se
 
 ## Current version
 
-The `main` branch holds firmware **1.8.5-quay** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026), the build on the robot since
-29 December 2026. The thesis describes firmware **1.8.3-bien**: [browse it at commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Items marked "experimental" have not met their target yet or need more testing on the robot.
+The `main` branch holds firmware **1.8.5-quay** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026), the build that ran on the robot on
+29 December 2026. Since 30 December the robot runs firmware **1.8.6-giu** (hold a button to drive by hand), which is still being tested and is not in this repository yet.
+The thesis lists 1.8.6-giu as the current firmware; its ten AprilTag on / off runs were measured with **1.8.3-bien**: [browse it at commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Items marked "experimental" have not met their target yet or need more testing on the robot.
 Previous build, firmware **1.8.1** · Pi **2.7.0**: [browse it at commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Main additions since the first public copy:

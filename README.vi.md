@@ -44,8 +44,8 @@ làm gì, hỏng thì kéo theo chỗ nào, và mở tệp mã nguồn.
 
 ## Phiên bản hiện tại
 
-Mã ở nhánh `main`: firmware **1.8.5-quay** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026), bản trên xe từ 29/12/2026.
-Báo cáo đồ án ghi firmware **1.8.3-bien**: [xem mã tại commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
+Mã ở nhánh `main`: firmware **1.8.5-quay** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026), bản chạy trên xe ngày 29/12/2026. Từ 30/12 xe chạy firmware **1.8.6-giu** (nhấn giữ nút để lái tay), còn đang thử nên chưa đưa vào kho này.
+Báo cáo đồ án ghi bản hiện hành là 1.8.6-giu; 10 lượt so sánh bật/tắt AprilTag đo bằng **1.8.3-bien**: [xem mã tại commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
 Bản trước, firmware **1.8.1** · Pi **2.7.0**: [xem mã tại commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Thay đổi chính so với bản công khai đầu tiên:
