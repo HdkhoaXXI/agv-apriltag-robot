@@ -530,7 +530,7 @@ Cổng được đặt raw, tắt echo (tương đương `stty raw -echo`) ngay 
 sudo bash ~/codes_AGV/pi_link/restore/restore_<ngày giờ>.sh && sudo reboot
 ```
 
-**Pi không lên:** tháo thẻ SD, cắm vào máy khác. Phân vùng FAT `system-boot` đọc được trên cả Windows. Trong thư mục gốc của nó:
+**Pi không lên:** tháo SSD, cắm vào máy khác qua USB. Phân vùng FAT `system-boot` đọc được trên cả Windows. Trong thư mục gốc của nó:
 ```bash
 # Linux (thay đường dẫn mount cho đúng)
 cp /media/$USER/system-boot/config.txt.bak_<ngày giờ>  /media/$USER/system-boot/config.txt
