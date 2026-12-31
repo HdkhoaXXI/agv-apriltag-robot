@@ -645,7 +645,7 @@ class TestScanJs(unittest.TestCase):
         md = (goc / "README.md").read_text(encoding="utf-8")
         self.assertIn("Lộ trình dò tag", html)
         self.assertIn("Lộ trình dò tag", md)
-        self.assertIn("độ phủ tường", html.lower())
+        self.assertRegex(html, r"xanh là đủ, vàng là còn thiếu, đỏ là chưa quét được")
         self.assertIn("phủ tường", md.lower())
         self.assertIn("quet_huong_dan", dom._doc("static", "quet_sua.js"))
 

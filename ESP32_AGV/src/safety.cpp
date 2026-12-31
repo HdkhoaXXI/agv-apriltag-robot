@@ -127,6 +127,22 @@ const char* safetyHardStopWhy() {
     return nullptr;   // chot ToF KHONG chan o day: no chi chan lenh tien (safetyTick)
 }
 
+const char* safetyJogWhy(MoveDir d, bool& esc) {
+    esc = false;
+    if (battEffLevel() == BattLevel::CRIT || mot3sEffLevel() == Bat3sLevel::CRIT) return "BATT";
+    if (bumperAvailable() && (bumperPressedL() || bumperPressedR())) {
+        const MoveDir thoat = safetyBumpEscapeDir();
+        if (thoat == MoveDir::NONE || d != thoat) return "BUMP";
+        esc = true;
+    }
+    if (d == MoveDir::FWD && tofAvailable() && tofEnabled()) {
+        const int mm = tofFiltMm();
+        if (s_tofBlock || (mm >= 0 && mm < tofStopMm())) return "TOF";
+    }
+    return nullptr;
+}
+void safetyBumpForget() { s_spotL = s_spotR = BumpSpot::UNKNOWN; }
+
 const char* safetyStopWhy() { return s_stopWhy; }
 
 bool safetyTick(uint32_t nowMs) {

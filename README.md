@@ -40,20 +40,20 @@ Tap a line to ride it station by station. Tap a station to read what it does, se
 | **Pi ↔ ESP32 link** | Custom checksummed UART frame protocol, link daemon with recovery, flashing the ESP32 from the Pi through GPIO (IO0/EN) |
 | **Web apps** (Flask, vanilla JS) | Map editor + route control with single-operator lock, live camera with tag overlay, V4L2 camera settings panel |
 | **Linux / deployment** | systemd services, auto-start on boot, CPU profiling on the Pi (localization 75 % → 32 % CPU) |
-| **Testing & releases** | 347 Unity unit tests for firmware logic (`pio test -e native`), ~2 700 Python unit tests, versioned release notes |
+| **Testing & releases** | 383 Unity unit tests for firmware logic (`pio test -e native`), ~2 700 Python unit tests, versioned release notes |
 | **Mechanical** | 3D-printed chassis designed in Autodesk Inventor (PLA / PETG) |
 
 ## Current version
 
-The `main` branch holds firmware **1.8.5-quay** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026), the build that ran on the robot on
-29 December 2026. Since 30 December the robot runs firmware **1.8.6-giu** (hold a button to drive by hand), which is still being tested and is not in this repository yet.
-The thesis lists 1.8.6-giu as the current firmware; its ten AprilTag on / off runs were measured with **1.8.3-bien**: [browse it at commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Items marked "experimental" have not met their target yet or need more testing on the robot.
+The `main` branch holds firmware **1.8.6-giu** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026), the build that has run on the robot since
+30 December 2026 and the one the thesis lists as current. The ten AprilTag on / off runs in the thesis were measured with **1.8.3-bien**: [browse it at commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Items marked "experimental" have not met their target yet or need more testing on the robot.
 Previous build, firmware **1.8.1** · Pi **2.7.0**: [browse it at commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Main additions since the first public copy:
 
 | Version | What changed |
 |---|---|
+| Firmware 1.8.6-giu (experimental) | Drive by hand: hold one of four buttons (forward, backward, turn left, turn right) and release to stop. The ESP32 stops by itself when no signal arrives for 300 ms, and one hold lasts at most 15 s. Tried on the robot with the button held: the ToF sensor stopped it (30 December 2026); each front bumper, STOP and losing the web page stopped it (31 December 2026). There is no distance sensor at the back, only bumpers, and obstacles drawn on the map do not block hand driving. The control page was also rearranged: short help for each field, and the lock, SCAN and POSE buttons stay on top |
 | Firmware 1.8.5-quay (experimental) | "Xoay tại chỗ" (rotate in place) button on the map: any angle up to 100 turns, with its own turning speed of 30 to 200 °/s (86 by default). It works down to 200 mm from the boundary; routes still need 350 mm and stay within ±180°. On 29 December 2026, during turns of many revolutions, STOP and a hand-pressed bumper each stopped the robot. The ToF sensor does not stop it while turning. The pose drifts over many turns: after 20 s at about 136 °/s, the first AprilTag fix corrected it by about 19 cm and 14°, so let the robot localize again before driving. Not tried yet: turning near 200 °/s, turning at 200 to 350 mm from the boundary, a full 100-turn run |
 | Map page, 29 December 2026 | Fields for acceleration and deceleration (100 to 600 mm/s²). Speed up to 300 mm/s after a confirmation; the default limit is still 200, and 300 has not been measured on the robot. The robot drawing now moves smoothly, about 0.1 s behind the real pose on a good network (measured with a simulated robot); numbers and safety checks still use the latest pose |
 | Firmware 1.8.3-bien (experimental) | `$EXIT` command: when the robot sits too close to the boundary it drives straight out, up to 300 mm at 60 mm/s, checking its rules every 20 ms. On the map it is the "Ra khỏi biên" (leave the boundary) button |

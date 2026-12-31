@@ -696,8 +696,12 @@ class TestLoopTour(CtlBase):
         self.c.eval('document.getElementById("ctl-vong").value = "%s"; __click("ctl-run")' % vong)
 
     def test_thu_tu_nut_mot_cot(self):
-        cot = dom.HTML.split('class="ctl-cot">')[1].split('id="ctl-msg"')[0]
-        vt = [cot.index('id="%s"' % i) for i in ("ctl-pose", "ctl-cho", "ctl-quet", "ctl-ne", "ctl-v-o", "ctl-xt-nut")]
+        cot = dom.HTML.split('class="ctl-cot">')[1].split('id="quet-nhom"')[0]
+        ghim = dom.HTML.split('id="ctl-ghim"')[1].split('id="ctl-nhom-bao"')[0]        # cụm ghim: trạng thái, khoá + SCAN, POSE
+        vt = [ghim.index('id="%s"' % i) for i in ("ctl-st", "ctl-stop", "ctl-scan", "ctl-pose", "ctl-pose-note", "ctl-pose-o")]
+        self.assertEqual(vt, sorted(vt))
+        self.assertRegex(dom.HTML, r'<h3>Lệnh điều khiển</h3>\s*<div class="ctl-cot">\s*<div class="tt">\s*<div class="tt-trai">\s*<div class="hd-dau"><label class="tt-ten" for="ctl-cho"')
+        vt = [cot.index('id="%s"' % i) for i in ("ctl-cho", "ctl-quet", "ctl-ne", "ctl-v-o", "ctl-xt-nut")]
         self.assertEqual(vt, sorted(vt))
         lt = dom.HTML.split("<h3>Lộ trình ")[1].split("<h3>Lộ trình dò tag")[0]          # MỐC, LOOP TOUR: dưới hai nút chạy
         vt = [lt.index('id="%s"' % i) for i in ("ctl-list", "ctl-run", "ctl-tiep", "ctl-run-ly", "ctl-tiep-ly", "ctl-pick", "ctl-loop",
@@ -705,7 +709,14 @@ class TestLoopTour(CtlBase):
         self.assertEqual(vt, sorted(vt))
         for i in ("ctl-pick", "ctl-loop", "ctl-loop-note", "ctl-vong-row", "ctl-vong", "ctl-lientuc"):
             self.assertEqual(dom.HTML.count('id="%s"' % i), 1, i)
-        self.assertEqual(cot.count('class="ctl-chu"'), 6)                 # quét tag, chờ mốc, tự né, tốc độ, acc, dec
+        # một kiểu thẻ cho mọi thông số: chú thích trước ô số; Mặc định trên, Đặt dưới
+        self.assertEqual((cot.count('class="tt-chu"'), cot.count('class="tt-phai"')), (8, 8))
+        for o, note, md, dat in (("ctl-cho", "ctl-cho-note", "ctl-cho-md", "ctl-cho-dat"), ("ctl-quet-r", "ctl-quet-note", "ctl-quet-r-md", "ctl-quet-r-dat"),
+                                 ("ctl-ne-cho", "ctl-ne-note", "ctl-ne-md", "ctl-ne-dat"), ("ctl-v-o", "ctl-v-note", "ctl-v-200", "ctl-v-dat"),
+                                 ("ctl-acc-o", "ctl-acc-note", "ctl-acc-md", "ctl-acc-dat"), ("ctl-dec-o", "ctl-dec-note", "ctl-dec-md", "ctl-dec-dat"),
+                                 ("ctl-xw-o", "ctl-xw-note", "ctl-xw-md", "ctl-xw-dat")):
+            vt = [cot.index('id="%s"' % i) for i in (note, o, md, dat)]
+            self.assertEqual(vt, sorted(vt), o)
         self.assertIn(">MỐC</button>", lt)
         self.assertNotIn('id="ctl-pause"', dom.HTML)                      # PAUSE chỉ có MỘT nút: #noi-pause
         self.assertEqual(dom.HTML.count(">PAUSE</button>"), 1)

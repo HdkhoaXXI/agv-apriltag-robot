@@ -625,7 +625,7 @@ class TestLuuVaApi(ql.Base):
         self.assertEqual(map_store.load_ne("default.json"), {"bat": False, "cho_s": 3.0})
         r = self.a.goi("/api/ctl/tu_ne", bat=True, cho_s=1.5)
         self.assertEqual(r.get_json(), {"ok": True, "bat": True, "cho_s": 1.5})
-        self.assertEqual(webapp.ctl_info(True)["tu_ne"], {"bat": True, "cho_s": 1.5, "min": 0.5, "max": 30.0})
+        self.assertEqual(webapp.ctl_info(True)["tu_ne"], {"bat": True, "cho_s": 1.5, "min": 0.5, "max": 30.0, "md": 3.0})
         self.assertFalse(map_store.load_ne("khac.json")["bat"])
         map_store._ne_file("default.json").write_text("{hong")
         self.assertFalse(map_store.load_ne("default.json")["bat"])
@@ -761,7 +761,7 @@ class TestLuuVaApi(ql.Base):
 @unittest.skipIf(dom.MiniRacer is None, "khong co py_mini_racer – JS CHUA KIEM")
 class TestGiaoDien(cj.CtlBase):
     def live(self, bat="true", r="null", khoa="false"):
-        self.c.eval('ctlOnLive({ ctl: Object.assign({}, CTL_ON, { tu_ne: { bat: %s, cho_s: 3, min: 0.5, max: 30 },'
+        self.c.eval('ctlOnLive({ ctl: Object.assign({}, CTL_ON, { tu_ne: { bat: %s, cho_s: 3, min: 0.5, max: 30, md: 3 },'
                     ' toc_do: { mm_s: 140, max: 200, min: 40, buoc: 10, khoa: %s }, lo_trinh: %s }) });' % (bat, khoa, r))
 
     def chu(self, i):
@@ -800,6 +800,18 @@ class TestGiaoDien(cj.CtlBase):
         self.c.eval("ctlNeGui({ cho_s: 0.2 })")
         self.assertEqual(self.j("__cmds()"), ["tu_ne"])
         self.assertIn("Lỗi", self.chu("ctl-ne-note"))
+
+    def test_dat_va_mac_dinh(self):
+        self.live("true")
+        self.c.eval('if (typeof vttSo !== "function") var vttSo = i => Number(document.getElementById(i).value);')       # vitri.js không nạp ở đây
+        gui = lambda: self.j("__posts.filter(p => p[0] === 'tu_ne').map(p => p[1].cho_s)")
+        o = 'var o = document.getElementById("ctl-ne-cho"); '
+        self.c.eval('__reply = { ok: true, bat: true, cho_s: 5 };' + o + 'o.value = "5"; o.fire("input", {}); o.fire("change", {}); __click("ctl-ne-dat")')
+        self.assertEqual(gui(), [5])                              # rời ô đã gửi, "Đặt" ngay sau đó không gửi lần hai
+        self.c.eval(o + 'o.value = "7"; o.fire("input", {}); __click("ctl-ne-dat")')
+        self.assertEqual(gui(), [5, 7])
+        self.c.eval('__reply = { ok: true, bat: true, cho_s: 3 }; __click("ctl-ne-md")')
+        self.assertEqual((gui(), self.chu("ctl-ne-dang")), ([5, 7, 3], "3.0"))
 
     def test_nhan_caution_bat_tat(self):
         nhan = 'var e = document.getElementById("top-caution"); JSON.stringify([!!e.hidden, document.getElementById("topbar").className])'

@@ -32,6 +32,7 @@ import tag_predict
 import tham_khao
 import thoat_bien
 import xoay_tay
+import giu_lai
 import huong_dan_nap
 import quet_tag
 import quyen_lai
@@ -602,7 +603,7 @@ def ctl_info(allowed):
     d["cho_moc"] = cho_moc_info()
     d["quet_tag"] = quet_tag_bat()
     d["quet_r"] = quet_r_info()
-    d["tu_ne"] = dict(map_store.load_ne(d["map_dung"]["file"]), min=tu_ne.CHO_MIN_S, max=tu_ne.CHO_MAX_S)
+    d["tu_ne"] = dict(map_store.load_ne(d["map_dung"]["file"]), min=tu_ne.CHO_MIN_S, max=tu_ne.CHO_MAX_S, md=tu_ne.CHO_MAC_DINH_S)
     # `khoa` = đang có lượt chạy, kể cả lúc PAUSE: web không đổi được tốc độ (terminal thì được)
     d["toc_do"] = dict(_route().toc_do() if CTL is not None else {"mm_s": None, "tran": ctl_lotrinh.V_XE_MAX_MD,
                        "tran_md": ctl_lotrinh.V_XE_MAX_MD, "ly": "", "khoa": True}, min=esp_ctl.V_MIN_MM_S, max=esp_ctl.V_MAX_MM_S, buoc=esp_ctl.V_BUOC)
@@ -610,6 +611,7 @@ def ctl_info(allowed):
     d["gia_toc"] = {"acc": gt.get("acc"), "dec": gt.get("dec"), "min": esp_ctl.GT_MIN, "max": esp_ctl.GT_MAX, "md": esp_ctl.GT_MD}
     d["thoat"] = thoat_info(khung)
     d["xoay_tay"] = xoay_tay_info(khung)
+    d["giu"] = giu_info()
     d["lo_trinh"] = None
     if CTL is not None:
         d.update(CTL.snapshot())
@@ -677,6 +679,40 @@ def xoay_tay_info(khung):
     except (OSError, ValueError, KeyError, TypeError):
         hinh = None
     return dict(XOAY_TAY.xem(khung, *s["pose"][:2], hinh, cap), **them)
+
+
+# ---------------------------------------------------------------- NHẤN GIỮ ĐỂ LÁI TAY (thử nghiệm, người dùng yêu cầu 2026-12-30)
+def _giu_cho_phep(cid, noi_tiep):
+    """Vì sao chưa được bắt đầu một lần giữ. `noi_tiep` = vừa thả nút khác: $STA có thể còn RUN do chính lần giữ đó."""
+    sta = STATE.sta_now()
+    if CTL.khoa:
+        return "KHOA", "web đang khoá – bấm Mở khoá"
+    if STATE.cap("JOG") is None:
+        return "FW_CU", f"cần firmware {giu_lai.BAN_CAN}"
+    if not _giu().da_hoi:
+        return "CHUA_HOI", "chưa xác nhận lái tay"
+    if _route().active():
+        return "LO_TRINH", "đang có lượt chạy"
+    if sta["mode"] is None or sta["age_s"] > ctl_watch.STA_FRESH_S:
+        return "STATE", "không rõ trạng thái xe"
+    if sta["mode"] not in ("IDLE", "DONE") + (("RUN",) if noi_tiep else ()) or CTL.snapshot()["theo_doi"]:
+        return "STATE", f"xe đang {sta['mode']}"
+    return ("CHAN", why) if (why := _route().chi_mo_phong()) else ("", "")
+
+
+def _giu():
+    if getattr(CTL, "giu", None) is None:
+        CTL.giu = giu_lai.GiuLai(CTL.client, _giu_cho_phep, con_quyen=lambda cid: QUYEN.giu(cid), ket_xe=STATE.jog_now, ghi=STATE.note_event)
+    return CTL.giu
+
+
+def giu_info():
+    """Cho 4 nút lái tay: firmware hiểu chưa, còn phải hỏi lại không, đã có vị trí chưa, lần vừa rồi dừng vì sao."""
+    if CTL is None:
+        return None
+    k = STATE.jog_now()
+    return {"fw": STATE.cap("JOG") is not None, "hoi": not _giu().da_hoi, "dang": _giu().dang(), "pose": bool(STATE.route_now()["loc"]),
+            "ket": k and dict(k, vi=giu_lai.VI.get(k["ket"], k["ket"])), "can": STATE.can_pose_vi() == "BUMP", "doi_pose": STATE.jog_doi_pose()}
 
 
 TD_FILE = td_luu.TEP
@@ -831,8 +867,11 @@ def ctl_route(fn):
 # ---------------------------------------------------------------- QUYỀN ĐIỀU KHIỂN (2.7.0)
 # Một thời điểm chỉ MỘT tab được ra lệnh / sửa. Kiểm ở ĐÂY cho MỌI yêu cầu ghi dưới /api/ (mặc định là cần quyền);
 # chỉ các đường sau không cần. PAUSE / STOP: trình duyệt nào cũng bấm được. Terminal / Agvterm không đi qua web.
-KHONG_CAN_QUYEN = ("/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat")
+KHONG_CAN_QUYEN = ("/api/ctl/pause", "/api/ctl/stop", "/api/ctl/heartbeat", "/api/ctl/giu_tha")        # giu_tha: chỉ dừng lần giữ của chính tab đó
 DAT_CHU = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/xoay_tay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route", "/api/quet/bat_dau", "/api/quet/tiep")
+
+
+DOI_POSE = ("/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
 
 
 def _ghi_quyen(cau, xau):
@@ -842,6 +881,8 @@ def _ghi_quyen(cau, xau):
 
 def _chuyen_quyen(cid, tiep):
     if CTL is not None:
+        _giu().huy("đổi người điều khiển")
+        _giu().da_hoi = False
         _route().chuyen_chu(cid, quyen_lai.HAN_CAP_S if tiep else 0.0, tiep)
 
 
@@ -856,6 +897,7 @@ def _noi_xong_quyen(cid):
 def _bo_quyen():
     if CTL is not None:
         CTL.het_han_cap()
+        _giu().huy("người điều khiển đã nhả quyền")
         _route().ne_huy("người điều khiển đã nhả quyền")
 
 
@@ -897,6 +939,10 @@ def _chay_lenh(fn, body):
     cid = _cid()
     if request.path not in DAT_CHU:
         return fn(body, cid)
+    if CTL is not None and _giu().dang():
+        return _ctl_err("DANG_GIU", "đang nhấn giữ lái tay", 409)
+    if CTL is not None and request.path in DOI_POSE and STATE.jog_doi_pose():
+        return _ctl_err("CAN_POSE", "cần POSE trước: xe chạm cản hoặc kẹt bánh", 409)
     with QUYEN.lenh(cid) as con:
         return fn(body, cid) if con else _khong_quyen()
 
@@ -994,7 +1040,7 @@ CHEDO_CHO_PHEP = ("/api/quyen/", "/api/quet/", "/api/ctl/stop", "/api/ctl/unlock
                   "/api/live/trail", "/api/track")
 CHEDO_LY_DO = "Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét"
 # Firmware QUÉT còn trên xe (không ở SCAN): chặn các đường chạy lộ trình thường.
-SCAN_CHAN_FW = ("/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/xoay_tay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
+SCAN_CHAN_FW = ("/api/ctl/giu", "/api/ctl/thoat", "/api/ctl/xoay", "/api/ctl/xoay_tay", "/api/ctl/goto", "/api/ctl/tiep", "/api/ctl/route")
 
 
 @app.before_request
@@ -1215,6 +1261,49 @@ def api_ctl_xoay_tay(body, cid):
     if d["ly"]:
         return _ctl_err("CHAN", d["ly"], 409)
     return _chua_xac_nhan(body) or jsonify(_route().xoay_ngay(cid, goc, tay=d["tay"], toi_da=d["max_do"]))
+
+
+def _so(v, lo, hi):
+    return type(v) is int and lo <= v <= hi
+
+
+@app.route("/api/ctl/giu", methods=["POST"])
+@ctl_route
+def api_ctl_giu(body, cid):
+    """Một nhịp của lần nhấn giữ: `lan` (mã, chỉ tăng), `n` (số thứ tự), `huong` F | B | L | R. Xem giu_lai.py."""
+    lan, n, huong = body.get("lan"), body.get("n"), body.get("huong")
+    if not _so(lan, 1, 2 ** 53) or not _so(n, 1, 10 ** 6) or huong not in giu_lai.HUONG:
+        return _ctl_err("RANGE", "nhịp không hợp lệ", 400)
+    if _giu().moi(cid, lan):
+        chan = _chua_xac_nhan(body)
+        if chan:
+            return chan
+    return jsonify(_giu().nhip(cid, lan, n, huong))
+
+
+@app.route("/api/ctl/giu_tha", methods=["POST"])
+@ctl_route
+def api_ctl_giu_tha(body, cid):
+    """Thả nút: giảm tốc rồi dừng. Không cần quyền, chỉ dừng được lần giữ của chính tab này."""
+    lan = body.get("lan")
+    if not _so(lan, 1, 2 ** 53):
+        return _ctl_err("RANGE", "thiếu mã lần giữ", 400)
+    return jsonify(_giu().tha(cid, lan))
+
+
+@app.route("/api/ctl/giu_hoi", methods=["POST"])
+@ctl_route
+def api_ctl_giu_hoi(body, cid):
+    """Người dùng bấm "Đã hiểu" ở hộp hỏi đầu tiên sau khi mở khoá. Không gửi gì tới xe."""
+    if body.get("xac_nhan") is not True:
+        return _ctl_err("CHUA_HOI", "chưa xác nhận", 400)
+    if CTL.khoa:
+        return _ctl_err("KHOA", "web đang khoá – bấm Mở khoá", 409)
+    chan = _chua_xac_nhan(body)
+    if chan:
+        return chan
+    _giu().da_hoi = True
+    return jsonify({"ok": True})
 
 
 @app.route("/api/ctl/thoat", methods=["POST"])
@@ -1497,6 +1586,7 @@ def _xe_dung(res):
 
 
 def _lenh_dung(ten, cid):
+    _giu().huy(f"bấm {ten}", gui=False)                         # nhịp tới sau bị bỏ; lệnh dừng đi ngay dưới đây
     truoc = _route().snapshot()
     res = dict(_route().command(ten, cid))
     if not res["ok"]:
@@ -1521,6 +1611,7 @@ def api_ctl_stop(body, cid):
 @app.route("/api/ctl/unlock", methods=["POST"])
 @ctl_route
 def api_ctl_unlock(body, cid):
+    _giu().da_hoi = False
     _route().unlock()                                           # khoá lại = /api/ctl/stop được ACK
     return jsonify({"ok": True, "ma_loi": "", "info": ""})
 
@@ -1979,6 +2070,7 @@ def start_ctl(sim=False, path=esp_listen.SOCK_PATH):
     elif CTL is None:
         CTL = ctl_watch.Deadman(esp_ctl.EspCtl(path), STATE).start()
         CTL.truoc_tick = lambda: QUYEN.xet()
+        _giu()
         _route().attach_csv(ctl_csv.NhatKy(DATA_DIR))
         _route().attach_obstacles(hinh_chan)           # né chướng ngại (1.6.0)
         thu_muc = os.path.dirname(path)                # localize ghi pose_last.json cạnh esp.sock

@@ -88,6 +88,8 @@ class LiveState:
             self._n_pose_pause = None       # n_pose lúc PAUSE vì cản / NOFIX / kẹt bánh; None = không đòi POSE
             self._pose_vi = ""              # lý do của lần PAUSE đòi POSE đó
             self._limit = {}                # bên cản -> (lúc nhận $EVT,LIMIT, hướng lúc chạm)
+            self._jog = None                # $EVT,JOG gần nhất {ket, huong, mm, t}
+            self._jog_doi = False           # đã lái tay trong lúc còn nợ POSE (cản / kẹt bánh)
             self._exit = None               # $EVT,EXIT gần nhất {ket, mm, t}
             self._dung = None               # lần dừng chờ báo cho on_stop (ngoài khoá)
             self._batt = {}
@@ -243,6 +245,10 @@ class LiveState:
                 self._n_han += 1
                 self._han_ev = (now, fr["ms"])
             return
+        elif code == "JOG":
+            self._jog = {"ket": fr.get("ket"), "huong": fr.get("huong"), "mm": fr.get("mm"), "t": now}
+            self._jog_doi = self._n_pose_pause is not None and self.n_pose <= self._n_pose_pause
+            fr["bad"] = fr.get("ket") not in ("OK", "TIME", "DIST", "USER", "STOP")
         elif code == "EXIT":
             self._exit = {"ket": fr.get("ket"), "mm": fr.get("mm"), "t": now}
             fr["bad"] = fr.get("ket") != "OK"
@@ -407,6 +413,16 @@ class LiveState:
         """Kết quả $EXIT gần nhất {ket, mm, age_s} hoặc None."""
         with self._lk:
             return _age(self._exit, self._clock()) if self._exit else None
+
+    def jog_now(self):
+        """Lần giữ lái tay vừa kết thúc {ket, huong, mm, age_s} hoặc None."""
+        with self._lk:
+            return _age(self._jog, self._clock()) if self._jog else None
+
+    def jog_doi_pose(self):
+        """Lái tay chạm cản / kẹt bánh, hoặc lái tay ra khỏi chỗ đó: chưa có POSE mới thì không cho chạy lộ trình."""
+        with self._lk:
+            return self._jog_doi and self._n_pose_pause is not None and self.n_pose <= self._n_pose_pause
 
     def can_pose(self):
         """True = PAUSE vì cản / NOFIX / kẹt bánh mà chưa có POSE xác nhận mới."""
@@ -599,6 +615,9 @@ def _evt_text(fr):
     if c == "TURN_DONE":
         return (f"QUAY XONG yêu cầu {_deg(fr.get('req_mrad'))}° thực {_deg(fr.get('act_mrad'))}° "
                 f"sai {_deg(fr.get('err_mrad'))}°")
+    if c == "JOG":
+        ten = {"F": "tới", "B": "lùi", "L": "xoay trái", "R": "xoay phải"}.get(fr.get("huong"), fr.get("huong"))
+        return f"LÁI TAY {ten}: {'thả nút' if fr.get('ket') == 'OK' else 'dừng vì ' + str(fr.get('ket'))}, {_mm(fr.get('mm'))} mm, {_deg(fr.get('mrad'))}°"
     if c == "EXIT":
         ket = "ĐÃ RA" if fr.get("ket") == "OK" else f"DỪNG vì {fr.get('ket')}"
         return f"RA KHỎI BIÊN: {ket}, đã đi {_mm(fr.get('mm'))} mm, lệch hướng {_deg(fr.get('lech_mrad'))}°"

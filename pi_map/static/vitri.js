@@ -69,10 +69,10 @@ function vttChu(why) {
     return [dong.join("\n"), vttCach === "cam" && !!vttTkChu];
 }
 
-// số dòng giữ chỗ của dòng chú thích (style.css .d3 / .d5; rỗng = 2). Không đổi trong suốt lúc ba ô x, y, θ đang hiện
+// số dòng giữ chỗ của dòng chú thích (style.css .d3 / .d4 / .d5; rỗng = 2). Không đổi trong suốt lúc ba ô x, y, θ đang hiện
 function vttCao() {
     if (vttCach === "do") return " d3";
-    return vttCach !== "cam" ? "" : vttBuoc === 3 && !vttTkChu ? " d3" : " d5";
+    return vttCach !== "cam" ? "" : vttBuoc !== 3 ? " d5" : !vttTkChu ? " d3" : vttTkChu.split("ID").length <= 4 ? " d4" : " d5";
 }
 
 const vttLop = (e, lop) => { if (e.className !== lop) e.className = lop; };      // ghi lại y hệt cũng làm trình duyệt tính lại kiểu

@@ -20,6 +20,8 @@ Bảng khung dùng được cho trang bản đồ:
 | ``$EVT,t_ms,ROOM,tên,mã,x_min,x_max,y_min,y_max,n_hình`` | phòng đang nạp (1.6.0) | sau `$BOOT` / khi hỏi | khoá / mở chạy thật |
 | ``$EVT,t_ms,CAP,TURN_TAY,mm`` | firmware nhận ``TURN …,TAY`` khi cách biên ≥ mm (1.8.4-xoay) | ngay trước ROOM | nút "Xoay tại chỗ" |
 | ``$EVT,t_ms,CAP,TURN_MAX,mrad`` | ``TURN …,TAY`` nhận tới ±mrad (1.8.5-quay) | cùng lúc | góc lớn nhất của nút "Xoay tại chỗ" |
+| ``$EVT,t_ms,CAP,JOG,ms`` | hiểu ``$JOG`` (nhấn giữ lái tay), tự ngắt sau ms không có nhịp (1.8.6-giu) | cùng lúc | 4 nút lái tay |
+| ``$EVT,t_ms,JOG,lý do,hướng,mm,mrad`` | một lần giữ vừa kết thúc (1.8.6-giu) | mỗi lần thả / dừng | 4 nút lái tay, đòi POSE sau BUMP / STALL |
 | ``$EVT,t_ms,TAY_W,đặt,thật×10,trần`` | tốc độ quay của ``TURN …,TAY`` (°/s; 1.8.5-quay) | sau CAP, mỗi lần quay, khi ``wtay`` / ``vmax`` / ``wb`` đổi | ô "Tốc độ quay" |
 | ``$EVT,t_ms,TURN_HAN,ms`` | hạn cả lần chạy của ``TURN …,TAY`` (1.8.5-quay) | mỗi lần bắt đầu quay, kể cả GO | pi_map chờ lâu hơn hạn này |
 | ``$EVT,t_ms,SCAN_CFG,mã_quét,số_điểm,số_vòng`` · ``SCAN_START\\|PAUSE,lý_do\\|GO\\|STOP,lý_do\\|ABORT,lý_do\\|DONE`` · ``SCAN_DUNG,vòng,điểm,hướng_độ`` · ``SCAN_DI`` · ``SCAN_SKIP,vòng,điểm,hướng,lý_do`` | firmware QUÉT TAG 1.9.0 (env new_scan) | 5 s / khi xảy ra | thẻ SCAN: ghi ảnh tag theo SCAN_DUNG … SCAN_DI |
@@ -63,6 +65,8 @@ _EVT_FIELDS = {
     "TURN_HAN": (("ms", int),),               # firmware 1.8.5-quay: hạn của lần quay TAY vừa bắt đầu
     # Lệnh EXIT kết thúc (firmware 1.8.3-bien, thử nghiệm): OK hoặc lý do dừng, quãng đã đi, lệch hướng.
     "EXIT": (("ket", str), ("mm", int), ("lech_mrad", int)),
+    # Lần nhấn giữ lái tay kết thúc (firmware 1.8.6-giu, thử nghiệm): OK / TIME / DIST / HB / BOUNDS / …, hướng, quãng, góc.
+    "JOG": (("ket", str), ("huong", str), ("mm", int), ("mrad", int)),
     # Trường "dir" THÊM Ở CUỐI 2026-12-20 (khung xe 4 cản, firmware suy hướng lúc chạm):
     # F / B / CCW / CW / 0. Firmware cũ chỉ gửi 1 trường -> dir = None ("không rõ").
     "LIMIT": (("side", str), ("dir", str)),

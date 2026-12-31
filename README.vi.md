@@ -39,19 +39,20 @@ làm gì, hỏng thì kéo theo chỗ nào, và mở tệp mã nguồn.
 | **Liên kết Pi ↔ ESP32** | Giao thức khung UART có checksum, dịch vụ liên kết tự phục hồi, nạp firmware ESP32 từ Pi qua GPIO (IO0/EN) |
 | **Ứng dụng web** (Flask, JavaScript) | Vẽ bản đồ + điều khiển lộ trình, khoá một người lái, xem camera trực tiếp có vẽ thẻ, bảng chỉnh camera V4L2 |
 | **Linux / triển khai** | Dịch vụ systemd, tự chạy khi bật Pi, đo và giảm CPU trên Pi (định vị 75 % → 32 % CPU) |
-| **Kiểm thử và phát hành** | 347 unit test Unity cho logic firmware (`pio test -e native`), khoảng 2 700 unit test Python, ghi chú phát hành theo phiên bản |
+| **Kiểm thử và phát hành** | 383 unit test Unity cho logic firmware (`pio test -e native`), khoảng 2 700 unit test Python, ghi chú phát hành theo phiên bản |
 | **Cơ khí** | Khung xe in 3D, thiết kế trên Autodesk Inventor (PLA / PETG) |
 
 ## Phiên bản hiện tại
 
-Mã ở nhánh `main`: firmware **1.8.5-quay** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026), bản chạy trên xe ngày 29/12/2026. Từ 30/12 xe chạy firmware **1.8.6-giu** (nhấn giữ nút để lái tay), còn đang thử nên chưa đưa vào kho này.
-Báo cáo đồ án ghi bản hiện hành là 1.8.6-giu; 10 lượt so sánh bật/tắt AprilTag đo bằng **1.8.3-bien**: [xem mã tại commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
+Mã ở nhánh `main`: firmware **1.8.6-giu** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026), bản chạy trên xe từ 30/12/2026 và là bản hiện hành ghi trong báo cáo đồ án.
+10 lượt so sánh bật/tắt AprilTag trong báo cáo đo bằng **1.8.3-bien**: [xem mã tại commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
 Bản trước, firmware **1.8.1** · Pi **2.7.0**: [xem mã tại commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Thay đổi chính so với bản công khai đầu tiên:
 
 | Bản | Nội dung |
 |---|---|
+| Firmware 1.8.6-giu (thử nghiệm) | Lái tay: nhấn giữ một trong bốn nút (tới, lùi, xoay trái, xoay phải), thả là dừng. Quá 300 ms không có tín hiệu thì ESP32 tự dừng, mỗi lần giữ tối đa 15 s. Đã thử trên xe khi đang giữ nút: ToF làm xe dừng (30/12/2026); từng cản trước, STOP và mất kết nối trang web đều làm xe dừng (31/12/2026). Phía sau không có cảm biến khoảng cách, chỉ có cản; vật cản vẽ trên bản đồ không chặn lái tay. Trang điều khiển cũng được xếp lại: chú thích ngắn cho từng ô, nút khoá, SCAN và POSE luôn nằm trên đầu |
 | Firmware 1.8.5-quay (thử nghiệm) | Nút "Xoay tại chỗ" trên bản đồ: góc tới 100 vòng, tốc độ quay riêng 30 đến 200 °/s (mặc định 86). Dùng được khi cách biên từ 200 mm; lộ trình vẫn cần 350 mm và giữ ±180°. Ngày 29/12/2026, đang quay nhiều vòng thì bấm STOP và chạm cản bằng tay đều làm xe dừng. ToF không dừng xe khi đang quay. Quay nhiều vòng thì vị trí lệch dần: sau 20 s ở khoảng 136 °/s, lần sửa đầu tiên bằng AprilTag chỉnh khoảng 19 cm và 14°, nên phải để xe định vị lại rồi mới chạy. Chưa thử: tốc độ quay gần 200 °/s, quay khi cách biên 200 đến 350 mm, quay trọn 100 vòng |
 | Trang bản đồ, 29/12/2026 | Ô gia tốc và giảm tốc (100 đến 600 mm/s²). Tốc độ đặt được tới 300 mm/s sau khi hỏi lại; trần mặc định vẫn 200, mức 300 chưa đo trên xe. Hình xe chạy mượt, đi sau vị trí thật khoảng 0,1 s khi mạng tốt (đo bằng xe mô phỏng); chữ số và các luật an toàn vẫn dùng vị trí mới nhất |
 | Firmware 1.8.3-bien (thử nghiệm) | Lệnh `$EXIT`: xe đang sát biên thì tiến thẳng ra, tối đa 300 mm ở 60 mm/s, tự kiểm luật mỗi 20 ms. Trên bản đồ là nút "Ra khỏi biên" |

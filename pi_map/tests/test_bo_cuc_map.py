@@ -558,7 +558,7 @@ NUT_POSE = """(function () {
     ra.chu[b] = n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1;
     ra.loi.push(...UiDo.kiem('#drawer')); const r = n.getBoundingClientRect();
     return { tren: Math.round(r.top - el('ctl-pose').getBoundingClientRect().top), cao: Math.round(r.height), top: r.top }; };
-  vttDong(); fitView(); window.__can = ''; vttRender(); chup('xanh'); window.__can = 'xe dừng vì chạm cản hoặc mất định vị'; vttRender(); chup('trang');
+  vttDong(); fitView(); window.__can = ''; vttRender(); chup('xanh'); window.__can = 'xe chạm cản hoặc mất định vị'; vttRender(); chup('trang');
   el('ctl-pose').click(); const n1 = chup('b1');
   const a = el('ctl-pose-chon').getBoundingClientRect(), b = el('ctl-pose-cam').getBoundingClientRect();
   ra.canh = Math.abs(a.top - b.top) < 1 && a.right <= b.left && Math.abs(a.width - b.width) < 1 && n1.top >= a.bottom;
@@ -633,10 +633,10 @@ class TestCaoChuThichPose(unittest.TestCase):
             d = kq[rong, "cao"]
             self.assertIsInstance(d, dict, (rong, d))
             self.assertEqual((d["loi"], d["bo_cuc"]), ([], []), rong)
-            self.assertEqual({k: v[0] for k, v in d["cao"].items()}, {"map": 2, "cam": 3, "do": 3, "tk3": 5, "tk5": 5}, rong)
+            self.assertEqual({k: v[0] for k, v in d["cao"].items()}, {"map": 2, "cam": 3, "do": 3, "tk3": 4, "tk5": 5}, rong)
             for k, v in d["cao"].items():
                 nhieu[k] = max(nhieu.get(k, 0), v[1])
-        self.assertEqual(nhieu, {"map": 2, "cam": 3, "do": 3, "tk3": 5, "tk5": 5})       # chỗ giữ = trường hợp nhiều dòng nhất
+        self.assertEqual(nhieu, {"map": 2, "cam": 3, "do": 3, "tk3": 4, "tk5": 5})       # chỗ giữ = trường hợp nhiều dòng nhất
 
 
 # Chú thích nổi trên trang THẬT: đồng hồ giả chỉ cho hẹn giờ 5 s của tip.js (chi tiết: pi_nav/tests/test_tip.py)
@@ -1106,13 +1106,13 @@ XT_DO = """(() => {
   d.ctl.gia_toc = { acc: null, dec: 300, min: 100, max: 600, md: 300 };
   if (d.ctl.map_dung) d.ctl.map_dung.file = mapFile;
   if (d.ctl.phong) d.ctl.phong.chi_mo_phong = '';
-  const p = $('ctl-xt-ly'), nut = $('ctl-xt-nut'), ra = [];
+  const p = $('ctl-xt-ly').closest('.tt-chu'), nut = $('ctl-xt-nut'), ra = [];
   for (const [cach, tay, ly] of [[252, true, ''], [1052, false, ''], [252, false, 'cách biên 252 mm, cần ≥ 350 mm (firmware cũ, cần bản 1.8.4-xoay)'],
       [1052, true, 'vật cản trên bản đồ cách 123 mm, cần ≥ 200 mm'], [-100, true, 'xe ngoài khung phòng hoặc trong hình cấm 1000 mm']]) {
     d.ctl.xoay_tay = { cach_mm: cach, vat_mm: null, min_mm: tay ? 200 : 350, tay, ly, max_do: 180, rad_s: 1.5 }; onLive(JSON.parse(JSON.stringify(d)));
     nut.scrollIntoView({ block: 'center' });
     ra.push([nut.disabled, p.textContent, p.scrollHeight <= p.clientHeight + 1 && p.scrollWidth <= p.clientWidth + 1,
-             $('ctl-msg').offsetTop, UiDo.kiem('#drawer')]);
+             $('ctl-list').offsetTop, UiDo.kiem('#drawer')]);
   }
   d.ctl.xoay_tay = { cach_mm: 252, vat_mm: null, min_mm: 200, tay: true, ly: '', max_do: 36000, rad_s: 2.367,
     quay: { dat: 200, that: 135.6, tran: 200, min: 30, md: 86 } }; onLive(d); window.xtD = d;
@@ -1150,7 +1150,7 @@ class TestXoayTaiCho(unittest.TestCase):
 GT_DO = """(() => {
   const d = xtD, ra = [], ds = ['ctl-v-note', 'ctl-v-tran', 'ctl-acc-note', 'ctl-acc-nhac', 'ctl-dec-note', 'ctl-dec-nhac', 'ctl-xw-note'];
   const ve = (t, g, ly) => { Object.assign(d.ctl.toc_do, t, { ly }); Object.assign(d.ctl.gia_toc, g); onLive(JSON.parse(JSON.stringify(d)));
-    ra.push([ds.map(i => $(i)).filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map(e => e.textContent), $('ctl-xt-nut').offsetTop, UiDo.kiem('#drawer')]); };
+    ra.push([ds.map(i => $(i).closest('.tt-chu')).filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map(e => e.textContent), $('ctl-xt-nut').offsetTop, UiDo.kiem('#drawer')]); };
   ve({}, {}, ''); ve({ mm_s: 300, tran: 300 }, { acc: 600, dec: 150 }, 'đang nghỉ giữa hai vòng'); ve({}, {}, '');
   $('ctl-xt-nut').scrollIntoView({ block: 'end' });
   return JSON.stringify(ra);
@@ -1196,10 +1196,57 @@ class TestTocDoGiaTocQuay(unittest.TestCase):
             self.assertEqual(kq[rong, "stop"], [[False, True, True, True]] * 2, rong)
 
 
+# thẻ thông số: hai cột, "Đặt" thẳng hàng ô số, cao gọn, không nhảy khi trạng thái đổi
+THE_SO = """(() => {
+  const R = e => e.getBoundingClientRect(), d = xtD, the = [...document.querySelectorAll('.ctl-cot > .tt')];
+  const do1 = () => the.map(t => { const nut = [...t.querySelectorAll('.tt-phai button')], o = t.querySelector('input[type=number]'), r = R(t), chu = t.querySelector('.tt-chu');
+    return { cao: Math.round(r.height), trai: Math.round(R(t.querySelector('.tt-trai')).width / r.width * 100), nut: nut.map(b => Math.round(R(b).height)), rong: new Set(nut.map(b => Math.round(R(b).width))).size,
+      thang: Math.abs(R(nut[nut.length - 1]).bottom - R(o).bottom) <= 1 && (nut.length < 2 || Math.abs(R(nut[1]).top - R(o).top) <= 1),
+      trong: chu.textContent.trim().length > 3, nghieng: getComputedStyle(chu).fontStyle }; });
+  const loi = [], ra = [];
+  const ve = f => { f(); onLive(JSON.parse(JSON.stringify(d))); ra.push(do1()); loi.push(...UiDo.kiem('#drawer'), ...UiDo.trong('.ctl-cot')); };
+  const t0 = JSON.stringify([d.ctl.toc_do, d.ctl.gia_toc]);
+  ve(() => { d.sta.mode = 'IDLE'; d.ctl.toc_do.ly = ''; });
+  ve(() => { Object.assign(d.ctl.toc_do, { mm_s: 300, tran: 300 }); Object.assign(d.ctl.gia_toc, { acc: 600, dec: 150 }); });
+  ve(() => { d.ctl.toc_do.ly = 'đang nghỉ giữa hai vòng'; d.ctl.toc_do.khoa = true; });
+  const [a, b] = JSON.parse(t0); d.ctl.toc_do = a; d.ctl.gia_toc = b; onLive(JSON.parse(JSON.stringify(d)));
+  $('ctl-cho').scrollIntoView({ block: 'start' });
+  return JSON.stringify({ ra, loi, dv: [...document.querySelectorAll('.ctl-cot .tt-ten > span')].map(e => e.textContent.trim()) });
+})()"""
+
+
+@unittest.skipUnless(bocuc.CO_WEBKIT, "khong co WebKit2GTK - GIAO DIEN CHUA KIEM")
+class TestTheThongSo(unittest.TestCase):
+    def test_mot_kieu_the(self):
+        b = [{"ten": "nap", "js": DO_JS}, {"ten": "xt", "js": XT_DO, "cho_ms": 300}]
+        for gd in bocuc.GIAO_DIEN:
+            b += [{"ten": "gd", "js": f"document.documentElement.setAttribute('data-theme', '{gd}'); setPanel('ctl', false); 'ok'", "cho_ms": 300},
+                  {"ten": gd, "js": THE_SO, "cho_ms": 200, "anh": bocuc.anh("the_so_tren_" + gd)},
+                  {"ten": "x", "js": "$('ctl-dec-o').closest('.tt').scrollIntoView({ block: 'start' }); 'ok'", "cho_ms": 200},
+                  {"ten": "a", "js": "'ok'", "anh": bocuc.anh("the_so_duoi_" + gd)}]
+        khung = [[360, 740], [430, 932], [1440, 900]]
+        with ui_trang.ung_dung() as app:
+            kq = bocuc.chay(app, b, khung=khung)
+        for rong, _ in khung:
+            for gd in bocuc.GIAO_DIEN:
+                d, o = kq[rong, gd], (rong, gd)
+                self.assertIsInstance(d, dict, (o, d))
+                self.assertEqual(d["loi"], [], o)
+                self.assertEqual(len(d["dv"]), 7, o)
+                for lan in d["ra"]:
+                    self.assertEqual(len(lan), 8, o)
+                    for k, t in enumerate(lan):
+                        self.assertTrue(105 <= t["cao"] <= 135, (o, k, t))
+                        self.assertTrue(60 <= t["trai"] <= 74, (o, k, t))
+                        self.assertTrue(min(t["nut"]) >= 40 and t["rong"] == 1 and t["thang"] and t["trong"], (o, k, t))
+                        self.assertEqual((t["nghieng"], len(t["nut"])), ("italic", 1 if k == 7 else 2), (o, k))
+                    self.assertEqual([t["cao"] for t in lan], [t["cao"] for t in d["ra"][0]], o)        # trạng thái đổi: thẻ không nhảy
+
+
 # MỐC / LOOP TOUR: ngay dưới hai nút chạy, cùng hàng, cùng cột và bề rộng; chế độ quét thì cả hai bị khoá
 MOC_LOOP = """(() => {
-  const r = i => { const b = $(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); };
-  const xem = () => ({ nut: ['ctl-run', 'ctl-tiep', 'ctl-pick', 'ctl-loop'].map(r), note: r('ctl-loop-note'), vong: r('ctl-vong-row'),
+  const r = i => { const b = (typeof i === 'string' ? $(i) : i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); };
+  const xem = () => ({ nut: ['ctl-run', 'ctl-tiep', 'ctl-pick', 'ctl-loop'].map(i => r($(i).closest('.hd-dau') || $(i))), note: r('ctl-loop-note'), vong: r('ctl-vong-row'),
     ly: r('ctl-tiep-ly'), duoi: r('ctl-clear')[1], loi: UiDo.kiem('#drawer') });
   $('ctl-clear').scrollIntoView({ block: 'end' });
   $('ctl-vong-row').hidden = true;

@@ -21,7 +21,9 @@ Tag `v1.0.0`–`v1.3.0` đã có (`docs/LICH_SU_PHIEN_BAN.md`).
 `docs/releases/v1.5.0.md`.
 **17/12: xe chạy 1.7.0** (nạp 17:27; phòng tới 12 × 12 m, còi ToF 3 mức) – `docs/releases/fw-v1.7.0.md`.
 1.8.0 (`ROOM` hỏi – đáp): đã build + vào kho, chưa thấy bằng chứng đã nạp – `docs/releases/fw-v1.8.0.md`.
-**Trên xe (từ 29/12/2026): 1.8.5-quay**, bản thử nghiệm. `$TURN,…,TAY` (nút "Xoay tại chỗ") quay tới ±100 vòng khi cách biên từ 200 mm, tốc độ
+**Trên xe (từ 30/12/2026): 1.8.6-giu**, bản thử nghiệm. Thêm lệnh `$JOG`: nhấn giữ nút trên AGV Map để lái tay, thả là dừng
+(`include/jog_core.h`, test `test_jog`). Ngày 31/12, đang giữ nút thì chạm cản trước, `STOP` và mất kết nối trang web đều dừng được xe.
+Trước đó: **1.8.5-quay** (29/12/2026). `$TURN,…,TAY` (nút "Xoay tại chỗ") quay tới ±100 vòng khi cách biên từ 200 mm, tốc độ
 quay riêng bằng lệnh `wtay` (30…200 °/s, chỉ RAM), hạn giờ tính theo góc; gyro lỗi hoặc bão hoà thì `PAUSE`. Ngày 29/12, đang quay
 nhiều vòng thì `STOP` và chạm cản đều dừng được xe. `$TURN` không có `TAY` vẫn ±180° và 350 mm.
 Trước đó: **1.8.3-bien** (từ 26/12/2026). Thêm lệnh `$EXIT`: tiến thẳng ra khỏi vùng sát biên, tối đa 300 mm ở 60 mm/s,

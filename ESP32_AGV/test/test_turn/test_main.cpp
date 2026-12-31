@@ -57,6 +57,10 @@ bool safetyClear() { return true; }
 bool safetyMapBoundsOk(float x, float y, const char**) { return mapBoundsWhy(x, y) == nullptr; }
 bool safetyMapTurnOk(float x, float y, const char**) { return mapTurnWhy(x, y) == nullptr; }
 bool safetyMapTurnTayOk(float x, float y, const char**) { return mapTurnTayWhy(x, y) == nullptr; }
+const char* safetyJogWhy(MoveDir, bool&) { return nullptr; }
+void safetyBumpForget() {}
+void tofSetVCmd(float) {}
+void tofClearVCmd() {}
 const char* safetyHardStopWhy() { return g_block; }
 bool vtestActive() { return g_vtest; }
 void buzzerBeep(uint32_t) {}

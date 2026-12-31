@@ -169,10 +169,9 @@
           <div class="group">
             <h3>Công cụ</h3>
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
-              <p>Độ dày nét theo mm THẬT trên sàn (hình vẽ là vật thật trong phòng).</p>
-              <p><b>Di chuyển bản đồ: giữ CHUỘT PHẢI</b> (hoặc chuột giữa) rồi kéo – làm được ở mọi lúc, kể cả khi đang bật công cụ vẽ. Lăn chuột = zoom quanh con trỏ. Trên điện thoại: 1 ngón kéo chỗ trống = di chuyển, 2 ngón = zoom.</p>
-              <p><b>Chuột mặc định</b> (không công cụ nào bật): bấm vào hình = chọn, kéo hình = di chuyển hình. Kéo <b>chuột trái</b> ở chỗ trống <b>không làm gì</b>. Ngăn menu đang mở: bấm / chạm vào bản đồ là <b>đóng ngăn</b> (trừ khi đang vẽ, chọn ô, thêm mốc, chỉnh sửa). <kbd>Ctrl</kbd>+<kbd>Z</kbd> hoàn tác, <kbd>Delete</kbd> xoá hình đang chọn.</p>
-              <p><b>Đa giác</b>: bấm từng điểm. Đoạn mới <b>cắt</b> một đoạn cũ của chính nó, hoặc bấm gần điểm đầu (≤ 10 px) → <b>tự khép</b> thành đa giác kín có tô nền. <kbd>Enter</kbd> hoặc nhấp đúp = kết thúc thành đường gấp khúc <b>hở</b>.</p>
+              <p><b>Là gì:</b> vẽ vật thật trong phòng, độ dày nét tính bằng mm trên sàn.</p>
+              <p><b>Cách dùng:</b> đa giác thì bấm từng điểm, bấm gần điểm đầu là tự khép. Bấm vào hình để chọn, kéo để dời.</p>
+              <p><b>Lưu ý:</b> giữ CHUỘT PHẢI để kéo bản đồ; trên điện thoại dùng một ngón, hai ngón để phóng.</p>
             </details>
             <div class="btns">
               <button type="button" id="btn-line" class="tool" data-tool="line"
@@ -190,8 +189,9 @@
           <div class="group">
             <h3>Chướng ngại</h3>
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
-              <p>Lộ trình / "Đi ngay" trên web <b>né</b> các hình này, <b>cả hình đang ẩn</b>. Lệnh gõ terminal vẫn đi thẳng, không né. Lưu trên Pi theo bản đồ.</p>
-              <p>Ô tự động: khi xe dừng vì ToF hoặc chạm cản, thêm một ô 250 mm vào bản đồ đang dùng (ToF: ô có vật, kể cả trên mốc; cản trái / phải: ô bên trái / phải của ô đó). Lộ trình đang chạy không tự lập lại; ô có hiệu lực từ lệnh chạy kế tiếp.</p>
+              <p><b>Là gì:</b> những chỗ xe phải đi vòng, tính cả hình đang ẩn.</p>
+              <p><b>Cách dùng:</b> tự vẽ, hoặc để web tự thêm một ô khi xe dừng vì ToF hay chạm cản.</p>
+              <p><b>Lưu ý:</b> ô mới có tác dụng từ lần chạy sau. Lệnh gõ terminal không né vật cản.</p>
             </details>
             <p class="mut small">Lộ trình web né mọi hình, kể cả ẩn</p>
             <p id="ctl-plan-msg" class="mut small"></p>
@@ -234,21 +234,10 @@
             <p class="small" data-so="1">Tô trên bản đồ: <b class="tin-o tin-dat">đạt</b> ·
               <b class="tin-o tin-chua">chưa rõ</b> · <b class="tin-o tin-doi">nghi dời</b> ·
               <b class="tin-o tin-moi">mới</b></p>
-            <details class="hoi"><summary>Cách xếp loại</summary>
-              <p>Mỗi khung ảnh thấy ≥ 2 tag đã biết thì tính pose xe từ <b>từng tag riêng</b>. Tag “đạt” khi
-                pose của nó lệch trung vị các tag còn lại trong ngưỡng (mặc định 50 mm / 3°), lặp ≥ 5 lần ở
-                ≥ 2 vị trí xe. Lệch vượt ngưỡng một cách <b>nhất quán</b> (hướng lệch ổn định) → “nghi dời”:
-                tag đó bị loại khỏi định vị và khỏi lệnh POSE gửi xe. Chưa đủ dữ liệu → “chưa rõ”.
-                Odometry <b>không</b> được dùng để kết luận (chỉ hiện ra để đối chiếu).
-                Ngưỡng nằm ở mục <code>tin_tag:</code> của <code>apriltag.yaml</code>.</p>
-              <p>Tag mới / tag nghi dời chỉ được ước lượng vị trí khi pose xe lúc đó được ≥ 1 tag “đạt” trong
-                cùng khung xác nhận, tích luỹ ≥ 5 quan sát và MAD x/y ≤ 30 mm.</p>
-              <p>Cột <b>σ̂ WLS</b> là ước lượng bình phương tối thiểu có trọng số <b>cộng dồn qua nhiều lần
-                quét</b> (kho <code>data/tag_wls.json</code>, gồm cả số đo thước). Qua cổng σ̂ ≤ 10 mm và
-                n ≥ 5 thì số của nó thay số của riêng lần quét này. Trang web <b>chỉ đọc</b> kho; việc cộng
-                thêm một lần quét làm trong terminal:
-                <code>python3 pi_nav/tools/khao_sat_tag.py wls &lt;csv&gt;</code>. Một “quan sát” = một
-                <b>chỗ đứng</b> của xe, không phải một khung ảnh.</p>
+            <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
+              <p><b>Là gì:</b> xem tag nào còn đúng chỗ, bằng cách so các tag với nhau.</p>
+              <p><b>Cách đọc:</b> đạt là khớp; nghi dời là lệch đều, không dùng để định vị nữa; chưa rõ là còn thiếu số liệu.</p>
+              <p><b>Lưu ý:</b> đây chỉ là đề xuất, bảng tag chỉ đổi khi bạn bấm áp dụng.</p>
             </details>
             <table id="tin-bang"></table>
             <div id="tin-dx-khung" data-cuon-ngang="1"><table id="tin-dx"></table></div>
@@ -482,53 +471,27 @@
         <!-- Điều khiển -->
         <div class="panel" data-panel="ctl" hidden>
           <h2>Điều khiển</h2>
-          <div class="group" id="ctl-nhom-dau">
-            <h3>Lệnh điều khiển</h3>
+          <!-- Cụm GHIM: luôn ở đầu thẻ khi cuộn (style.css .ctl-ghim, ghim.js). Không phải .group nên chế độ quét không khoá cả cụm -->
+          <div class="ctl-ghim" id="ctl-ghim">
+            <p id="ctl-st" class="mut small mot-dong">chờ trạng thái máy chủ…</p>
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
-              <p>Web chỉ gửi GOTO, GO, PAUSE, STOP (nút Xoay, lộ trình có góc xoay hoặc quét tag: thêm TURN; nút SCAN / TAGOK: SCAN START / SCAN STOP; ô POSE và Tốc độ: dòng chữ pose, v), chỉ khi bấm nút, chỉ từ 127.0.0.1 hoặc Tailscale (100.x). Đang canh nhịp sống: mất > 3 s khi RUN thì tự PAUSE.</p>
-              <p><b>Quyền điều khiển</b>: một thời điểm chỉ một tab được ra lệnh / sửa (thanh trên cùng). Máy khác chỉ xem; PAUSE và STOP dưới bản đồ thì máy nào cũng bấm được. Đóng tab là nhả quyền sau 3 s.</p>
-              <p><b>Mở khoá / Khoá lại</b> là khoá lệnh của web. Đỏ "Mở khoá": web đã khoá, bấm chỉ mở khoá. Xanh "Khoá lại": xe được nhận lệnh, bấm để gửi STOP và khoá. Lệnh gõ terminal vẫn tới xe. STOP trên web không phải dừng khẩn cấp.</p>
-              <p><b>PAUSE</b> (cặp nút cố định dưới bản đồ, luôn hiện): tạm dừng xe tại chỗ; lộ trình giữ nguyên, "Chạy mốc hiện tại" để đi tiếp. Đã STOP / huỷ: POSE rồi bấm nút đó.</p>
-              <p><b>POSE</b>: xanh = xe đang có pose, trắng = cần đặt pose, mờ = không đặt được (lý do ngay dưới nút). Bấm POSE rồi chọn "Từ map" (chạm một ô) hoặc "Từ cam" (pose camera; chữ vàng = tham khảo, có thể lệch nhiều). Đủ x, y, θ thì nút thành cam kèm "?": sửa số nếu cần, bấm lại chính nút đó để gửi. Bấm POSE lần nữa hoặc Esc để huỷ. Pose camera quá 10 s hoặc xe đã di chuyển thì phải lấy lại.</p>
-              <p><b>Quét tag khi dừng</b>: tới mốc / điểm rẽ mà chưa có POSE, xe xoay tại chỗ về từng tag trong phạm vi quét (gần trước) rồi chờ POSE; không quay về hướng cũ. Sát tường thì bỏ tag đó. "Chờ ở mốc" = 0 thì không quét.</p>
-              <p><b>Tự né</b> (mặc định tắt, lưu theo bản đồ): PAUSE vì ToF giữa lượt thì chờ số giây ở "Chờ (s)", rồi web
-                TỰ gửi GO nếu ToF hết thấy vật, hoặc TỰ gửi GOTO đi đường vòng nếu còn. Mốc trùng ô ToF thì bỏ qua, đi tới mốc kế (tam giác cam trong danh sách; "Gỡ chặn" xoá ô ToF đó). Không có đường thì giữ PAUSE.
-                PAUSE, STOP, bỏ tick hoặc đổi người điều khiển là huỷ đếm ngược.</p>
-              <p><b>Nón xem trước</b>: điền hoặc sửa x, y, θ thì bản đồ vẽ nón camera và khung xe mờ (xanh lơ, nét đứt) tại pose đó, kèm số tag camera thấy được (cần bật "Tag dự đoán"). Tắt cùng lúc với ô vừa chọn. Chưa gửi gì tới xe.</p>
-              <p><b>Ô vừa chọn</b> (POSE "Từ map", MỐC, "Đi ngay", lộ trình dò tag) sáng hồng tím kèm toạ độ ô, tới khi chọn ô khác, gửi lệnh, huỷ, sang thẻ khác hoặc đổi bản đồ.</p>
-              <p><b>CAUTION (sát vật cản)</b>: xe đang ở 8 ô quanh một ô vật cản tự động. Ô tự động chỉ chặn đúng ô của nó nên đường được đi sát bên, có thể quẹt hông. Chỉ là nhãn báo: tốc độ giữ nguyên.</p>
-              <p><b>Tốc độ</b>: gửi <code>v</code> như Agvterm; xe giữ tới khi khởi động lại (mặc định 140). Chỉ đổi được khi không có lượt chạy.
-                Lệnh gõ ở terminal không bị chặn; đổi giữa lượt thì web báo ở thẻ Sự kiện.</p>
-              <p><b>Xoay tại chỗ</b> (thử nghiệm): quay theo góc trong ô, tính từ hướng xe đang đứng, không liên quan mốc và không lưu vào lộ trình. Có hỏi lại.
-                Cần cách mọi biên, hình cấm và vật cản trên bản đồ ≥ 200 mm; firmware cũ hơn 1.8.4-xoay thì cách biên ≥ 350 mm. ToF không dừng xe khi quay.</p>
-              <p><b>SCAN / TAGOK</b> (firmware quét): khảo sát lại vị trí tag khi xe tự đi qua các điểm dừng. Web KHÔNG build, KHÔNG nạp: chỉ ghi <code>config_scan.h</code> và hiện lệnh để bạn chạy. Quy trình: bấm SCAN, soát bản đồ và điểm dò trong mục "Lộ trình dò tag", tick xác nhận, gõ lại tên phòng; chạy các lệnh build / nạp trong terminal; đặt xe đúng điểm xuất phát và pose; "Xác nhận SCAN" chỉ bật khi xe báo đúng mã khung và mã quét. Đang SCAN mọi thao tác khác bị khoá (409 "Đang SCAN"), chỉ còn PAUSE, GO, STOP, TAGOK. TAGOK dừng quét, phân tích ảnh, in bảng và khối yaml (không ghi apriltag.yaml), rồi hiện lệnh nạp lại firmware sa bàn. Firmware quét còn trên xe thì lộ trình thường bị chặn. Nút SCAN chỉ mở mục <b>"Lộ trình dò tag"</b> bên dưới (soát bản đồ, sửa điểm dò, xác nhận – xem mục "?" của nó). Dừng khẩn cấp vẫn là công tắc pin.</p>
-              <p><b>CHẾ ĐỘ QUÉT</b> (2.4.2): bấm SCAN là vào chế độ quét – <b>chỉ</b> mục "Lộ trình dò tag" hoạt động; mọi mục khác của thẻ Điều khiển (POSE, Chọn ô, Lấy từ camera, Chờ ở mốc, PAUSE, MỐC, LOOP TOUR, Quét tag khi dừng, Lộ trình…) và các thẻ Bản đồ / Vật cản / Tag / Hiển thị / Mô phỏng bị làm mờ và khoá, kèm dòng "Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét". <b>Ngoại lệ an toàn: nút STOP luôn bấm được</b>, PAUSE mở lại khi đang SCAN; thẻ Sự kiện chỉ xem vẫn mở. Trạng thái do MÁY CHỦ giữ nên tải lại trang hay mở nhiều tab vẫn đúng, và API trả 409 kèm lý do bằng chữ cho mọi lệnh thuộc mục đang khoá. Ra khỏi chế độ: <b>TAGOK</b>, hoặc nút <b>"Thoát quét"</b> (hỏi lại; chỉ hiện khi chưa nạp firmware quét).</p>
+              <p><b>Quyền điều khiển:</b> mỗi lúc chỉ một trang được ra lệnh, trang khác chỉ xem. Đóng trang thì nhả quyền sau 3 giây.</p>
+              <p><b>Mở khoá / Khoá lại:</b> nút đỏ: web đang khoá, bấm để mở. Nút xanh: bấm thì dừng xe và khoá. Lệnh gõ terminal vẫn tới xe.</p>
+              <p><b>PAUSE:</b> tạm dừng, giữ lộ trình. <b>STOP:</b> dừng hẳn, đặt POSE rồi mới chạy tiếp được. Trang nào cũng bấm được.</p>
+              <p><b>An toàn:</b> STOP trên web không phải dừng khẩn cấp. <b>Dừng khẩn cấp là công tắc pin.</b> Trang mất nhịp sống quá 3 giây lúc xe chạy thì xe tự PAUSE, trừ khi máy Pi bị treo.</p>
             </details>
-            <p id="ctl-st" class="mut small">chờ trạng thái máy chủ…</p>
             <div id="ctl-warn" hidden></div>
             <div class="ctl-stop-row">
               <button type="button" id="ctl-stop" class="khoa" disabled title="Mở khoá" aria-label="Mở khoá"
                 ><svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg><span id="ctl-stop-text">Mở khoá</span></button>
               <button type="button" id="ctl-scan" class="scan" disabled title="SCAN" aria-label="SCAN"
                 ><svg class="ic" aria-hidden="true"><use href="#i-scan"></use></svg><span id="ctl-scan-text">SCAN</span></button>
-              <div class="ctl-ghi">
-                <p id="ctl-lock" class="mut small"></p>
-                <p class="small"><b>Dừng khẩn cấp: công tắc pin</b></p>
-                <p id="ctl-vat" class="err small mot-dong" hidden></p>
-                <p id="vtt-canh" class="err small mot-dong" hidden></p>
-              </div>
+              <p class="small ctl-pin"><b>Dừng khẩn cấp: công tắc pin</b></p>
             </div>
-            <div id="ctl-thoat" hidden>
-              <button type="button" id="ctl-thoat-nut" disabled title="Thử nghiệm: xe tự tiến thẳng ra khỏi vùng sát biên, tối đa 300 mm">Ra khỏi biên</button>
-              <p id="ctl-thoat-ly" class="ctl-chu" role="status" data-so="1"></p>
-            </div>
-            <!-- CHẾ ĐỘ QUÉT (2.4.2): băng + lối ra; KHÔNG nằm trong .ctl-cot nên không bị khoá cùng -->
-            <div id="quet-che-do" class="canh quet-che-do" hidden role="status">
-              <span>Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét. Chỉ mục "Lộ trình dò tag" và STOP dùng được.</span>
-              <button type="button" id="quet-thoat" title="Thoát chế độ quét: mở lại các mục khác của thẻ Điều khiển">Thoát quét</button>
-            </div>
-            <div class="ctl-cot">
-              <button type="button" id="ctl-pose" disabled title="Đặt pose cho xe">POSE</button>
+            <div id="ctl-pose-khoi">
+              <div class="hd-dau"><button type="button" id="ctl-pose" disabled title="Đặt pose cho xe">POSE</button><button type="button" class="hd-nut" data-hd="pose" aria-expanded="false" aria-controls="hd-pose" aria-label="Giải thích POSE">?</button></div>
+              <div id="ctl-pose-mo">
+              <div class="hd" id="hd-pose" hidden><p><b>Là gì:</b> cho xe biết nó đang đứng ở đâu, hướng nào.</p><p><b>Nên đặt:</b> đặt khi nút màu trắng. Chọn "Từ map" hoặc "Từ cam", rồi bấm lại để gửi.</p><p><b>Lưu ý:</b> số màu vàng có thể lệch nhiều.</p></div>
               <div id="ctl-pose-hai" class="ctl-doi" hidden>
                 <button type="button" id="ctl-pose-chon" aria-pressed="false" title="Chạm một ô trên bản đồ: x, y tâm ô">Từ map</button>
                 <button type="button" id="ctl-pose-cam" aria-pressed="false" title="Lấy pose camera mới nhất (≤ 5 s); không có thì pose tham khảo">Từ cam</button>
@@ -544,58 +507,122 @@
                 <label class="row">θ nhanh <select id="ctl-pose-goc"><option value="">—</option><option value="0">0°</option>
                   <option value="90">90°</option><option value="180">180°</option><option value="-90">−90°</option></select></label>
               </div>
-              <label class="ctl-cho-nhan" for="ctl-cho">Chờ ở mốc (ms) <span id="ctl-cho-dang" data-so="1">—</span></label>
-              <input type="number" id="ctl-cho" min="0" max="2000" step="1" autocomplete="off">
-              <div class="ctl-doi"><button type="button" id="ctl-cho-dat" disabled>Đặt</button>
-                <button type="button" id="ctl-cho-md" disabled>Mặc định</button></div>
-              <p class="ctl-cho-giai">0 = không chờ hiệu chỉnh AprilTag ở mốc; áp dụng từ lượt chạy sau</p>
-              <p id="ctl-cho-note" class="ctl-chu">—</p>
-              <label class="row" title="Dừng ở mốc / điểm rẽ chưa có POSE: xoay tại chỗ tìm tag trong phạm vi quét"><input
-                type="checkbox" id="ctl-quet" disabled autocomplete="off"> Quét tag khi dừng</label>
-              <label class="ctl-cho-nhan" for="ctl-quet-r" title="Từ tâm xe tới tâm tag">Phạm vi quét (m)</label>
-              <input type="number" id="ctl-quet-r" min="0.3" max="3.0" step="0.1" autocomplete="off" disabled>
-              <div class="ctl-doi"><button type="button" id="ctl-quet-r-dat" disabled>Đặt</button>
-                <button type="button" id="ctl-quet-r-md" disabled>Mặc định</button></div>
-              <p id="ctl-quet-note" class="ctl-chu">—</p>
-              <label class="row" title="PAUSE vì ToF giữa lượt: chờ rồi tự chạy tiếp, hoặc tự đi đường vòng nếu còn vật. Lưu theo bản đồ đang dùng"><input
-                type="checkbox" id="ctl-ne" disabled autocomplete="off"> Tự né</label>
-              <label class="ctl-cho-nhan" for="ctl-ne-cho" title="Từ lúc ToF dừng xe tới lúc tự chạy tiếp / tự né">Chờ (s)</label>
-              <input type="number" id="ctl-ne-cho" min="0.5" max="30" step="0.1" autocomplete="off" disabled>
-              <p id="ctl-ne-note" class="ctl-chu" role="status">—</p>
-              <label class="ctl-cho-nhan" for="ctl-v-o" title="Áp dụng cho cả lượt chạy. Khoá khi đang có lượt chạy, kể cả PAUSE"><span id="ctl-v-khoa" hidden><svg
-                class="ic" role="img" aria-label="Khoá"><use href="#i-lock"></use></svg></span> Tốc độ (mm/s) · đang dùng
-                <span id="ctl-v" data-so="1">—</span></label>
-              <input type="number" id="ctl-v-o" min="40" max="300" step="10" autocomplete="off" disabled>
-              <div class="ctl-doi"><button type="button" id="ctl-v-dat" disabled>Đặt</button>
-                <button type="button" id="ctl-v-200" disabled title="Trần và tốc độ của xe về 200 mm/s">Về 200</button></div>
-              <p id="ctl-v-note" class="ctl-chu" role="status">—</p>
-              <p id="ctl-v-tran" class="ctl-xt-chu" role="status">—</p>
-              <label class="ctl-cho-nhan" for="ctl-acc-o" title="Gia tốc của mọi lượt chạy và lúc xoay (lệnh acc). Khoá khi đang có lượt chạy">Gia tốc (mm/s²) · đang dùng
-                <span id="ctl-acc" data-so="1">—</span></label>
-              <input type="number" id="ctl-acc-o" min="100" max="600" step="1" autocomplete="off" disabled>
-              <div class="ctl-doi"><button type="button" id="ctl-acc-dat" disabled>Đặt</button>
-                <button type="button" id="ctl-acc-md" disabled>Mặc định</button></div>
-              <p id="ctl-acc-note" class="ctl-chu" role="status">—</p>
-              <p id="ctl-acc-nhac" class="ctl-xt-chu" role="status">—</p>
-              <label class="ctl-cho-nhan" for="ctl-dec-o" title="Giảm tốc của mọi lượt chạy và lúc xoay (lệnh dec). Khoá khi đang có lượt chạy">Giảm tốc (mm/s²) · đang dùng
-                <span id="ctl-dec" data-so="1">—</span></label>
-              <input type="number" id="ctl-dec-o" min="100" max="600" step="1" autocomplete="off" disabled>
-              <div class="ctl-doi"><button type="button" id="ctl-dec-dat" disabled>Đặt</button>
-                <button type="button" id="ctl-dec-md" disabled>Mặc định</button></div>
-              <p id="ctl-dec-note" class="ctl-chu" role="status">—</p>
-              <p id="ctl-dec-nhac" class="ctl-xt-chu" role="status">—</p>
-              <label class="ctl-cho-nhan" for="ctl-xt-o" title="Độ, + = ngược chiều kim đồng hồ, tính từ hướng xe đang đứng">Góc xoay (độ, + = ngược kim)</label>
-              <input type="number" id="ctl-xt-o" min="-36000" max="36000" step="1" value="90" autocomplete="off" disabled>
-              <label class="ctl-cho-nhan" for="ctl-xw-o" title="Chỉ cho nút Xoay tại chỗ. Khởi động lại xe thì về mặc định">Tốc độ quay (°/s) · đang dùng
-                <span id="ctl-xw" data-so="1">—</span></label>
-              <input type="number" id="ctl-xw-o" min="30" max="200" step="1" autocomplete="off" disabled>
-              <div class="ctl-doi"><button type="button" id="ctl-xw-dat" disabled>Đặt</button>
-                <button type="button" id="ctl-xw-md" disabled>Mặc định</button></div>
-              <p id="ctl-xw-note" class="ctl-xt-chu" role="status" data-so="1">—</p>
-              <button type="button" id="ctl-xt-nut" disabled title="Thử nghiệm: xe quay tại chỗ, hỏi lại trước khi quay">Xoay tại chỗ</button>
-              <p id="ctl-xt-ly" class="ctl-xt-chu" role="status" data-so="1">—</p>
+              </div>
             </div>
-            <p id="ctl-msg" class="mut small"></p>
+          </div>
+          <div class="group ctl-bao" id="ctl-nhom-bao">
+            <p id="vtt-canh" class="err small mot-dong" hidden></p>
+            <p id="ctl-vat" class="err small mot-dong" hidden></p>
+            <p id="ctl-lock" class="mut small mot-dong"></p>
+            <div id="ctl-thoat" hidden>
+              <button type="button" id="ctl-thoat-nut" disabled title="Thử nghiệm: xe tự tiến thẳng ra khỏi vùng sát biên, tối đa 300 mm">Ra khỏi biên</button>
+              <p id="ctl-thoat-ly" class="ctl-chu" role="status" data-so="1"></p>
+            </div>
+            <!-- CHẾ ĐỘ QUÉT (2.4.2): băng + lối ra; KHÔNG nằm trong .ctl-cot nên không bị khoá cùng -->
+            <div id="quet-che-do" class="canh quet-che-do" hidden role="status">
+              <span>Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét. Chỉ mục "Lộ trình dò tag" và STOP dùng được.</span>
+              <button type="button" id="quet-thoat" title="Thoát chế độ quét: mở lại các mục khác của thẻ Điều khiển">Thoát quét</button>
+            </div>
+          </div>
+          <div class="group" id="ctl-nhom-dau">
+            <h3>Lệnh điều khiển</h3>
+            <div class="ctl-cot">
+              <div class="tt">
+                <div class="tt-trai">
+                  <div class="hd-dau"><label class="tt-ten" for="ctl-cho" title="Áp dụng từ lượt chạy sau"><b>Chờ ở mốc</b> <span>đang dùng <span id="ctl-cho-dang" data-so="1">—</span> ms</span></label><button type="button" class="hd-nut" data-hd="cho" aria-expanded="false" aria-controls="hd-cho" aria-label="Giải thích Chờ ở mốc">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-cho-note" data-so="1"></span></p>
+                  <input type="number" id="ctl-cho" min="0" max="2000" step="1" autocomplete="off">
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-cho-md" disabled>Mặc định</button>
+                  <button type="button" id="ctl-cho-dat" disabled>Đặt</button></div>
+                <div class="hd" id="hd-cho" hidden><p><b>Là gì:</b> tới mốc, xe chờ camera sửa lại vị trí, lâu nhất bấy nhiêu.</p><p><b>Nên đặt:</b> 1500 (1000 là 1 giây).</p><p><b>Lưu ý:</b> đặt 0 thì xe không chờ và cũng không quét tag.</p></div>
+              </div>
+              <div class="tt co-tich">
+                <div class="tt-trai">
+                  <div class="hd-dau"><label class="tt-ten" for="ctl-quet-r" title="Phạm vi quét, từ tâm xe tới tâm tag"><b>Quét tag</b> <span>đang dùng <span id="ctl-quet-r-dang" data-so="1">—</span> m</span></label><button type="button" class="hd-nut" data-hd="quet" aria-expanded="false" aria-controls="hd-quet" aria-label="Giải thích Quét tag">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-quet-note" data-so="1"></span></p>
+                  <label class="tt-tich" title="Dừng ở mốc / điểm rẽ chưa có POSE: xoay tại chỗ tìm tag trong phạm vi quét"><input type="checkbox" id="ctl-quet" disabled autocomplete="off"> Quét tag khi dừng</label>
+                  <input type="number" id="ctl-quet-r" min="0.3" max="3.0" step="0.1" autocomplete="off" disabled>
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-quet-r-md" disabled>Mặc định</button>
+                  <button type="button" id="ctl-quet-r-dat" disabled>Đặt</button></div>
+                <div class="hd" id="hd-quet" hidden><p><b>Là gì:</b> tới mốc mà camera chưa thấy tag, xe xoay tại chỗ để tìm.</p><p><b>Nên đặt:</b> bật, phạm vi 1 m.</p><p><b>Lưu ý:</b> quét xong xe không quay về hướng cũ. Sát tường thì xe bỏ qua tag đó.</p></div>
+              </div>
+              <div class="tt co-tich">
+                <div class="tt-trai">
+                  <div class="hd-dau"><label class="tt-ten" for="ctl-ne-cho" title="Thời gian chờ, từ lúc ToF dừng xe tới lúc tự chạy tiếp / tự né"><b>Tự né</b> <span>đang dùng <span id="ctl-ne-dang" data-so="1">—</span> s</span></label><button type="button" class="hd-nut" data-hd="ne" aria-expanded="false" aria-controls="hd-ne" aria-label="Giải thích Tự né">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-ne-note" data-so="1"></span></p>
+                  <label class="tt-tich" title="PAUSE vì ToF giữa lượt: chờ rồi tự chạy tiếp, hoặc tự đi đường vòng nếu còn vật. Lưu theo bản đồ đang dùng"><input type="checkbox" id="ctl-ne" disabled autocomplete="off"> Bật tự né</label>
+                  <input type="number" id="ctl-ne-cho" min="0.5" max="30" step="0.1" autocomplete="off" disabled>
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-ne-md" disabled>Mặc định</button>
+                  <button type="button" id="ctl-ne-dat" disabled>Đặt</button></div>
+                <div class="hd" id="hd-ne" hidden><p><b>Là gì:</b> gặp vật thì xe dừng, chờ, rồi tự đi tiếp hoặc đi vòng.</p><p><b>Nên đặt:</b> chỉ bật khi có người trông xe, chờ 3 giây.</p><p><b>Lưu ý:</b> xe tự chạy lại, không hỏi. Mốc bị chặn thì bỏ qua.</p></div>
+              </div>
+              <div class="tt">
+                <div class="tt-trai">
+                  <div class="hd-dau"><label class="tt-ten" for="ctl-v-o" title="Áp dụng cho cả lượt chạy. Khoá khi đang có lượt chạy, kể cả PAUSE"><b><span id="ctl-v-khoa" role="img" aria-label="Khoá" hidden><svg class="ic" aria-hidden="true"><use href="#i-lock"></use></svg></span>Tốc độ</b> <span>đang dùng <span id="ctl-v" data-so="1">—</span> mm/s</span></label><button type="button" class="hd-nut" data-hd="v" aria-expanded="false" aria-controls="hd-v" aria-label="Giải thích Tốc độ">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-v-note" data-so="1"></span> · <span id="ctl-v-tran" data-so="1"></span></p>
+                  <input type="number" id="ctl-v-o" min="40" max="300" step="10" autocomplete="off" disabled>
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-v-200" disabled title="Trần và tốc độ của xe về 200 mm/s">Về 200</button>
+                  <button type="button" id="ctl-v-dat" disabled>Đặt</button></div>
+                <div class="hd" id="hd-v" hidden><p><b>Là gì:</b> xe đi thẳng nhanh bao nhiêu.</p><p><b>Nên đặt:</b> 140-200.</p><p><b>Lưu ý:</b> trên 200 thì phanh dài hơn. Trần tốc độ được lưu cả khi tắt nguồn, bấm "Về 200" để trả lại.</p></div>
+              </div>
+              <div class="tt">
+                <div class="tt-trai">
+                  <div class="hd-dau"><label class="tt-ten" for="ctl-acc-o" title="Gia tốc của mọi lượt chạy và lúc xoay. Khoá khi đang có lượt chạy"><b>Gia tốc</b> <span>đang dùng <span id="ctl-acc" data-so="1">—</span> mm/s²</span></label><button type="button" class="hd-nut" data-hd="acc" aria-expanded="false" aria-controls="hd-acc" aria-label="Giải thích Gia tốc">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-acc-note" data-so="1"></span> · <span id="ctl-acc-nhac" data-so="1"></span></p>
+                  <input type="number" id="ctl-acc-o" min="100" max="600" step="1" autocomplete="off" disabled>
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-acc-md" disabled>Mặc định</button>
+                  <button type="button" id="ctl-acc-dat" disabled>Đặt</button></div>
+                <div class="hd" id="hd-acc" hidden><p><b>Là gì:</b> xe tăng tốc nhanh hay chậm, cả đi thẳng lẫn xoay.</p><p><b>Nên đặt:</b> 300.</p><p><b>Lưu ý:</b> lớn quá dễ trượt bánh. Số này được lưu cả khi tắt nguồn.</p></div>
+              </div>
+              <div class="tt">
+                <div class="tt-trai">
+                  <div class="hd-dau"><label class="tt-ten" for="ctl-dec-o" title="Giảm tốc của mọi lượt chạy và lúc xoay. Khoá khi đang có lượt chạy"><b>Giảm tốc</b> <span>đang dùng <span id="ctl-dec" data-so="1">—</span> mm/s²</span></label><button type="button" class="hd-nut" data-hd="dec" aria-expanded="false" aria-controls="hd-dec" aria-label="Giải thích Giảm tốc">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-dec-note" data-so="1"></span> · <span id="ctl-dec-nhac" data-so="1"></span></p>
+                  <input type="number" id="ctl-dec-o" min="100" max="600" step="1" autocomplete="off" disabled>
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-dec-md" disabled>Mặc định</button>
+                  <button type="button" id="ctl-dec-dat" disabled>Đặt</button></div>
+                <div class="hd" id="hd-dec" hidden><p><b>Là gì:</b> xe chậm lại trước mốc nhanh hay chậm.</p><p><b>Nên đặt:</b> 300.</p><p><b>Lưu ý:</b> số nhỏ thì đoạn giảm tốc dài hơn. STOP, chạm cản và ToF ngắt động cơ ngay, không theo số này.</p></div>
+              </div>
+              <div class="tt">
+                <div class="tt-trai">
+                  <div class="hd-dau"><label class="tt-ten" for="ctl-xw-o" title="Chỉ cho nút Xoay tại chỗ. Khởi động lại xe thì về mặc định"><b>Tốc độ quay</b> <span>đang dùng <span id="ctl-xw" data-so="1">—</span> °/s</span></label><button type="button" class="hd-nut" data-hd="xw" aria-expanded="false" aria-controls="hd-xw" aria-label="Giải thích Tốc độ quay">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-xw-note" data-so="1"></span></p>
+                  <input type="number" id="ctl-xw-o" min="30" max="200" step="1" autocomplete="off" disabled>
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-xw-md" disabled>Mặc định</button>
+                  <button type="button" id="ctl-xw-dat" disabled>Đặt</button></div>
+                <div class="hd" id="hd-xw" hidden><p><b>Là gì:</b> thân xe xoay bao nhiêu độ mỗi giây, cho nút Xoay tại chỗ và Lái tay.</p><p><b>Nên đặt:</b> 86.</p><p><b>Lưu ý:</b> tắt xe thì về 86. Trần tốc độ 200 thì quay nhanh nhất khoảng 136.</p></div>
+              </div>
+              <div class="tt tt-xoay">
+                <div class="tt-trai">
+                  <div class="hd-dau"><span class="tt-ten"><b>Xoay tại chỗ</b></span><button type="button" class="hd-nut" data-hd="xt" aria-expanded="false" aria-controls="hd-xt" aria-label="Giải thích Xoay tại chỗ">?</button></div>
+                  <p class="tt-chu" role="status"><span id="ctl-xt-ly" data-so="1"></span></p>
+                  <div class="tt-goc"><label for="ctl-xt-o" title="Độ, + = ngược chiều kim đồng hồ, tính từ hướng xe đang đứng">Góc (°)</label><button type="button" class="hd-nut" data-hd="goc" aria-expanded="false" aria-controls="hd-goc" aria-label="Giải thích Góc xoay">?</button>
+                    <input type="number" id="ctl-xt-o" min="-36000" max="36000" step="1" value="90" autocomplete="off" disabled></div>
+                </div>
+                <div class="tt-phai"><button type="button" id="ctl-xt-nut" disabled aria-label="Xoay tại chỗ" title="Thử nghiệm: xe quay tại chỗ, hỏi lại trước khi quay">Xoay</button></div>
+                <div class="hd" id="hd-xt" hidden><p><b>Là gì:</b> xe đứng một chỗ và quay theo số ở ô Góc, không liên quan tới mốc.</p><p><b>Nên đặt:</b> xe cách biên và vật cản từ 200 mm.</p><p><b>Lưu ý:</b> ToF KHÔNG dừng xe khi quay, nhìn quanh xe trước khi bấm.</p></div>
+                <div class="hd" id="hd-goc" hidden><p><b>Là gì:</b> xe quay bao nhiêu độ, 360 là một vòng.</p><p><b>Nên đặt:</b> số dương để quay ngược chiều kim đồng hồ, số âm để quay thuận.</p><p><b>Lưu ý:</b> quay nhiều vòng thì vị trí lệch dần, phải định vị lại.</p></div>
+              </div>
+              <div class="giu" id="giu">
+                <div class="hd-dau"><span class="tt-ten"><b>Lái tay</b></span><button type="button" class="hd-nut" data-hd="giu" aria-expanded="false" aria-controls="hd-giu" aria-label="Giải thích Lái tay">?</button></div>
+                <div class="giu-o" id="giu-o">
+                  <button type="button" id="giu-L" class="giu-L" disabled title="Nhấn giữ để xoay trái, thả là dừng" aria-label="Nhấn giữ để xoay trái"><svg class="ic" aria-hidden="true"><use href="#i-xoay-trai"></use></svg></button>
+                  <button type="button" id="giu-F" class="giu-F" disabled title="Nhấn giữ để chạy tới, thả là dừng" aria-label="Nhấn giữ để chạy tới"><svg class="ic" aria-hidden="true"><use href="#i-up"></use></svg></button>
+                  <button type="button" id="giu-B" class="giu-B" disabled title="Nhấn giữ để chạy lùi, thả là dừng" aria-label="Nhấn giữ để chạy lùi"><svg class="ic" aria-hidden="true"><use href="#i-down"></use></svg></button>
+                  <button type="button" id="giu-R" class="giu-R" disabled title="Nhấn giữ để xoay phải, thả là dừng" aria-label="Nhấn giữ để xoay phải"><svg class="ic" aria-hidden="true"><use href="#i-xoay-phai"></use></svg></button>
+                </div>
+                <div class="hd" id="hd-giu" hidden><p><b>Là gì:</b> nhấn giữ nút thì xe chạy, thả ra thì dừng.</p><p><b>Nên đặt:</b> tốc độ theo ô Tốc độ và ô Tốc độ quay.</p><p><b>Lưu ý:</b> đang ép một cản thì xe không biết cản kia cùng bên có chạm không.</p></div>
+                <p class="giu-sau">Phía sau không có cảm biến, chỉ có cản.</p>
+                <p class="giu-chu" role="status"><span id="giu-chu" data-so="1"></span></p>
+              </div>
+            </div>
           </div>
           <div class="group" id="quet-nhom" hidden>
             <h3>SCAN tag</h3>
@@ -604,13 +631,9 @@
           <div class="group">
             <h3>Lộ trình <span class="mut small" title="Tối đa 26 mốc">(≤ 26)</span></h3>
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
-              <p><b>MỐC</b>: bật rồi bấm ô trên bản đồ để thêm mốc vào lộ trình (chưa gửi gì tới xe); bấm lại để thôi. Lộ trình lưu trên Pi.</p>
-              <p><b>LOOP TOUR</b>: "Chạy lộ trình" chạy lặp theo số vòng (từ 2) hoặc liên tục; mốc cuối phải trùng mốc đầu. STOP / Huỷ lộ trình để dừng hẳn, PAUSE để tạm dừng; mất liên lạc với trang thì xe PAUSE; pin yếu thì xong vòng đang chạy rồi dừng.</p>
-              <p>Xe đang chạy, hoặc lộ trình đang chạy dở (kể cả lúc PAUSE): danh sách mốc bị khoá – "Xoá hết",
-                "Xoá", MỐC, nút "Xoay" và ô góc, "Chạy từ mốc đầu", "Đi ngay" và POSE đều mờ. PAUSE, STOP và "Huỷ lộ trình"
-                vẫn dùng được; đang PAUSE thì POSE và "Chạy mốc hiện tại" cũng còn dùng được để đi tiếp.</p>
-              <p><b>Nút "Xoay"</b>: xe quay tại chỗ ngay theo góc trong ô bên cạnh, tính từ hướng hiện tại, không cần đứng ở mốc đó. Có hỏi lại trước khi quay. PAUSE / STOP dừng được khi đang quay.</p>
-              <p><b>Ô góc</b> (độ, + = ngược chiều kim đồng hồ, −180…180): khi "Chạy lộ trình", tới mốc rồi quay thêm góc này; 0 = không quay. Không áp dụng cho "Đi ngay".</p>
+              <p><b>Là gì:</b> danh sách mốc xe sẽ đi lần lượt.</p>
+              <p><b>Ô góc:</b> tới mốc thì quay thêm bấy nhiêu độ, số dương là ngược chiều kim đồng hồ, 0 là không quay. Nút "Xoay" cho xe quay ngay.</p>
+              <p><b>Lưu ý:</b> xe đang chạy hoặc đang PAUSE thì không sửa được danh sách.</p>
             </details>
             <p id="ctl-moc-goi" class="mut small mot-dong">Bật MỐC rồi bấm ô để thêm</p>
             <p id="ctl-ban" class="mut small mot-dong" data-so="1" hidden></p>
@@ -621,8 +644,11 @@
               <div class="ctl-doi ctl-chay"><button type="button" id="ctl-run" disabled>Chạy từ mốc đầu</button>
                 <button type="button" id="ctl-tiep" disabled title="Khoá: chưa có chặng dừng">Chạy mốc hiện tại</button>
                 <p id="ctl-run-ly" class="ctl-ly"></p><p id="ctl-tiep-ly" class="ctl-ly"></p></div>
-              <div class="ctl-doi ctl-chay"><button type="button" id="ctl-pick" disabled aria-pressed="false" title="Bật rồi bấm ô để thêm mốc">MỐC</button>
-                <button type="button" id="ctl-loop" disabled aria-pressed="false">LOOP TOUR</button>
+              <div class="ctl-doi ctl-chay"><div class="hd-dau"><button type="button" id="ctl-pick" disabled aria-pressed="false" title="Bật rồi bấm ô để thêm mốc">MỐC</button><button type="button" class="hd-nut" data-hd="moc" aria-expanded="false" aria-controls="hd-moc" aria-label="Giải thích MỐC">?</button></div>
+                <div class="hd-dau"><button type="button" id="ctl-loop" disabled aria-pressed="false">LOOP TOUR</button><button type="button" class="hd-nut" data-hd="loop" aria-expanded="false" aria-controls="hd-loop" aria-label="Giải thích LOOP TOUR">?</button></div>
+                <p id="ctl-moc-nhac" class="ctl-chu" role="status" hidden>Bấm ô sáng để thêm mốc</p>
+              <div class="hd" id="hd-moc" hidden><p><b>Là gì:</b> bật lên rồi bấm ô trên bản đồ để thêm chỗ xe sẽ tới.</p><p><b>Nên đặt:</b> tối đa 26 mốc, thêm xong thì bấm lại để tắt.</p><p><b>Lưu ý:</b> chỉ ghi vào danh sách, chưa gửi gì tới xe.</p></div>
+                <div class="hd" id="hd-loop" hidden><p><b>Là gì:</b> xe chạy lặp lại cả lộ trình.</p><p><b>Nên đặt:</b> mốc cuối trùng mốc đầu. Chọn số vòng từ 2, hoặc "Lặp liên tục".</p><p><b>Lưu ý:</b> pin yếu thì xe chạy hết vòng rồi dừng. Muốn dừng sớm thì bấm PAUSE hoặc STOP.</p></div>
                 <p id="ctl-loop-note" class="ctl-chu">—</p>
                 <div id="ctl-vong-row" hidden>
                   <label class="row" title="Từ 2 trở lên">Số vòng <input type="number" id="ctl-vong" min="2" step="1" value="2"
@@ -639,23 +665,14 @@
           <details class="group" id="quet-lo-nhom">
             <summary class="group-dau"><h3>Lộ trình dò tag</h3></summary>
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
-              <p>Lộ trình để xe tự đi khảo sát lại vị trí tag bằng firmware quét. Mở mục này là bản đồ chính vẽ thêm:
-                điểm dừng đánh số, đường đi, mũi tên hướng, và quạt tầm nhìn camera của điểm / hướng đang chọn.</p>
-              <p><b>Chế độ dò KHÔNG dùng bảng tag</b> (lúc này bảng tag chưa tin được). Thước đo là <b>độ phủ tường</b>:
-                mỗi đoạn tường cần lọt quạt camera ở ít nhất 2 điểm dừng. Tường vẽ xanh = ≥ 2 điểm, vàng = 1, đỏ = chưa điểm nào.</p>
-              <p><b>Đề xuất mặc định (2.4.1) = 4 góc hình vuông quanh ô xe</b>: điểm 0 là ô xe, rồi 4 ô chéo kề nó theo
-                thứ tự đi vòng (+k;+k) → (−k;+k) → (−k;−k) → (+k;−k), rồi về ô xe. Mỗi góc quét đúng một <b>cung 90° ra
-                ngoài</b> (0…90°, 90…180°, 180…270°, 270…360°), các hướng chia đều trong cung theo tầm nhìn ngang của
-                camera nên chồng lấn nhẹ; bốn cung ghép lại cho dòng <b>"Tổng góc quét: 360°"</b>. Sửa tay mà hở thì mục
-                báo "Thiếu cung …". Ô <b>"Cạnh nửa vuông (ô)"</b> (1–3) đổi độ rộng hình vuông. Góc nào phạm luật firmware
-                (lề tường, khoảng quay, ô chặn) thì chỉ được <b>báo</b> – web không tự dời điểm.</p>
-              <ol><li>Mỗi điểm (#0, #1…) = ô i;j nơi xe dừng; sửa ô i, ô j để dời điểm, hoặc "Chọn ô trên bản đồ".</li>
-                <li>Mỗi chip = 1 hướng quay tại điểm đó (độ: 0 = +x, 90 = +y, −90 = −y, 180 = −x; xem la bàn); số trên chip = số đoạn tường quét được.</li>
-                <li>Thêm hướng: gõ góc vào ô "góc (°)" rồi bấm + (tối đa 4 hướng / điểm, không trùng); bỏ hướng: bấm × trên chip.</li>
-                <li>Nút lên / xuống đổi thứ tự đi; Xoá bỏ cả điểm (4–8 điểm). Điểm cuối tự quay về điểm đầu.</li>
-                <li>"Về đề xuất" sinh lại mẫu 4 góc theo ô "Cạnh nửa vuông" (bỏ mọi sửa tay).</li></ol>
-              <p>Hàng sai tô đỏ kèm lý do của firmware; có điểm sai thì không xác nhận được. "Xác nhận &amp; tạo lệnh nạp"
-                chỉ ghi <code>config_scan.h</code> rồi hiện lệnh build / nạp – web KHÔNG build, KHÔNG nạp, KHÔNG gửi gì tới xe.</p>
+              <ol><li>Bấm SCAN để vào chế độ quét. Các mục khác bị khoá, STOP vẫn bấm được.</li>
+                <li>Xem tường trên bản đồ: xanh là đủ, vàng là còn thiếu, đỏ là chưa quét được.</li>
+                <li>Sửa điểm dừng nếu cần: đổi ô i, j; thêm hướng bằng dấu +, bỏ bằng dấu ×. Hàng đỏ thì phải sửa.</li>
+                <li>Tick xác nhận, gõ lại tên phòng, bấm "Xác nhận &amp; tạo lệnh nạp". Web chỉ hiện lệnh, bạn tự chạy trong terminal.</li>
+                <li>Đặt xe đúng điểm xuất phát, chỗ camera thấy tag để xe biết vị trí.</li>
+                <li>Bấm "Xác nhận SCAN" để xe chạy. Lúc này PAUSE và STOP đều dùng được.</li>
+                <li>Xong thì bấm TAGOK để xem kết quả, rồi nạp lại phần mềm thường theo lệnh hiện ra.</li></ol>
+              <p><b>Lưu ý:</b> chưa nạp mà muốn thôi thì bấm "Thoát quét". Dừng khẩn cấp vẫn là công tắc pin.</p>
             </details>
             <div id="quet-lo-than"><p class="small mut">Bấm SCAN (hoặc mở lại mục này) để soát bản đồ.</p></div>
             <button type="button" id="quet-lo-c2" hidden title="Xem lại lệnh build / nạp và điều kiện của nút Xác nhận SCAN">Lệnh nạp &amp; Xác nhận SCAN</button>
@@ -673,8 +690,9 @@
           <h2>Mô phỏng</h2>
           <div class="group">
             <details class="hoi"><summary title="Giải thích" aria-label="Giải thích">?</summary>
-              <p>Xe ảo chạy theo lộ trình, Xoay, số vòng của thẻ Điều khiển. <b>Không gửi gì tới xe.</b> Mô phỏng, thời gian chỉ ước lượng (v 140 mm/s, quay tại chỗ tối đa 1,5 rad/s).</p>
-              <p><b>Chạy</b>: chạy liên tục tới hết lộ trình (theo số vòng). <b>Bước</b>: nhảy ngay tới bước kế tiếp trong danh sách (không chờ thời gian). <b>Dừng</b>: dừng tại vị trí hiện tại.</p>
+              <p><b>Là gì:</b> xe ảo chạy thử lộ trình. Không gửi gì tới xe.</p>
+              <p><b>Cách dùng:</b> "Chạy" để xem hết lộ trình, "Bước" để nhảy từng bước, "Dừng" để đứng lại.</p>
+              <p><b>Lưu ý:</b> thời gian chỉ là ước lượng.</p>
             </details>
             <p class="mut small">Chỉ vẽ xe ảo, không gửi lệnh</p>
             <p id="sim-khoa" class="small mot-dong"></p>
@@ -720,6 +738,7 @@
   </div>
 </div>
 <div id="noi-bao" role="status">
+  <div id="ctl-msg"></div>
   <div id="tin-msg"></div>
   <div id="quet-st"></div>
 </div>
@@ -746,10 +765,13 @@ const O_TOI_DA = {{ o_toi_da }};        // MAX_GRID của firmware (config.h)
 <script src="/static/live.js"></script>
 <script src="/static/muot.js"></script>
 <script src="/static/ui.js"></script>
+<script src="/static/chu_thich.js"></script>
+<script src="/static/ghim.js"></script>
 <script src="/static/ctl.js"></script>
 <script src="/static/thoat_bien.js"></script>
 <script src="/static/gia_toc.js"></script>
 <script src="/static/xoay_tay.js"></script>
+<script src="/static/giu.js"></script>
 <script src="/static/dung_bao.js"></script>
 <script src="/static/quet_sua.js"></script>
 <script src="/static/quet.js"></script>

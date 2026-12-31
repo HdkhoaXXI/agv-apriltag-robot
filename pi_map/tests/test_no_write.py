@@ -83,7 +83,7 @@ class TestKhongGhiSocket(unittest.TestCase):
         goi = [n.func.attr for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)
                and isinstance(n.func, ast.Attribute) and (n.func.attr in WRITE_NAMES)]
         self.assertEqual(goi, ["sendall"])
-        self.assertIn('COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN", "EXIT")', src)
+        self.assertIn('COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN", "EXIT", "JOG")', src)
         ma = chi_ma(src)
         for tu in ("SHUT_WR", "shutdown", "os . write"):
             self.assertNotIn(tu, ma)
@@ -96,6 +96,13 @@ class TestKhongGhiSocket(unittest.TestCase):
         lenh = [ast.unparse(n.args[0]) for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)
                 and isinstance(n.func, ast.Attribute) and n.func.attr == "command"]
         self.assertEqual(sorted(lenh), ["'PAUSE'", "name"])
+        self.assertNotIn("import socket", src)
+
+    def test_giu_lai_chi_gui_jog(self):
+        src = dict(py_files())["giu_lai.py"]
+        goi = [ast.unparse(n.args[0]) for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)
+               and isinstance(n.func, ast.Attribute) and n.func.attr in ("execute", "command")]
+        self.assertEqual(goi, ["'JOG'", "'JOG'"])
         self.assertNotIn("import socket", src)
 
     def test_lo_trinh_chi_tu_gui_goto_qua_vong_canh(self):

@@ -178,6 +178,7 @@ static const CmdSpec CMDS[] = {
     {"GOTO",    "ii",   A(2)},              // x_mm, y_mm (ban 5.13)
     {"TURN",    "iw",   (uint16_t)(A(1) | A(2))},   // goc tuong doi mrad, + = nguoc chieu kim dong ho (1.5.0) [, TAY (1.8.4-xoay)]
     {"EXIT",    "",     A(0)},              // tien thang ra khoi vung sat bien (ban 1.8.3-bien)
+    {"JOG",     "wi",   A(2)},              // F | B | L | R | 0 (tha), ma lan giu (ban 1.8.6-giu)
     {"CAL",     "w",    A(1)},
     {"TLM",     "wi",   A(2)},
     {"GET",     "w",    A(1)},

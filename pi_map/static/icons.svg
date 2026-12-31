@@ -52,6 +52,8 @@
   <symbol id="i-stop-locked" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0"/><path d="M9 9h6v6H9z"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="i-xoay-trai" viewBox="0 0 24 24"><path d="M5 9h9a5 5 0 0 1 0 10H8M9 5L5 9l4 4"/></symbol>
+  <symbol id="i-xoay-phai" viewBox="0 0 24 24"><path d="M19 9h-9a5 5 0 0 0 0 10h6M15 5l4 4-4 4"/></symbol>
   <symbol id="i-chuyen" viewBox="0 0 24 24"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M4 12h16"/></symbol>
   <symbol id="i-stop-open" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0"/></symbol>

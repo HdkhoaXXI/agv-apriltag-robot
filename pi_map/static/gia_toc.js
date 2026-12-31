@@ -11,9 +11,9 @@ function gtRender() {
         for (const id of ["o", "dat", "md"]) $(`ctl-${ten}-${id}`).disabled = !!why;
         ctlChu(`ctl-${ten}`, so === null ? "chưa rõ" : String(so));
         if (!g.sua && document.activeElement !== o) o.value = so === null ? "" : String(so);
-        ctlChu(`ctl-${ten}-note`, why ? "Khoá: " + why : g.tin || `${c.min}…${c.max}, số nguyên`);
+        ctlChu(`ctl-${ten}-note`, why ? "Khoá: " + why : g.tin || `${c.min}…${c.max}`);
         const khac = so !== null && so !== c.md;
-        ctlChu(`ctl-${ten}-nhac`, khac ? `Khác mặc định ${c.md}, xe lưu cả khi tắt nguồn` : c ? `${so === null ? "Mặc định" : "Đúng mặc định"} ${c.md}, xe lưu cả khi tắt nguồn` : "—");
+        ctlChu(`ctl-${ten}-nhac`, khac ? `Khác mặc định ${c.md}` : c ? `Mặc định ${c.md}, lưu cả khi tắt nguồn` : "—");
         $(`ctl-${ten}-nhac`).classList.toggle("canh-chu", khac);
     }
 }

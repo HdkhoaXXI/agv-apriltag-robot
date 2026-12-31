@@ -87,6 +87,8 @@ cd ~/codes_AGV/pi_map && python3 -m unittest discover -s tests -q
 | `test_lap_duong.py` | né chướng ngại: so wavefront với `pathfinder.h` (g++), ô / cạnh chặn, điểm rẽ, bộ điều phối, `GO` lệch đoạn |
 | `test_lotrinh_ve.py` | đường dự kiến khớp bộ lập đường, mô phỏng (hằng số khớp firmware), đường xe đã đi |
 | `test_ctl_js.py` | `static/ctl.js`: STOP hai trạng thái, danh sách điểm, "Đi ngay" phải xác nhận, "Chạy lộ trình" gửi ngay, lớp "Vị trí", máy chỉ xem bị khoá nút |
+| `test_ghim.py` | cụm ghim đầu thẻ Điều khiển: thấy và bấm được khi cuộn, không che ô đang chọn, PAUSE / STOP; mở POSE; chế độ quét; màn thấp 600 px |
+| `test_chu_thich.py` | 12 nút "?": dưới 45 từ, mỗi lúc mở một cái, không tràn |
 | `test_muot.py` | hình xe mượt: mẫu `$ODO` theo từng tab, sự kiện `mau` (gửi ngay, không mất / trùng khi nhiều tab và nối lại), phát trễ + nội suy (±180°, nhiều vòng, đặt pose, ESP khởi động lại, mất gói), lớp lưu sẵn giống hệt vẽ thẳng. `do_muot.py` = công cụ đo độ trễ hình, khung/giây và CPU, không phải test |
 | `test_live_api.py` | nguồn giả lập đủ loại khung + các API `/api/live*` + sim không im lặng quá 1 s |
 | `test_viewmath.py` | khung nhìn: zoom quanh con trỏ, zoom 40 lần không trôi, giới hạn zoom, H, ⌖, kéo, chặn mất bản đồ, băng liên kết theo tuổi khung (chạy JS thật nếu có V8, không thì bản chép Python) |
@@ -799,6 +801,115 @@ API: `POST /api/quet/che_do {bat: true|false}` → trạng thái mới; `GET /ap
 - API (chỉ 127.0.0.1 / Tailscale): `GET /api/quet`, `POST /api/quet/{xem_truoc,xac_nhan,bat_dau,tiep,tagok,phan_tich}`, `GET /api/quet/csv`.
 - Bản đồ chưa có đa giác tường hợp lệ, hoặc chưa nạp được hiệu chuẩn camera: không tính được độ phủ (mục báo rõ, không sinh được đề xuất).
 
+## Giải thích đầy đủ (chuyển từ các nút "?" của trang, 30/12/2026)
+
+Trên trang chỉ còn chú thích ngắn. Chi tiết kỹ thuật cũ giữ ở đây; phần SCAN / TAGOK xem thêm mục "SCAN / TAGOK" ở trên.
+
+### Công cụ vẽ
+
+- Độ dày nét theo mm THẬT trên sàn (hình vẽ là vật thật trong phòng).
+- **Di chuyển bản đồ: giữ CHUỘT PHẢI** (hoặc chuột giữa) rồi kéo – làm được ở mọi lúc, kể cả khi đang bật công cụ vẽ. Lăn chuột = zoom quanh con trỏ.
+  Trên điện thoại: 1 ngón kéo chỗ trống = di chuyển, 2 ngón = zoom.
+- **Chuột mặc định** (không công cụ nào bật): bấm vào hình = chọn, kéo hình = di chuyển hình. Kéo **chuột trái** ở chỗ trống **không làm gì**. Ngăn
+  menu đang mở: bấm / chạm vào bản đồ là **đóng ngăn** (trừ khi đang vẽ, chọn ô, thêm mốc, chỉnh sửa). `Ctrl`+`Z` hoàn tác, `Delete` xoá hình đang
+  chọn.
+- **Đa giác**: bấm từng điểm. Đoạn mới **cắt** một đoạn cũ của chính nó, hoặc bấm gần điểm đầu (≤ 10 px) → **tự khép** thành đa giác kín có tô nền.
+  `Enter` hoặc nhấp đúp = kết thúc thành đường gấp khúc **hở**.
+
+### Vật cản
+
+- Lộ trình / "Đi ngay" trên web **né** các hình này, **cả hình đang ẩn**. Lệnh gõ terminal vẫn đi thẳng, không né. Lưu trên Pi theo bản đồ.
+- Ô tự động: khi xe dừng vì ToF hoặc chạm cản, thêm một ô 250 mm vào bản đồ đang dùng (ToF: ô có vật, kể cả trên mốc; cản trái / phải: ô bên trái /
+  phải của ô đó). Lộ trình đang chạy không tự lập lại; ô có hiệu lực từ lệnh chạy kế tiếp.
+
+### Tin cậy & đề xuất (cách xếp loại tag)
+
+- Mỗi khung ảnh thấy ≥ 2 tag đã biết thì tính pose xe từ **từng tag riêng**. Tag “đạt” khi pose của nó lệch trung vị các tag còn lại trong ngưỡng (mặc
+  định 50 mm / 3°), lặp ≥ 5 lần ở ≥ 2 vị trí xe. Lệch vượt ngưỡng một cách **nhất quán** (hướng lệch ổn định) → “nghi dời”: tag đó bị loại khỏi định
+  vị và khỏi lệnh POSE gửi xe. Chưa đủ dữ liệu → “chưa rõ”. Odometry **không** được dùng để kết luận (chỉ hiện ra để đối chiếu). Ngưỡng nằm ở mục
+  `tin_tag:` của `apriltag.yaml`.
+- Tag mới / tag nghi dời chỉ được ước lượng vị trí khi pose xe lúc đó được ≥ 1 tag “đạt” trong cùng khung xác nhận, tích luỹ ≥ 5 quan sát và MAD x/y ≤
+  30 mm.
+- Cột **σ̂ WLS** là ước lượng bình phương tối thiểu có trọng số **cộng dồn qua nhiều lần quét** (kho `data/tag_wls.json`, gồm cả số đo thước). Qua
+  cổng σ̂ ≤ 10 mm và n ≥ 5 thì số của nó thay số của riêng lần quét này. Trang web **chỉ đọc** kho; việc cộng thêm một lần quét làm trong terminal:
+  `python3 pi_nav/tools/khao_sat_tag.py wls <csv>`. Một “quan sát” = một **chỗ đứng** của xe, không phải một khung ảnh.
+
+### Thẻ Điều khiển
+
+- Web chỉ gửi GOTO, GO, PAUSE, STOP (nút Xoay, lộ trình có góc xoay hoặc quét tag: thêm TURN; nút SCAN / TAGOK: SCAN START / SCAN STOP; ô POSE và Tốc
+  độ: dòng chữ pose, v), chỉ khi bấm nút, chỉ từ 127.0.0.1 hoặc Tailscale (100.x). Đang canh nhịp sống: mất > 3 s khi RUN thì tự PAUSE.
+- **Quyền điều khiển**: một thời điểm chỉ một tab được ra lệnh / sửa (thanh trên cùng). Máy khác chỉ xem; PAUSE và STOP dưới bản đồ thì máy nào cũng
+  bấm được. Đóng tab là nhả quyền sau 3 s.
+- **Mở khoá / Khoá lại** là khoá lệnh của web. Đỏ "Mở khoá": web đã khoá, bấm chỉ mở khoá. Xanh "Khoá lại": xe được nhận lệnh, bấm để gửi STOP và
+  khoá. Lệnh gõ terminal vẫn tới xe. STOP trên web không phải dừng khẩn cấp.
+- **PAUSE** (cặp nút cố định dưới bản đồ, luôn hiện): tạm dừng xe tại chỗ; lộ trình giữ nguyên, "Chạy mốc hiện tại" để đi tiếp. Đã STOP / huỷ: POSE
+  rồi bấm nút đó.
+- **POSE**: xanh = xe đang có pose, trắng = cần đặt pose, mờ = không đặt được (lý do ngay dưới nút). Bấm POSE rồi chọn "Từ map" (chạm một ô) hoặc "Từ
+  cam" (pose camera; chữ vàng = tham khảo, có thể lệch nhiều). Đủ x, y, θ thì nút thành cam kèm "?": sửa số nếu cần, bấm lại chính nút đó để gửi. Bấm
+  POSE lần nữa hoặc Esc để huỷ. Pose camera quá 10 s hoặc xe đã di chuyển thì phải lấy lại.
+- **Quét tag khi dừng**: tới mốc / điểm rẽ mà chưa có POSE, xe xoay tại chỗ về từng tag trong phạm vi quét (gần trước) rồi chờ POSE; không quay về
+  hướng cũ. Sát tường thì bỏ tag đó. "Chờ ở mốc" = 0 thì không quét.
+- **Tự né** (mặc định tắt, lưu theo bản đồ): PAUSE vì ToF giữa lượt thì chờ số giây ở "Chờ (s)", rồi web TỰ gửi GO nếu ToF hết thấy vật, hoặc TỰ gửi
+  GOTO đi đường vòng nếu còn. Mốc trùng ô ToF thì bỏ qua, đi tới mốc kế (tam giác cam trong danh sách; "Gỡ chặn" xoá ô ToF đó). Không có đường thì giữ
+  PAUSE. PAUSE, STOP, bỏ tick hoặc đổi người điều khiển là huỷ đếm ngược.
+- **Nón xem trước**: điền hoặc sửa x, y, θ thì bản đồ vẽ nón camera và khung xe mờ (xanh lơ, nét đứt) tại pose đó, kèm số tag camera thấy được (cần
+  bật "Tag dự đoán"). Tắt cùng lúc với ô vừa chọn. Chưa gửi gì tới xe.
+- **Ô vừa chọn** (POSE "Từ map", MỐC, "Đi ngay", lộ trình dò tag) sáng hồng tím kèm toạ độ ô, tới khi chọn ô khác, gửi lệnh, huỷ, sang thẻ khác hoặc
+  đổi bản đồ.
+- **CAUTION (sát vật cản)**: xe đang ở 8 ô quanh một ô vật cản tự động. Ô tự động chỉ chặn đúng ô của nó nên đường được đi sát bên, có thể quẹt hông.
+  Chỉ là nhãn báo: tốc độ giữ nguyên.
+- **Tốc độ**: gửi `v` như Agvterm; xe giữ tới khi khởi động lại (mặc định 140). Chỉ đổi được khi không có lượt chạy. Lệnh gõ ở terminal không bị chặn;
+  đổi giữa lượt thì web báo ở thẻ Sự kiện.
+- **Xoay tại chỗ** (thử nghiệm): quay theo góc trong ô, tính từ hướng xe đang đứng, không liên quan mốc và không lưu vào lộ trình. Có hỏi lại. Cần
+  cách mọi biên, hình cấm và vật cản trên bản đồ ≥ 200 mm; firmware cũ hơn 1.8.4-xoay thì cách biên ≥ 350 mm. ToF không dừng xe khi quay.
+- **SCAN / TAGOK** (firmware quét): khảo sát lại vị trí tag khi xe tự đi qua các điểm dừng. Web KHÔNG build, KHÔNG nạp: chỉ ghi `config_scan.h` và
+  hiện lệnh để bạn chạy. Quy trình: bấm SCAN, soát bản đồ và điểm dò trong mục "Lộ trình dò tag", tick xác nhận, gõ lại tên phòng; chạy các lệnh build
+  / nạp trong terminal; đặt xe đúng điểm xuất phát và pose; "Xác nhận SCAN" chỉ bật khi xe báo đúng mã khung và mã quét. Đang SCAN mọi thao tác khác
+  bị khoá (409 "Đang SCAN"), chỉ còn PAUSE, GO, STOP, TAGOK. TAGOK dừng quét, phân tích ảnh, in bảng và khối yaml (không ghi apriltag.yaml), rồi hiện
+  lệnh nạp lại firmware sa bàn. Firmware quét còn trên xe thì lộ trình thường bị chặn. Nút SCAN chỉ mở mục **"Lộ trình dò tag"** bên dưới (soát bản
+  đồ, sửa điểm dò, xác nhận – xem mục "?" của nó). Dừng khẩn cấp vẫn là công tắc pin.
+- **CHẾ ĐỘ QUÉT** (2.4.2): bấm SCAN là vào chế độ quét – **chỉ** mục "Lộ trình dò tag" hoạt động; mọi mục khác của thẻ Điều khiển (POSE, Chọn ô, Lấy
+  từ camera, Chờ ở mốc, PAUSE, MỐC, LOOP TOUR, Quét tag khi dừng, Lộ trình…) và các thẻ Bản đồ / Vật cản / Tag / Hiển thị / Mô phỏng bị làm mờ và
+  khoá, kèm dòng "Đang ở chế độ quét – bấm TAGOK hoặc Thoát quét". **Ngoại lệ an toàn: nút STOP luôn bấm được**, PAUSE mở lại khi đang SCAN; thẻ Sự
+  kiện chỉ xem vẫn mở. Trạng thái do MÁY CHỦ giữ nên tải lại trang hay mở nhiều tab vẫn đúng, và API trả 409 kèm lý do bằng chữ cho mọi lệnh thuộc mục
+  đang khoá. Ra khỏi chế độ: **TAGOK**, hoặc nút **"Thoát quét"** (hỏi lại; chỉ hiện khi chưa nạp firmware quét).
+
+### Lộ trình
+
+- **MỐC**: bật rồi bấm ô trên bản đồ để thêm mốc vào lộ trình (chưa gửi gì tới xe); bấm lại để thôi. Lộ trình lưu trên Pi.
+- **LOOP TOUR**: "Chạy lộ trình" chạy lặp theo số vòng (từ 2) hoặc liên tục; mốc cuối phải trùng mốc đầu. STOP / Huỷ lộ trình để dừng hẳn, PAUSE để
+  tạm dừng; mất liên lạc với trang thì xe PAUSE; pin yếu thì xong vòng đang chạy rồi dừng.
+- Xe đang chạy, hoặc lộ trình đang chạy dở (kể cả lúc PAUSE): danh sách mốc bị khoá – "Xoá hết", "Xoá", MỐC, nút "Xoay" và ô góc, "Chạy từ mốc đầu",
+  "Đi ngay" và POSE đều mờ. PAUSE, STOP và "Huỷ lộ trình" vẫn dùng được; đang PAUSE thì POSE và "Chạy mốc hiện tại" cũng còn dùng được để đi tiếp.
+- **Nút "Xoay"**: xe quay tại chỗ ngay theo góc trong ô bên cạnh, tính từ hướng hiện tại, không cần đứng ở mốc đó. Có hỏi lại trước khi quay. PAUSE /
+  STOP dừng được khi đang quay.
+- **Ô góc** (độ, + = ngược chiều kim đồng hồ, −180…180): khi "Chạy lộ trình", tới mốc rồi quay thêm góc này; 0 = không quay. Không áp dụng cho "Đi
+  ngay".
+
+### Lộ trình dò tag
+
+- Lộ trình để xe tự đi khảo sát lại vị trí tag bằng firmware quét. Mở mục này là bản đồ chính vẽ thêm: điểm dừng đánh số, đường đi, mũi tên hướng, và
+  quạt tầm nhìn camera của điểm / hướng đang chọn.
+- **Chế độ dò KHÔNG dùng bảng tag** (lúc này bảng tag chưa tin được). Thước đo là **độ phủ tường**: mỗi đoạn tường cần lọt quạt camera ở ít nhất 2
+  điểm dừng. Tường vẽ xanh = ≥ 2 điểm, vàng = 1, đỏ = chưa điểm nào.
+- **Đề xuất mặc định (2.4.1) = 4 góc hình vuông quanh ô xe**: điểm 0 là ô xe, rồi 4 ô chéo kề nó theo thứ tự đi vòng (+k;+k) → (−k;+k) → (−k;−k) →
+  (+k;−k), rồi về ô xe. Mỗi góc quét đúng một **cung 90° ra ngoài** (0…90°, 90…180°, 180…270°, 270…360°), các hướng chia đều trong cung theo tầm nhìn
+  ngang của camera nên chồng lấn nhẹ; bốn cung ghép lại cho dòng **"Tổng góc quét: 360°"**. Sửa tay mà hở thì mục báo "Thiếu cung …". Ô **"Cạnh nửa
+  vuông (ô)"** (1–3) đổi độ rộng hình vuông. Góc nào phạm luật firmware (lề tường, khoảng quay, ô chặn) thì chỉ được **báo** – web không tự dời điểm.
+- Mỗi điểm (#0, #1…) = ô i;j nơi xe dừng; sửa ô i, ô j để dời điểm, hoặc "Chọn ô trên bản đồ".
+- Mỗi chip = 1 hướng quay tại điểm đó (độ: 0 = +x, 90 = +y, −90 = −y, 180 = −x; xem la bàn); số trên chip = số đoạn tường quét được.
+- Thêm hướng: gõ góc vào ô "góc (°)" rồi bấm + (tối đa 4 hướng / điểm, không trùng); bỏ hướng: bấm × trên chip.
+- Nút lên / xuống đổi thứ tự đi; Xoá bỏ cả điểm (4–8 điểm). Điểm cuối tự quay về điểm đầu.
+- "Về đề xuất" sinh lại mẫu 4 góc theo ô "Cạnh nửa vuông" (bỏ mọi sửa tay).
+- Hàng sai tô đỏ kèm lý do của firmware; có điểm sai thì không xác nhận được. "Xác nhận & tạo lệnh nạp" chỉ ghi `config_scan.h` rồi hiện lệnh build /
+  nạp – web KHÔNG build, KHÔNG nạp, KHÔNG gửi gì tới xe.
+
+### Mô phỏng
+
+- Xe ảo chạy theo lộ trình, Xoay, số vòng của thẻ Điều khiển. **Không gửi gì tới xe.** Mô phỏng, thời gian chỉ ước lượng (v 140 mm/s, quay tại chỗ tối
+  đa 1,5 rad/s).
+- **Chạy**: chạy liên tục tới hết lộ trình (theo số vòng). **Bước**: nhảy ngay tới bước kế tiếp trong danh sách (không chờ thời gian). **Dừng**: dừng
+  tại vị trí hiện tại.
 ## Khoá trang theo cờ Agvrun
 
 | Trạng thái | Hiển thị |
@@ -887,6 +998,15 @@ Không có `py_mini_racer`: `test_js_dom.py` **skip hết** (phần JS coi như 
   quyền, 409 khi còn lượt chạy). Chỉ xoá ô `tu_dong` = "ToF" chưa khoá đang chặn mốc đó.
 - Mốc sau đó mà không còn đường thì lộ trình huỷ lúc tới lượt mốc ấy (luật 1.6.0). CSV: `NE_CHAY_TIEP`, `NE_DUOC`, `NE_BO_MOC`,
   `NE_HET_DUONG`, `TONG_NE`, `TOC_DO`.
+
+### Nhấn giữ để lái tay (thử nghiệm, cần firmware 1.8.6-giu)
+
+- 4 nút dưới thẻ "Xoay tại chỗ": giữ thì chạy, thả thì dừng. Cần quyền điều khiển, web đã mở khoá, xe `IDLE` / `DONE`, không có lượt chạy. Lần đầu sau mỗi lần mở khoá (hoặc nhận quyền) thì hỏi lại.
+- `static/giu.js` gửi `/api/ctl/giu` mỗi 100 ms (`lan` = mã lần giữ, `n` = số thứ tự, tối đa 3 nhịp đang bay), `/api/ctl/giu_tha` khi thả, mất tiêu điểm, đổi thẻ, ẩn tab, mất quyền, khoá web.
+- `giu_lai.py` đổi mỗi nhịp mới nhất thành một `$JOG`. Quá 300 ms không có nhịp, STOP / PAUSE từ bất kỳ máy nào, đổi quyền: kết thúc lần giữ. Mọi luật an toàn nằm ở ESP.
+- Phía sau không có cảm biến, chỉ có cản. Đang ép một cản thì không biết cản kia cùng bên có chạm không. Vật cản vẽ trên bản đồ không chặn lái tay.
+- Sự kiện `BUMP` / `TOF` khi lái tay vẫn tự thêm ô vật cản như mọi lần dừng khác.
+- Đo độ trễ bằng mô phỏng: `python3 tests/do_giu.py`.
 
 ### Ô "Tốc độ" (2.8.0)
 

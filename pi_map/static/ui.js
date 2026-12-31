@@ -87,6 +87,8 @@ function setPanel(name, nho) {
     if (typeof tagPanel === "function") tagPanel(uiPanel === "tag");
     if (typeof xeVePanel === "function") xeVePanel(uiPanel === "show");   // rời thẻ Hiển thị: thôi vẽ hình xe
     if (uiPanel !== "map" && typeof tkBoNhap === "function") tkBoNhap();   // đổi thẻ: bỏ nháp tường
+    if (uiPanel !== "ctl" && typeof giuTha === "function") giuTha("đổi thẻ");
+    if (typeof ghimDo === "function") ghimDo();      // cụm ghim của thẻ Điều khiển hiện / ẩn
     if (typeof draw === "function") draw();      // xe ảo + đoạn "xe → mốc đầu" phụ thuộc thẻ đang mở
 }
 

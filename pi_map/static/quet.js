@@ -48,7 +48,7 @@ function qCheDo() { return !!(qTT && qTT.che_do_quet) || qDangQuet(); }
 // --------------------------------------------------------------------------------- khoá giao diện (MỘT chỗ duy nhất)
 // Chế độ quét: chỉ mục "Lộ trình dò tag" (+ khối Đang SCAN) hoạt động; thẻ Sự kiện chỉ xem vẫn mở; nút STOP
 // (dừng khẩn) LUÔN bấm được. Ngoài chế độ quét: ngược lại, mục "Lộ trình dò tag" mờ.
-const QUET_NHOM_MO = ["ctl-nhom-dau", "quet-nhom", "quet-lo-nhom"];
+const QUET_NHOM_MO = ["ctl-nhom-bao", "ctl-nhom-dau", "quet-nhom", "quet-lo-nhom"];
 
 // máy đang xem (không giữ quyền điều khiển): các thẻ sửa vẫn khoá khi ra khỏi chế độ quét
 function qXemThoi(p) {
@@ -68,6 +68,8 @@ function qKhoaUi(on) {
     });
     const cot = ctl.querySelector(".ctl-cot");                 // POSE / Chờ ở mốc / Quét tag / Tốc độ… (MỐC, LOOP TOUR nằm trong khối "Lộ trình" ở trên)
     if (cot) cot.inert = on;
+    const pose = qEl("ctl-pose-khoi");                         // POSE nằm trong cụm ghim đầu thẻ
+    if (pose) pose.inert = on;
     if (on && typeof vttMo !== "undefined" && vttMo) vttDong();
     const hep = qEl("noi-pause");                              // PAUSE duy nhất của trang: khoá như máy chủ
     if (hep) hep.inert = on && !qDangQuet();                   // (chế độ quét: 409; đang SCAN: cho PAUSE)

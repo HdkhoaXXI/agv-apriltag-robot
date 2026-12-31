@@ -29,7 +29,9 @@
 // Ban 1.8.5-quay (29/12/2026, THU NGHIEM, nguoi dung duyet): $TURN,...,TAY nhan toi +-100 vong, han gio rieng theo goc va toc do quay
 // (turn_core.h turnTayHanMs), bao Pi bang $EVT,TURN_HAN,<ms>. Toc do quay rieng cua TAY: lenh `wtay` (chi RAM), $EVT,TAY_W.
 // $TURN khong co TAY, lap duong, quet tag: van +-180 do, W_MAX_RAD_S va han cu.
-#define FW_VERSION "1.8.5-quay"
+// Ban 1.8.6-giu (30/12/2026, THU NGHIEM, nguoi dung duyet): lenh $JOG - nhan giu nut tren web de lai tay (jog_core.h, test_jog).
+// Khong co ai gui $JOG thi hanh vi y het 1.8.5-quay.
+#define FW_VERSION "1.8.6-giu"
 
 // ---------- FIRMWARE QUET TAG (ban 1.9.0, env new_scan, -DSCAN_FW=1; new_release KHONG co co nay) ----------
 // Xe tu di qua cac diem + huong dung cua include/config_scan.h (AGV Map sinh, khong vao git) de camera Pi do lai tag.
@@ -512,6 +514,16 @@ constexpr int EXIT_STEP_MM = 10;               // buoc thu khi kiem duong thang
 constexpr int EXIT_LOSS_MM = 10;               // luc dau da < MAP_MARGIN_MM: khong duoc giam qua muc nay
 constexpr int EXIT_EXTRA_MM = 20;              // da ra roi: di them toi da
 constexpr float EXIT_YAW_MAX_RAD = 0.174533f;  // lech huong > 10 do -> dung
+// Lenh JOG (ban 1.8.6-giu, thu nghiem): nhan giu de lai tay.
+constexpr uint32_t JOG_HB_MS = 300;           // khong co nhip moi -> ngat dong co
+constexpr uint32_t JOG_MAX_MS = 15000;        // mot lan giu toi da
+constexpr float JOG_SLOW_MM_S = 60.0f;        // chua co vi tri, hoac dang thoat can
+constexpr float JOG_SLOW_DPS = 30.0f;         // chua co vi tri
+constexpr float JOG_ESC_MM = 100.0f;          // thoat can: toi da moi lan giu
+constexpr float JOG_STEP_MM = 10.0f;          // buoc do duong phia truoc
+constexpr float JOG_LOOK_MM = 60.0f;          // nhin xa hon quang phanh bay nhieu
+constexpr float JOG_PAD_MM = 15.0f;           // dung som: phan xe con troi sau khi ngat o MOVE_V_MIN_MM_S
+static_assert(JOG_HB_MS < CMD_WATCHDOG_MS && JOG_SLOW_MM_S >= MOVE_V_MIN_MM_S && JOG_LOOK_MM > JOG_PAD_MM + JOG_STEP_MM, "JOG_*");
 static_assert(EXIT_V_MM_S >= MOVE_V_MIN_MM_S && EXIT_V_MM_S <= V_XE_MAX_MM_S, "EXIT_V_MM_S ngoai dai toc do");
 constexpr uint32_t NAV_CSV_MS = 100;           // $CSV,NAV khi dang RUN (env thu)
 

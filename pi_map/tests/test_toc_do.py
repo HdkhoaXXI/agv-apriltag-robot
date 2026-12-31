@@ -356,7 +356,7 @@ class TestGiaoDien(cj.CtlBase):
         self.assertEqual(self.body(), [])
         self.c.eval('__reply = { ok: true, mm_s: 300, tran: 300, tran_luu: true }; ctlSetLock(true); ctlVGui(300); __click("ctl-yes")')      # web khoá vẫn đặt được
         self.assertEqual(self.body(), [{"mm_s": 300, "nang_tran": True}])
-        self.assertEqual((self.el("ctl-v-note"), self.el("ctl-v-tran")), ("Đã đặt 300 mm/s", "Trần xe đang 300, trên 200: phanh dài hơn"))
+        self.assertEqual((self.el("ctl-v-note"), self.el("ctl-v-tran")), ("Đã đặt 300 mm/s", "Trần 300, phanh dài hơn"))
         self.c.eval('ctlVGui(290)')                       # trần đã 300: không hỏi nữa
         self.assertEqual(len(self.body()), 2)
         self.live(dec="150")
@@ -368,24 +368,24 @@ class TestGiaoDien(cj.CtlBase):
 
     def test_ve_200_va_loi(self):
         self.live(tran=300, v="300")
-        self.assertIn("Trần xe đang 300", self.el("ctl-v-tran"))
+        self.assertIn("Trần 300", self.el("ctl-v-tran"))
         self.c.eval('__reply = { ok: false, ma_loi: "TIMEOUT", info: "xe chưa đổi trần" }; __click("ctl-v-200")')
         self.assertEqual(self.body(), [{"ve_200": True}])
         self.assertEqual(self.el("ctl-v-note"), "Lỗi: xe chưa đổi trần")
         self.c.eval('__reply = { ok: true, mm_s: 200, tran: 200, tran_luu: true }; __click("ctl-v-200")')
-        self.assertEqual((self.el("ctl-v-tran"), self.el("ctl-v")), ("Trần xe 200 mm/s, đặt cao hơn thì hỏi lại", "200"))
+        self.assertEqual((self.el("ctl-v-tran"), self.el("ctl-v")), ("Trần 200, cao hơn thì hỏi lại", "200"))
 
     def test_acc_dec(self):
         self.live()
-        self.assertEqual([self.el(i) for i in ("ctl-acc", "ctl-acc-nhac", "ctl-dec", "ctl-dec-nhac")], ["chưa rõ", "Mặc định 300, xe lưu cả khi tắt nguồn", "300",
-                          "Đúng mặc định 300, xe lưu cả khi tắt nguồn"])
+        self.assertEqual([self.el(i) for i in ("ctl-acc", "ctl-acc-nhac", "ctl-dec", "ctl-dec-nhac")], ["chưa rõ", "Mặc định 300, lưu cả khi tắt nguồn", "300",
+                          "Mặc định 300, lưu cả khi tắt nguồn"])
         for sai in ("99", "601", "300.5", "NaN"):
             self.c.eval('gtGui("acc", %s)' % sai)
             self.assertIn("Lỗi", self.el("ctl-acc-note"), sai)
         self.assertEqual(self.body(), [])
         self.c.eval('__reply = { ok: true, so: 600, luu: true }; gtGui("acc", 600)')
         self.assertEqual((self.el("ctl-acc-note"), self.el("ctl-acc-nhac"), self.el("ctl-acc")),
-                         ("Đã đặt 600", "Khác mặc định 300, xe lưu cả khi tắt nguồn", "600"))
+                         ("Đã đặt 600", "Khác mặc định 300", "600"))
         self.c.eval('__reply = { ok: false, ma_loi: "TIMEOUT", info: "khong thay" }; gtGui("dec", 100)')
         self.assertEqual((self.el("ctl-dec-note"), self.el("ctl-dec")), ("Lỗi: khong thay", "300"))
         self.c.eval('__reply = { ok: true, so: 300, luu: false }; __click("ctl-dec-md")')

@@ -104,6 +104,7 @@ function ctlRunWhy() {
     if (ctlLocked) return "Khoá: bấm Mở khoá";
     if (!ctlList.length) return "Khoá: chưa có mốc nào";
     if (ctlChiMoPhong()) return "Khoá: " + ctlChiMoLy();
+    if (ctlInfo.giu && ctlInfo.giu.doi_pose) return "Khoá: cần POSE trước";
     const k = ctlList.findIndex(ctlNgoai);
     return k < 0 ? "" : `Khoá: mốc ${ctlNhan(k)} ngoài diện tích chạy`;
 }
@@ -367,7 +368,7 @@ function ctlPoseWhy() {
 function ctlCanPose() {
     if (ctlSta && ctlSta.loc === 0) return "ESP vừa khởi động lại";       // $STA loc = 0: ESP từ chối GOTO (NOLOC)
     if (ctlInfo && ctlInfo.can_pose)
-        return /^GYRO_/.test(ctlInfo.can_pose_vi || "") ? "gyro lỗi lúc quay, hướng có thể lệch" : /^STALL_/.test(ctlInfo.can_pose_vi || "") ? "kẹt bánh, odometry có thể lệch" : "xe dừng vì chạm cản hoặc mất định vị";
+        return /^GYRO_/.test(ctlInfo.can_pose_vi || "") ? "gyro lỗi, hướng có thể lệch" : /^STALL_/.test(ctlInfo.can_pose_vi || "") ? "kẹt bánh, odometry có thể lệch" : "xe chạm cản hoặc mất định vị";
     const t = ctlInfo && ctlInfo.tien_do;
     return t && !t.pose_ok && !(ctlRunning() && ctlPaused) ? "lộ trình đã dừng giữa chừng" : "";
 }
@@ -467,7 +468,8 @@ function ctlQuetRender() {
         ctlQuetRSua = false;
     }
     if (r && !ctlQuetRSua && o.value !== r.r_m.toFixed(1)) o.value = r.r_m.toFixed(1);
-    const t = why || ctlQuetMsg || "—";
+    ctlChuDoi("ctl-quet-r-dang", r ? r.r_m.toFixed(1) : "—");
+    const t = why || ctlQuetMsg || (r ? `${r.min}…${r.max} m, từ lần dừng kế` : "—");
     ctlChuDoi("ctl-quet-note", t);
     $("ctl-quet-note").title = t;
 }
@@ -508,12 +510,13 @@ function ctlNeWhy() {
 
 function ctlNeRender() {
     const why = ctlNeWhy(), c = ctlInfo && ctlInfo.tu_ne, o = $("ctl-ne-cho"), r = ctlRoute;
-    $("ctl-ne").disabled = o.disabled = !!why;
+    $("ctl-ne").disabled = o.disabled = $("ctl-ne-dat").disabled = $("ctl-ne-md").disabled = !!why;
+    ctlChuDoi("ctl-ne-dang", c ? c.cho_s.toFixed(1) : "—");
     $("ctl-ne").checked = !!(c && c.bat);
     if (c && document.activeElement !== o) o.value = c.cho_s.toFixed(1);
     const dem = r && r.chay && r.ne ? `Tự né sau ${r.ne.con_s.toFixed(1)} s` : "";
     const dung = r && r.chay && r.ne_ly ? `Không tự né: ${r.ne_ly}` : "";
-    const t = dem || dung || why || ctlNeMsg || "—";
+    const t = dem || dung || why || ctlNeMsg || `Chờ ${c.min}…${c.max} s rồi né`;
     ctlChuDoi("ctl-ne-note", t);
     $("ctl-ne-note").title = t;
 }
@@ -549,7 +552,7 @@ function ctlVRender() {
     if (v) { o.min = v.min; o.max = v.max; o.step = v.buoc; }
     if (!ctlVSua && document.activeElement !== o) o.value = v && v.mm_s ? String(Math.round(v.mm_s)) : "";
     ctlChu("ctl-v-note", why ? "Khoá: " + why : ctlVMsg || (v ? `${v.min}…${v.max}, bước ${v.buoc}` : "—"));
-    ctlChu("ctl-v-tran", !v ? "—" : cao ? `Trần xe đang ${v.tran}, trên ${v.tran_md}: phanh dài hơn` : `Trần xe ${v.tran} mm/s, đặt cao hơn thì hỏi lại`);
+    ctlChu("ctl-v-tran", !v ? "—" : why ? `Trần ${v.tran}` : cao ? `Trần ${v.tran}, phanh dài hơn` : `Trần ${v.tran}, cao hơn thì hỏi lại`);
     $("ctl-v-tran").classList.toggle("canh-chu", cao);
 }
 
@@ -618,11 +621,10 @@ function ctlChoWhy() {
 
 function ctlChoRender() {
     const why = ctlChoWhy(), c = ctlInfo && ctlInfo.cho_moc;
-    ctlChuDoi("ctl-cho-dang", !c ? "—"
-        : `· đang dùng ${c.t_max_ms === null ? "lỗi đọc" : c.t_max_ms} (${c.da_chinh ? "đã chỉnh trên web" : "mặc định"}) · ${c.min}…${c.max}`);
+    ctlChuDoi("ctl-cho-dang", !c ? "—" : c.t_max_ms === null ? "lỗi đọc" : String(c.t_max_ms));
     $("ctl-cho-dat").disabled = !!why || !c;
     $("ctl-cho-md").disabled = !!why || !c;
-    const t = why || ctlChoMsg || "—";
+    const t = why || ctlChoMsg || (c ? `${c.min}…${c.max}, ${c.da_chinh ? "đã chỉnh trên web" : "đúng mặc định"}; đổi thì từ lượt chạy sau` : "—");
     ctlChuDoi("ctl-cho-note", t);
     $("ctl-cho-note").title = t;
 }
@@ -663,7 +665,7 @@ function ctlRender() {
     ctlChuDoi("ctl-stop-text", ctlLocked ? "Mở khoá" : "Khoá lại");
     s.title = ctlLocked ? "Web đã khoá lệnh – bấm để cho chạy, không gửi gì tới xe" : "Gửi STOP tới xe và khoá lệnh của web";
     if (s.setAttribute) s.setAttribute("aria-label", s.title);
-    ctlChuDoi("ctl-lock", !ready ? "" : ctlLocked ? "Web khoá; terminal vẫn gửi được" : "Web mở; bấm để khoá");
+    ctlChuDoi("ctl-lock", !ready ? "Chưa điều khiển được" : ctlLocked ? "Web khoá; terminal vẫn gửi được" : "Web mở; bấm để khoá");
     const tiep = ctlTiepWhy();
     $("ctl-tiep").disabled = !!tiep;
     $("ctl-tiep").title = tiep || (ctlPaused ? ctlGoNote() : "Chạy từ mốc đang dở tới hết");
@@ -677,6 +679,7 @@ function ctlRender() {
     if (typeof gtRender === "function") gtRender();
     if (typeof tbRender === "function") tbRender();
     if (typeof xtRender === "function") xtRender();
+    if (typeof giuRender === "function") giuRender();
     const ban = ctlBanWhy();
     $("ctl-ban").hidden = !ban;
     $("ctl-moc-goi").hidden = !!ban;                              // hai câu dùng chung một dòng
@@ -1007,6 +1010,7 @@ function ctlLog(ten, j) {
 // Lệnh CHẠY bị máy chủ từ chối vì chưa xác nhận phòng: hỏi (phong.js), xác nhận thì gửi lại ĐÚNG lệnh đó một lần.
 // PAUSE / STOP đi thẳng và đóng luôn câu hỏi đang treo (= Huỷ).
 async function ctlPost(path, body, method) {
+    if ((path === "pause" || path === "stop") && typeof giuTha === "function") giuTha("");
     if ((path === "pause" || path === "stop" || path === "route_cancel") && typeof hoiHuy === "function")
         hoiHuy("xn");
     const j = await ctlGui(path, body, method);
@@ -1075,7 +1079,8 @@ function ctlPickSet(on) {
     const b = $("ctl-pick");
     b.classList.toggle("active", ctlPicking);
     if (b.setAttribute) b.setAttribute("aria-pressed", ctlPicking ? "true" : "false");
-    $("ctl-msg").textContent = ctlPicking ? "Bấm ô sáng để thêm mốc" : "";
+    $("ctl-msg").textContent = "";
+    $("ctl-moc-nhac").hidden = !ctlPicking;
     ctlDraw();
 }
 
@@ -1363,7 +1368,11 @@ $("ctl-quet-r").addEventListener("blur", ctlQuetRHenBo);
 $("ctl-quet-r").addEventListener("wheel", ctlQuetRCuon, { passive: false });
 $("ctl-quet-r").addEventListener("beforeinput", ctlQuetRPhay);
 $("ctl-ne").addEventListener("change", () => ctlNeGui({ bat: $("ctl-ne").checked }));
-$("ctl-ne-cho").addEventListener("change", () => ctlNeGui({ cho_s: vttSo("ctl-ne-cho") }));
+let ctlNeVua = false;                            // rời ô số đã gửi rồi: bấm "Đặt" ngay sau đó không gửi lần hai
+$("ctl-ne-cho").addEventListener("input", () => { ctlNeVua = false; });
+$("ctl-ne-cho").addEventListener("change", () => { ctlNeVua = true; ctlNeGui({ cho_s: vttSo("ctl-ne-cho") }); });
+$("ctl-ne-dat").addEventListener("click", () => { if (!ctlNeVua) ctlNeGui({ cho_s: vttSo("ctl-ne-cho") }); ctlNeVua = false; });
+$("ctl-ne-md").addEventListener("click", () => { ctlNeVua = false; if (ctlInfo && ctlInfo.tu_ne) ctlNeGui({ cho_s: ctlInfo.tu_ne.md }); });
 $("ctl-v-200").addEventListener("click", () => ctlVPost({ ve_200: true }, 200));
 $("ctl-v-dat").addEventListener("click", () => ctlVGui(vttSo("ctl-v-o")));
 $("ctl-v-o").addEventListener("input", () => { ctlVSua = true; ctlVMsg = ""; ctlVRender(); });

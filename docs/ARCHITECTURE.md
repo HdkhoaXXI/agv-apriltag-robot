@@ -115,6 +115,8 @@ stateDiagram-v2
   IDLE --> RUN: $TURN (1.5.0)
   DONE --> RUN: $TURN (1.5.0)
   IDLE --> RUN: $EXIT (1.8.3-bien, thử nghiệm; cả từ DONE, PAUSE)
+  IDLE --> RUN: $JOG (1.8.6-giu, thử nghiệm; cả từ DONE)
+  RUN --> IDLE: $JOG kết thúc vì bất kỳ lý do gì
   RUN --> IDLE: STOP
   PAUSE --> IDLE: STOP
 ```
@@ -129,6 +131,7 @@ An toàn khi RUN (mỗi tick 20 ms, `nav.cpp`):
 | Không có khung hợp lệ > `CMD_WATCHDOG_MS` 500 ms | `PAUSE LINK` (link trở lại vẫn phải `GO`) |
 | Tâm xe cách biên / vật cản < 0,2 m | `PAUSE BOUNDS` |
 | Đang `$EXIT` (1.8.3-bien): luật `exit_core.h` thay cho dòng trên | `PAUSE EXIT_LAW` / `EXIT_DIST` (> 300 mm) / `EXIT_YAW` (> 10°); `GO` sau đó bị từ chối |
+| Đang `$JOG` (1.8.6-giu): luật `jog_core.h` thay cho hai dòng trên. Mất nhịp > 300 ms, ToF, cản, pin, kẹt bánh, gyro (khi xoay), tới biên → ngắt động cơ; thả nút, quá 15 s → giảm tốc theo `dec` | về `IDLE`, `$EVT,JOG,<lý do>`; lý do an toàn kèm `$EVT,PAUSE` như cũ. Không `GO` tiếp được |
 | Cần quay tại chỗ khi cách biên / vật cản < 0,35 m | `PAUSE TURN` |
 | \|%\| ≥ 10 mà rpm < 0,5 trong 1 s | `PAUSE STALL_L` / `STALL_R` |
 | 1 pha > 30 s hoặc cả lệnh > 180 s | `PAUSE TIMEOUT` |
@@ -248,13 +251,14 @@ Lệnh Pi → ESP **đã hiện thực**:
 | `GOTO` | `x_mm,y_mm` | `ACK,GOTO,i,j,len` / `NAK RANGE\|STATE\|NOPATH\|FULL` | lập đường + chạy ngay |
 | `TURN` | `mrad[,TAY]` | `ACK,TURN` / `NAK RANGE\|STATE\|NOLOC\|BUMP\|BATT\|WALL` (≤ 1.5.0 còn `TOF`) | 1.5.0: quay tại chỗ góc tương đối (+ = ngược kim đồng hồ), chỉ từ `IDLE` / `DONE`; PLAN 3.3, 3.9. `TAY` (1.8.4-xoay, thử nghiệm): `WALL` xét ở 200 mm thay cho 350. 1.8.5-quay: `TAY` nhận ±628319 mrad, tốc độ quay riêng (`wtay`), hạn giờ riêng; không `TAY` vẫn ±3142 |
 | `EXIT` | – | `ACK,EXIT,<mm dự kiến>` / `NAK STATE\|NOLOC\|BUMP\|BATT\|ROOM\|CLEAR\|NARROW\|WALL` | 1.8.3-bien, THỬ NGHIỆM: tiến thẳng ra khỏi vùng sát biên ≤ 300 mm; từ `IDLE` / `DONE` / `PAUSE`; lõi `exit_core.h`, test `test_exit` |
+| `JOG` | `<F\|B\|L\|R\|0>,mã_giữ` (1…65535; `0` = thả) | `ACK,JOG` / `NAK RANGE\|STATE\|BUMP\|BATT\|TOF\|WALL\|END` | 1.8.6-giu, THỬ NGHIỆM: nhấn giữ để lái tay, nhịp ~100 ms. `END` = lần giữ này đã kết thúc, phải thả ra nhấn lại (mã mới). Từ `IDLE` / `DONE`, kể cả `loc` = 0 (kẹp 60 mm/s, 30 °/s). Lõi `jog_core.h`, test `test_jog`; phía Pi `pi_map/giu_lai.py`; PLAN mục "Firmware 1.8.6-giu" |
 | `GET` | `STA` \| `PATH` | `ACK` rồi `$STA` / các `$PATH` | |
 | `CLR` | – | `ACK` / `NAK STATE` (nguyên nhân còn) | xoá `err_hex` + `uart_err` (2026-11-14) |
 
 Các lệnh khác trong bảng lệnh (`MAPCLR`, `OBS`, `PATHCLR`, `WP`, `PLAN`, `SPD`, `VEL`, `WHL`, `PWM`, `PID`,
 `CAL`, `TLM`, `BEEP`, `PIOFF`) qua được kiểm dạng nhưng trả `NAK STATE` – chưa hiện thực. Chống lặp: (seq, tên lệnh)
 trùng 8 lệnh gần nhất → ACK lại, không thực hiện lần 2 (trừ `PING`, `STOP`, `PAUSE`). Mã NAK: `CS FMT UNK RANGE STATE
-FULL NOPATH FAULT NOHW BUMP BATT NOLOC WALL TOF`, thêm cho `EXIT`: `ROOM CLEAR NARROW`.
+FULL NOPATH FAULT NOHW BUMP BATT NOLOC WALL TOF`, thêm cho `EXIT`: `ROOM CLEAR NARROW`, cho `JOG`: `END`.
 
 Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms`, trừ `$CSV`):
 
@@ -263,7 +267,7 @@ Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms
 | `$BOOT` | `fw, board, has_mask, reset_reason, run_mode` | 1 lần |
 | `$ODO` | `x_mm, y_mm, th_mrad, v_mm_s, w_mrad_s` | 20 Hz |
 | `$STA` | `mode, pathIdx, pathLen, err_hex, uart_err, loc` – `err_hex` **không còn luôn 0** từ 2026-11-21: `safetyTick()` bật `ERR_LIM_L/R`, `ERR_BATT_CRIT`, `ERR_OBST`, `ERR_TOF`, `ERR_INA`, `ERR_BAT3S_LOW/CRIT`. Chưa có cờ: `ERR_TIMEOUT`, `ERR_IMU`, `ERR_STALL`, `ERR_PLAN`, `ERR_UART`; chưa có `FAULT` | 5 Hz + khi đổi |
-| `$EVT` | `CAP,TURN_TAY,200` (1.8.4-xoay, ngay trước `ROOM`) · `CAP,TURN_MAX,628319` · `TAY_W,đặt,thật×10,trần` (°/s) · `TURN_HAN,ms` (ba khung 1.8.5-quay) · `EXIT,<OK\|lý do>,quãng_mm,lệch_mrad` (1.8.3-bien) · `TURN_DONE,yc,thực,sai` (mrad, 1.5.0) · `NODE,idx,i,j,sai_mm` · `PATH_DONE,x,y,th_mrad,sai_mm` · `POSE_FIX,dx,dy,dth_mrad,kiểu` · `POSE_JUMP,dx,dy,dth_mrad,n` · `PAUSE,lý_do,pathIdx` (lý do `TOF`: thêm trường cuối `tof_mm` từ firmware 1.8.2) | · **`LIMIT,<L\|R>,<F\|B\|CCW\|CW\|0>`** (trường hướng lúc chạm THÊM Ở CUỐI 2026-12-20, bản 1.8.1 – khung xe 4 cản; bản Pi cũ chỉ đọc trường 1 nên không vỡ) · `TOF_FAIL` · `LOWBAT,<mV>` · `BATT_CRIT,<mV>` · **`PI_LOST`** · **`PI_BACK,<giây_mất>`** (2 mã thêm 2026-11-21) · **`I2C_LOST,<dev>`** · **`I2C_BACK,<dev>`** (`dev` = `INA219`/`MPU6050`/`VL53L0X`, thêm 2026-11-24) · **`BAT3S_LOW,<mV>`** · **`BAT3S_CRIT,<mV>`** (pin 3S, thêm 2026-11-24 bản 5.23) · **`NOFIX,<V>,<N>`** (bộ đếm điểm kỳ vọng thay thế +1; lý do PAUSE tương ứng là `NOFIX`, thêm 2026-11-28 bản 1.0.0) · **`SCAN_CFG,<mã_quét>,<số_điểm>,<số_vòng>`** · **`SCAN_START|GO|DONE|DI`** · **`SCAN_DUNG,vòng,điểm,hướng_độ`** · **`SCAN_PAUSE|STOP|ABORT,<lý_do>`** · **`SCAN_SKIP,vòng,điểm,hướng,lý_do`** (CHỈ firmware quét `new_scan` 1.9.0-quet, lệnh `$SCAN,seq,START|PAUSE|GO|STOP*CS`) · **`ROOM,<tên>,<mã>,<x_min>,<x_max>,<y_min>,<y_max>,<n_hình>`** (phòng nạp kèm, thêm 2026-12-09 bản 1.6.0; sau `$BOOT` và khi nhận `$GET,seq,ROOM`; trước firmware 1.8.0 nhắc mỗi 5 s) | khi xảy ra |
+| `$EVT` | `CAP,JOG,300` · `JOG,<lý do>,<hướng>,mm,mrad` (1.8.6-giu) · `CAP,TURN_TAY,200` (1.8.4-xoay, ngay trước `ROOM`) · `CAP,TURN_MAX,628319` · `TAY_W,đặt,thật×10,trần` (°/s) · `TURN_HAN,ms` (ba khung 1.8.5-quay) · `EXIT,<OK\|lý do>,quãng_mm,lệch_mrad` (1.8.3-bien) · `TURN_DONE,yc,thực,sai` (mrad, 1.5.0) · `NODE,idx,i,j,sai_mm` · `PATH_DONE,x,y,th_mrad,sai_mm` · `POSE_FIX,dx,dy,dth_mrad,kiểu` · `POSE_JUMP,dx,dy,dth_mrad,n` · `PAUSE,lý_do,pathIdx` (lý do `TOF`: thêm trường cuối `tof_mm` từ firmware 1.8.2) | · **`LIMIT,<L\|R>,<F\|B\|CCW\|CW\|0>`** (trường hướng lúc chạm THÊM Ở CUỐI 2026-12-20, bản 1.8.1 – khung xe 4 cản; bản Pi cũ chỉ đọc trường 1 nên không vỡ) · `TOF_FAIL` · `LOWBAT,<mV>` · `BATT_CRIT,<mV>` · **`PI_LOST`** · **`PI_BACK,<giây_mất>`** (2 mã thêm 2026-11-21) · **`I2C_LOST,<dev>`** · **`I2C_BACK,<dev>`** (`dev` = `INA219`/`MPU6050`/`VL53L0X`, thêm 2026-11-24) · **`BAT3S_LOW,<mV>`** · **`BAT3S_CRIT,<mV>`** (pin 3S, thêm 2026-11-24 bản 5.23) · **`NOFIX,<V>,<N>`** (bộ đếm điểm kỳ vọng thay thế +1; lý do PAUSE tương ứng là `NOFIX`, thêm 2026-11-28 bản 1.0.0) · **`SCAN_CFG,<mã_quét>,<số_điểm>,<số_vòng>`** · **`SCAN_START|GO|DONE|DI`** · **`SCAN_DUNG,vòng,điểm,hướng_độ`** · **`SCAN_PAUSE|STOP|ABORT,<lý_do>`** · **`SCAN_SKIP,vòng,điểm,hướng,lý_do`** (CHỈ firmware quét `new_scan` 1.9.0-quet, lệnh `$SCAN,seq,START|PAUSE|GO|STOP*CS`) · **`ROOM,<tên>,<mã>,<x_min>,<x_max>,<y_min>,<y_max>,<n_hình>`** (phòng nạp kèm, thêm 2026-12-09 bản 1.6.0; sau `$BOOT` và khi nhận `$GET,seq,ROOM`; trước firmware 1.8.0 nhắc mỗi 5 s) | khi xảy ra |
 | `$PWR` | `bat1s_mV, cur_mA, pow_mW, bat3s_mV` – **4 trường đầu giữ nguyên nghĩa**, trường 5 thêm 2026-11-24 (bản 5.22). `bat1s_mV` = pin 1S của Pi (`VBAT_ADC`), `bat3s_mV` = áp bus INA219 = pin 3S motor. Mất INA219 → 3 trường sau **RỖNG**, không phải 0 | 1 Hz |
 | `$PATH` | `idx, i, j` | theo `GET,PATH` |
 | `$LOG` | văn bản (≤ 95 ký tự; `,` → `;`) | env thử |
@@ -293,6 +297,8 @@ Bản tin ESP → Pi **đã hiện thực** (trường đầu sau tên là `t_ms
 | `TURN_MAX_MRAD` / `TURN_TAY_MAX_MRAD` | 3142 / 628319 (100 vòng, chỉ `TAY`) | `config.h` | 1.5.0 / 1.8.5-quay |
 | `TURN_TAY_W_MIN` / `_DEF` / `_MAX_DPS` | 30 / 86 / 200 °/s; trần tạm, chưa đo mức rung | `config.h` (web đọc theo `TAY_W`) | 1.8.5-quay |
 | `TURN_TAY_HAN_K` / `_EXTRA_MS` / `_MAX_MS` | 1,5 / 10 000 / 1 900 000 – hạn cả lần quay `TAY`, thay hai hạn `NAV_*` | `config.h`, `turn_core.h` | 1.8.5-quay |
+| `JOG_HB_MS` / `JOG_MAX_MS` | 300 ms không có nhịp → ngắt / 15 000 ms một lần giữ | `config.h` (`HB_S` của `giu_lai.py` phải bằng) | 1.8.6-giu |
+| `JOG_SLOW_MM_S` / `_DPS` · `JOG_ESC_MM` | 60 mm/s / 30 °/s khi chưa có vị trí · thoát cản tối đa 100 mm mỗi lần giữ | `config.h` | 1.8.6-giu |
 | `NAV_DRIVE_K` / `_EXTRA_MS` / `_MAX_MS` | 1,5 / 10 000 / 120 000 – hạn pha đi thẳng = kẹp(K·L/v + EXTRA; `NAV_PHASE_MAX_MS`; MAX) | `config.h` | 1.7.0 |
 | `MM_PER_COUNT_L` / `_R` | 0,1167 / 0,1161 mm | `board_old.h` | sàn bước 6–7 |
 | `WHEEL_BASE_MM` | 157 | `board_old.h` | `turn ±360` × 6 |

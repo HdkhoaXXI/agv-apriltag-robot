@@ -285,7 +285,8 @@ class TestChuThich(unittest.TestCase):
             self.assertLessEqual(len(re.sub(r"<[^>]+>", "", p).split()), 10, p)
 
     def test_giai_thich_dai_con_trong_dau_hoi(self):
-        trong = " ".join(re.findall(r'<details class="hoi">(.*?)</details>', dom.HTML, flags=re.S))
+        trong = " ".join(re.findall(r'<details class="hoi">(.*?)</details>', dom.HTML, flags=re.S)
+                         + re.findall(r'<div class="hd" .*?</div>', dom.HTML, flags=re.S))
         for chu in ("giữ CHUỘT PHẢI", "tự khép", "cả hình đang ẩn", "không phải dừng khẩn cấp", "Lệnh gõ terminal vẫn tới xe",
                     "chưa gửi gì tới xe", "ngược chiều kim đồng hồ", "Không gửi gì tới xe", "pin yếu"):
             self.assertIn(chu, trong, chu)

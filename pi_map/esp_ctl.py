@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """ĐƯỜNG GHI DUY NHẤT của pi_map tới ``~/agv_link/esp.sock`` (Pha 2, người dùng duyệt 2026-12-03).
 
-- Chỉ 7 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, lộ trình và nút "Xoay" dùng) và ``SCAN`` (bản 2.3.0, người dùng
+- Chỉ 8 lệnh: ``GOTO``, ``GO``, ``PAUSE``, ``STOP``, ``TURN`` (bản 1.5.0, lộ trình và nút "Xoay" dùng) và ``SCAN`` (bản 2.3.0, người dùng
   yêu cầu 2026-12-18: CHỈ ``SCAN START`` / ``SCAN STOP``, chỉ do nút SCAN / TAGOK gửi; chỉ firmware QUÉT TAG hiểu, firmware thường
   trả NAK UNK). Tên khác (hoặc tham số sai) bị từ chối NGAY trong module: không nối socket, không ghi byte nào.
 - ``EXIT`` (thử nghiệm, người dùng duyệt 2026-12-26): không tham số, chỉ do nút "Ra khỏi biên" gửi sau hộp xác nhận; chỉ firmware
   1.8.3-bien trở lên hiểu, bản cũ trả NAK UNK.
+- ``JOG`` (thử nghiệm, người dùng yêu cầu 2026-12-30): nhấn giữ để lái tay, chỉ ``giu_lai.py`` gửi; tham số đúng ``F|B|L|R|0`` và mã
+  lần giữ 1..65535. ESP tự ngắt động cơ nếu 300 ms không có nhịp mới; firmware trước 1.8.6-giu trả NAK UNK.
 - ``GOTO`` chỉ nhận đúng TÂM của 54 ô lập đường được (= ``gridPlanOk`` của firmware).
 - ``TURN`` chỉ nhận một số nguyên mrad trong ±``TURN_MAX_MRAD`` (= ±180°, + = ngược chiều kim đồng hồ), kèm tuỳ chọn đúng chữ
   ``TAY`` (firmware 1.8.4-xoay, thử nghiệm: người bấm nút "Xoay tại chỗ", ESP xét biên ở 200 mm thay cho 350 mm).
@@ -42,7 +44,8 @@ from agvlink import protocol
 from esp_listen import LineSplitter
 from lap_duong import tuong_phong
 
-COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN", "EXIT")
+COMMANDS = ("GOTO", "GO", "PAUSE", "STOP", "TURN", "SCAN", "EXIT", "JOG")
+JOG_ARGS = ("F", "B", "L", "R", "0")
 SCAN_ARGS = ("START", "STOP")
 TURN_TAY = "TAY"
 TURN_MAX_MRAD = 3142           # = config.h
@@ -117,6 +120,8 @@ def _args_ok(name, args):
             and abs(args[0]) <= (TURN_TAY_MAX_MRAD if args[1:] else TURN_MAX_MRAD)
     if name == "SCAN":
         return len(args) == 1 and args[0] in SCAN_ARGS
+    if name == "JOG":
+        return len(args) == 2 and args[0] in JOG_ARGS and type(args[1]) is int and 1 <= args[1] <= 65535
     return not args
 
 
@@ -186,12 +191,12 @@ class EspCtl:
             self._seq = (s + 1) % SEQ_MOD
             return s
 
-    def command(self, name, *args):
-        """Gửi 1 lệnh → {ok, ma_loi, info, seq, da_gui}. Không ném lỗi mạng."""
+    def command(self, name, *args, han_s=None):
+        """Gửi 1 lệnh → {ok, ma_loi, info, seq, da_gui}. Không ném lỗi mạng. `han_s`: hạn chờ riêng (JOG)."""
         if not _args_ok(name, args):
             return _result(False, "CAM", "lenh ngoai danh sach cho phep")
         seq = self._next_seq()
-        return self._gui(protocol.build(name, seq, *args), seq, lambda s: self._wait(s, name, seq))
+        return self._gui(protocol.build(name, seq, *args), seq, lambda s: self._wait(s, name, seq, han_s), han_s)
 
     def set_pose(self, x_mm, y_mm, th_deg):
         """Đặt pose tay (lệnh chữ `pose`, người gọi đã kiểm trạng thái xe). Cùng dạng kết quả với `command`."""
@@ -235,12 +240,12 @@ class EspCtl:
             return dict(_result(True, "", text, None, True), so=so, that=float(m[2])) if m and int(m[1]) == so else None
         return self._gui(line, None, lambda s: self._cho_log(s, xet, "wtay"))
 
-    def _gui(self, data, seq, cho):
+    def _gui(self, data, seq, cho, han_s=None):
         """Một kết nối, đúng MỘT lần ghi, rồi chờ trả lời bằng `cho(socket)`."""
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sent = False
         try:
-            s.settimeout(self.timeout_s)
+            s.settimeout(han_s or self.timeout_s)
             try:
                 s.connect(self.path)
             except OSError as e:
@@ -314,8 +319,8 @@ class EspCtl:
             return dict(_result(True, "", text, None, True), so=int(nhan), luu=bool(luu))
         return self._cho_log(s, xet, ten)
 
-    def _wait(self, s, name, seq):
-        end = time.monotonic() + self.timeout_s
+    def _wait(self, s, name, seq, han_s=None):
+        end = time.monotonic() + (han_s or self.timeout_s)
         sp = LineSplitter()
         while True:
             left = end - time.monotonic()

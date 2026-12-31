@@ -13,6 +13,10 @@
 // EXIT (ban 1.8.3-bien, thu nghiem): $EXIT,seq - tien thang theo huong mui xe hien tai ra khoi vung sat bien (exit_core.h).
 // Nhan khi IDLE / DONE / PAUSE. CHI lenh nay thay kiem BOUNDS bang luat cua exit_core.h; dang chay thi moi POSE bi NAK STATE.
 // Xong / dung: $EVT,t,EXIT,<OK|ly do>,<quang_mm>,<lech_mrad>. Sau PAUSE khong GO duoc, phai gui $EXIT moi.
+// JOG (ban 1.8.6-giu, thu nghiem): $JOG,seq,<F|B|L|R|0>,<ma_giu> - nhan giu nut de lai tay (jog_core.h). Nhan khi IDLE / DONE, KE CA
+// chua dinh vi (cham). Dang chay: mode RUN; ket thuc vi bat ky ly do gi: ve IDLE, khong bao gio GO tiep duoc.
+// $EVT,t,JOG,<ly do>,<huong>,<mm>,<mrad>: OK (tha nut) / TIME / DIST: da giam toc; HB / BOUNDS / WALL / USER / STOP / ...: ngat ngay.
+// Ly do an toan (can, ToF, pin, ket banh, gyro, link, pose nhay) phat them $EVT,PAUSE,<ly do> nhu moi lan dung khac de Pi doi POSE moi.
 // An toan khi RUN (moi tick): watchdog link 500 ms -> PAUSE(LINK); tam xe ra ngoai vung trong (safetyMapBoundsOk) ->
 // PAUSE(BOUNDS); can quay o cho cam quay -> PAUSE(TURN); ket banh -> PAUSE(STALL); qua han -> PAUSE(TIMEOUT).
 // Sau PAUSE phai co GO moi chay tiep (ke ca khi link tro lai).
@@ -34,6 +38,7 @@
 #include "follower.h"
 #include "grid.h"
 #include "io.h"
+#include "jog_core.h"
 #include "nav.h"
 #include "room.h"
 #if SCAN_FW
@@ -47,6 +52,7 @@
 #include "safety.h"
 #include "speed_ctrl.h"
 #include "turn_core.h"
+#include "tof.h"
 #include "uart_link.h"
 #include "vmax.h"
 #include "vtest.h"
@@ -75,6 +81,7 @@ static uint32_t s_satN0 = 0;                  // so mau gyro bao hoa luc bat dau
 static bool s_turnLast = false;   // lan RUN gan nhat la TURN
 static ExitCore s_exit;
 static bool s_exitLast = false;   // lan RUN gan nhat la EXIT
+static JogCore s_jog;
 #if SCAN_FW
 static bool s_noNofix = false;    // firmware quet: Pi bi bo qua nen KHONG cho POSE tai diem ky vong
 #endif
@@ -133,8 +140,11 @@ static void sendSta(uint32_t now) {
 template <typename Fn>
 static void changePose(Fn fn) {
     if (s_turn.active) turnTrack(s_turn, odomPose().th_rad);
+    const float th = odomPose().th_rad;
+    if (s_jog.active) jogTrack(s_jog, th, 0, 0);
     fn();
     if (s_turn.active) turnRebase(s_turn, odomPose().th_rad);
+    if (s_jog.active) jogRebase(s_jog, odomWrap(odomPose().th_rad - th), odomPose().th_rad);
 }
 
 // Ket thuc EXIT (ra duoc hoac bi dung): bao quang da di + lech huong. `pose` luc nay chua doi nen tinh lai cho dung.
@@ -146,8 +156,29 @@ static void exitEnd(const char* why) {
           (int)lroundf(odomWrap(p.th_rad - s_exit.th0) * 1000.0f));
 }
 
+// JOG da het: ngat dong co (da ve 0 neu la tha nut), bao Pi, ve IDLE.
+static void jogEnd(const char* why, int tofMm = -1) {
+    motorsOff();
+    tofClearVCmd();
+    if (s_jog.esc && strcmp(why, "BUMP") == 0) safetyBumpForget();
+    const JogCore j = s_jog;
+    jogKill(s_jog);
+    s_pauseWhy = why;
+    setMode(NavMode::IDLE);
+    static const char* const IM[] = {"OK", "TIME", "DIST", "HB", "BOUNDS", "WALL", "USER", "STOP"};
+    bool im = false;
+    for (const char* k : IM) im = im || strcmp(why, k) == 0;
+    if (!im) {
+        char body[PROTO_BODY_MAX + 1];
+        pauseEvtBody(body, sizeof(body), (unsigned long)millis(), why, pathIdx, tofMm);
+        linkSendBody(body);
+    }
+    sendf("EVT,%lu,JOG,%s,%s,%d,%d", (unsigned long)millis(), why, jogDirCode(j.dir), (int)lroundf(j.dist), (int)lroundf(j.yaw * 1000.0f));
+}
+
 void navPause(const char* why, int tofMm) {
     if (s_mode != NavMode::RUN) return;
+    if (s_jog.active) { jogEnd(why, tofMm); return; }
     motorsOff();
     followerStop();
     s_pauseWhy = why;
@@ -164,6 +195,7 @@ uint32_t navCmdSeq() { return s_cmdSeq; }
 
 void navStop() {
     s_cmdSeq++;
+    if (s_jog.active) jogEnd("STOP");
     bool was = s_mode == NavMode::RUN;
     motorsOff();
     followerStop();
@@ -229,6 +261,7 @@ static bool turnPlaceOk(const Pose2D& p, bool tay) {
 void navSendCap() {
     sendf("EVT,%lu,CAP,TURN_TAY,%d", (unsigned long)millis(), MAP_TURN_TAY_MM);
     sendf("EVT,%lu,CAP,TURN_MAX,%ld", (unsigned long)millis(), TURN_TAY_MAX_MRAD);
+    sendf("EVT,%lu,CAP,JOG,%lu", (unsigned long)millis(), (unsigned long)JOG_HB_MS);
     navSendTayW();
 }
 
@@ -430,6 +463,110 @@ static bool cmdExit(uint16_t seq) {
     return true;
 }
 
+// ---------- JOG ----------
+static void checkStall(uint32_t now);
+static MoveDir jogMove(JogDir d) {
+    switch (d) {
+        case JogDir::F: return MoveDir::FWD;
+        case JogDir::B: return MoveDir::BACK;
+        case JogDir::L: return MoveDir::CCW;
+        case JogDir::R: return MoveDir::CW;
+        default:        return MoveDir::NONE;
+    }
+}
+
+// Quang con di duoc theo huong `d`; chua dinh vi (hoac khong o che do MAP) thi khong biet bien o dau -> khong gioi han, chi kep cham.
+static float jogRoom(const Pose2D& p, JogDir d, float u, float dec) {
+    if (s_loc == NAV_LOC_NONE || RUN_MODE_ID != 2 || jogTurn(d)) return 1.0e6f;
+    return jogFree(kMap, p.x_m * 1000.0f, p.y_m * 1000.0f, d == JogDir::F ? p.th_rad : p.th_rad + 3.14159265f, jogLook(u, dec)) - JOG_PAD_MM;
+}
+
+static JogCfg jogCfg() {
+    const FollowCfg& f = followerCfg();
+    const float v = f.vMax < vXeMaxMmS() ? f.vMax : vXeMaxMmS();
+    return JogCfg{v, tayCfg().vTurn, f.accMmS2, f.decMmS2, f.baseMm};
+}
+
+static const char* jogWhy(JogDir d, uint32_t now, bool& esc) {
+    if ((s_mode != NavMode::IDLE && s_mode != NavMode::DONE && !s_jog.active) || vtestActive() || !RUN_MOTOR_ALLOWED || !safetyLinkOk(now))
+        return "STATE";
+    const JogCfg g = jogCfg();
+    if (d == JogDir::F) tofSetVCmd(s_loc == NAV_LOC_NONE && g.vLin > JOG_SLOW_MM_S ? JOG_SLOW_MM_S : g.vLin);
+    const char* why = safetyJogWhy(jogMove(d), esc);
+    if (why) return why;
+    const Pose2D p = odomPose();
+    if (s_loc != NAV_LOC_NONE && jogTurn(d) && !turnPlaceOk(p, true)) return "WALL";
+    return jogRoom(p, d, 0, g.dec) <= 0 ? "WALL" : nullptr;
+}
+
+static void jogTick(uint32_t now, float dt, const Pose2D& p) {
+    jogTrack(s_jog, p.th_rad, odomV() * 1000.0f, dt);
+    jogSwitch(s_jog, p.th_rad);
+    if (jogTurn(s_jog.run)) {
+        const OdomDiag d = odomDiag();
+        if (d.nGyroSat != s_satN0) { jogEnd("GYRO_SAT"); return; }
+        if (d.gyroBad) { jogEnd("GYRO_BAD"); return; }
+        if (s_loc != NAV_LOC_NONE && !turnPlaceOk(p, true)) { jogEnd("WALL"); return; }
+    }
+    const JogCfg g = jogCfg();
+    const JogOut o = jogStep(s_jog, now, dt, g, s_loc == NAV_LOC_NONE, jogRoom(p, s_jog.run, s_jog.u, g.dec), p.th_rad);
+    if (o.end) { jogEnd(o.end); return; }
+    if (o.v == 0.0f && o.w == 0.0f) {
+        if (s_motorOn) motorsOff();
+        s_stallSince[0] = s_stallSince[1] = 0;
+        return;
+    }
+    float rL = 0, rR = 0;
+    followerWheelRpm(o.v, o.w, rL, rR);
+    speedCtrlSetRpm(rL, rR);
+    s_motorOn = true;
+    checkStall(now);
+}
+
+static bool cmdJog(const proto::Frame& f, uint16_t seq) {
+    long id;
+    const bool tha = strcmp(f.field[1], "0") == 0;
+    const JogDir d = jogDirOf(f.field[1]);
+    if (!proto::toLong(f.field[2], 1, 65535, id) || (!tha && d == JogDir::NONE)) { linkNak(seq, "JOG", "RANGE"); return true; }
+    const uint32_t now = millis();
+    if (tha) {
+        jogRelId(s_jog, (uint16_t)id);
+        linkAck(seq, "JOG", nullptr);
+        return true;
+    }
+    switch (jogRx(s_jog, (uint16_t)id, d, now)) {
+        case JogRx::END:     linkNak(seq, "JOG", "END"); return true;
+        case JogRx::DIR:     linkNak(seq, "JOG", "RANGE"); return true;
+        case JogRx::REFRESH: linkAck(seq, "JOG", nullptr); return true;
+        case JogRx::START:   break;
+    }
+    s_cmdSeq++;
+    bool esc = false;
+    const char* why = jogWhy(d, now, esc);
+    if (why) {
+        if (!s_jog.active) tofClearVCmd();
+        jogRefuse(s_jog, (uint16_t)id);
+        linkNak(seq, "JOG", why);
+        return true;
+    }
+    const bool dang = s_jog.active;            // doi huong khi lan giu truoc con dang giam toc
+    jogStart(s_jog, (uint16_t)id, d, esc, odomPose().th_rad, now);
+    s_satN0 = odomDiag().nGyroSat;
+    linkAck(seq, "JOG", nullptr);
+    if (!dang) {
+        followerStop();
+        nofixCancel();                         // thoi cho POSE, khong tinh la mot lan thieu
+        s_turn.active = false;
+        s_turnLast = s_exitLast = false;
+        finalPathLen = 0;
+        pathIdx = 0;
+        s_staDirty = true;
+        enterRun(now);
+        jogTick(now, 0.02f, odomPose());       // ra lenh ngay: can dang bi ep thi safetyTick() chi cho qua khi LENH dung huong thoat
+    }
+    return true;
+}
+
 #if SCAN_FW
 // Giong cmdTurn nhung goi tu scan.cpp (khong qua khung). Cac ham trong khoi nay chi co o env new_scan.
 const char* navTurnRel(long mrad) {
@@ -469,7 +606,7 @@ static bool navCmd(const proto::Frame& f, uint16_t seq) {
             else linkAck(seq, "GO", nullptr);
             return true;
         }
-        if (strcmp(f.cmd, "GOTO") == 0 || strcmp(f.cmd, "TURN") == 0 || strcmp(f.cmd, "EXIT") == 0) { linkNak(seq, f.cmd, "STATE"); return true; }
+        if (strcmp(f.cmd, "GOTO") == 0 || strcmp(f.cmd, "TURN") == 0 || strcmp(f.cmd, "EXIT") == 0 || strcmp(f.cmd, "JOG") == 0) { linkNak(seq, f.cmd, "STATE"); return true; }
     }
 #endif
     if (strcmp(f.cmd, "STOP") == 0) {
@@ -495,6 +632,7 @@ static bool navCmd(const proto::Frame& f, uint16_t seq) {
     if (strcmp(f.cmd, "GOTO") == 0) return cmdGoto(f, seq);
     if (strcmp(f.cmd, "TURN") == 0) return cmdTurn(f, seq);
     if (strcmp(f.cmd, "EXIT") == 0) return cmdExit(seq);
+    if (strcmp(f.cmd, "JOG") == 0) return cmdJog(f, seq);
     if (strcmp(f.cmd, "GET") == 0) {
         if (strcmp(f.field[1], "STA") == 0) { linkAck(seq, "GET", nullptr); sendSta(millis()); return true; }
         if (strcmp(f.field[1], "ROOM") == 0) { linkAck(seq, "GET", nullptr); navSendCap(); roomSendEvt(millis()); return true; }
@@ -521,6 +659,7 @@ void navInit() {
     s_turnLast = false;
     s_exit = ExitCore{};
     s_exitLast = false;
+    s_jog = JogCore{};
     finalPathLen = 0;
     pathIdx = 0;
     cmdSetNavHandler(navCmd);
@@ -592,6 +731,7 @@ static void exitTick(uint32_t now, float dt, const Pose2D& p) {
 static void runTick(uint32_t now, float dt, const Pose2D& p) {
     float x = p.x_m * 1000.0f, y = p.y_m * 1000.0f;
     if (!safetyLinkOk(now)) { navPause("LINK"); return; }
+    if (s_jog.active) { jogTick(now, dt, p); return; }
     if (!s_exit.active && !safetyMapBoundsOk(x, y, nullptr)) { navPause("BOUNDS"); return; }
     const uint32_t han = s_turn.active && s_turnTay ? s_turnHan : NAV_RUN_MAX_MS;
     if (now - s_tRun0 > han) { navPause("TIMEOUT"); return; }
@@ -675,7 +815,7 @@ void navTick(uint32_t now, float dt) {
     }
     if (s_staDirty || (TLM_STA_MS && now - s_tSta >= TLM_STA_MS)) sendSta(now);
     // $CSV,NAV,t_ms,x,y,th_do,pha,idx,dich_x,dich_y,pwmL,pwmR - chi khi RUN (analysis/agv_rec.py)
-    if (s_csvOn && s_mode == NavMode::RUN && !s_turn.active && !s_exit.active && now - s_tCsv >= NAV_CSV_MS) {
+    if (s_csvOn && s_mode == NavMode::RUN && !s_turn.active && !s_exit.active && !s_jog.active && now - s_tCsv >= NAV_CSV_MS) {
         s_tCsv = now;
         long tx = 0, ty = 0;
         if (pathIdx >= 0 && pathIdx < finalPathLen) gridCenterMm(finalPath[pathIdx].x, finalPath[pathIdx].y, tx, ty);

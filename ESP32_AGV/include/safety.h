@@ -56,6 +56,14 @@ const char* safetyBumpSpotR();     // "TP" / "SP" / "?"
 MoveDir safetyBumpEscapeDir();
 const char* safetyBumpEscape();    // "F" / "B" / nullptr (de in ra trong `st`)
 
+// Lenh JOG (ban 1.8.6-giu): ly do KHONG duoc bat dau di theo `d` - "BATT" / "BUMP" / "TOF" - hoac nullptr. Dang cham can ma biet chac
+// goc nao thi chi cho di thang NGUOC LAI, `esc` = true (nguoi goi kep toc do va quang). Quay: cam khi can con bi ep.
+// Can truoc va can sau CUNG BEN chung mot chan: can dang bi ep thi KHONG phat hien duoc can kia cung ben.
+const char* safetyJogWhy(MoveDir d, bool& esc);
+// Lan giu thoat can lai cham can: goc suy ra tu day khong con chac (cong tac nhay luc dang lui bi doc thanh can sau) -> quen goc,
+// cam moi huong toi khi can duoc nha.
+void safetyBumpForget();
+
 // ---------- Phat hien MAT Pi (pilost_core.h; them 2026-11-21, nguoi dung duyet) ----------
 // GIAM SAT THU DONG: agv-link luon $PING dinh ky (200 ms CHAY_XE / 10 s NGHI) -> ESP khong gui gi
 // them, chi so moc khung hop le cuoi. Im lang >= PI_LOST_MS (60 s) -> PI_LOST: $EVT,PI_LOST + coi
