@@ -45,8 +45,8 @@ Tap a line to ride it station by station. Tap a station to read what it does, se
 
 ## Current version
 
-The `main` branch holds firmware **1.8.6-giu** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026), the build that has run on the robot since
-30 December 2026 and the one the thesis lists as current. The ten AprilTag on / off runs in the thesis were measured with **1.8.3-bien**: [browse it at commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Items marked "experimental" have not met their target yet or need more testing on the robot.
+The `main` branch holds firmware **1.8.6-giu** · Pi software **2.8.0** · AGV Live **2.3.0** (December 2026). Since 2 January 2027 the robot runs Pi software **3.0.0** with the same firmware and AGV Live, and the thesis
+lists that as current; the 3.0.0 source is not in this public copy yet. The ten AprilTag on / off runs in the thesis were measured with **1.8.3-bien**: [browse it at commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Items marked "experimental" have not met their target yet or need more testing on the robot.
 Previous build, firmware **1.8.1** · Pi **2.7.0**: [browse it at commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
 Main additions since the first public copy:
@@ -58,7 +58,7 @@ Main additions since the first public copy:
 | Map page, 29 December 2026 | Fields for acceleration and deceleration (100 to 600 mm/s²). Speed up to 300 mm/s after a confirmation; the default limit is still 200, and 300 has not been measured on the robot. The robot drawing now moves smoothly, about 0.1 s behind the real pose on a good network (measured with a simulated robot); numbers and safety checks still use the latest pose |
 | Firmware 1.8.3-bien (experimental) | `$EXIT` command: when the robot sits too close to the boundary it drives straight out, up to 300 mm at 60 mm/s, checking its rules every 20 ms. On the map it is the "Ra khỏi biên" (leave the boundary) button |
 | AGV Live, 26–27 December 2026 (the page still shows v2.3.0) | "Measure and calibrate" section: three-way camera extrinsic calibration, tape measurement of the robot to any wall, comparison with the camera before saving. Low and empty battery warnings on both pages |
-| Configuration, 28 December 2026 | Map of 11 tags re-measured with a tape, camera angles re-estimated from 8 positions |
+| Configuration, 28 December 2026 (the robot has used 12 tags since 1 January 2027) | Map of 11 tags re-measured with a tape, camera angles re-estimated from 8 positions |
 | Pi 2.8.0 | Obstacle auto-avoidance after a ToF stop (experimental, off by default), speed setting, CAUTION label near obstacles, PAUSE / STOP messages that match the real robot state. Since 29 December: a "Xoay" (rotate) button in the route list turns the robot in place by the typed angle, after a confirmation |
 | AGV Live (experimental) | Searches V4L2 camera settings for AprilTag detection and proposes them; the user applies them. Two-step POSE button |
 | Firmware 1.8.2 | The PAUSE event for a ToF stop carries the measured distance |
@@ -68,8 +68,8 @@ Main additions since the first public copy:
 | Pi 2.3–2.4 | Tag survey mode: plan a scan route on the map, scored by wall coverage. Uses a separate experimental firmware build |
 | Firmware 1.8.1 | Four corner bumpers on two input pins; front / rear is inferred from the motion just before contact, and only the way out is allowed |
 
-> **⚠ Auto-avoidance does not work reliably yet.** In 6 runs with a real box on 24 December the robot hit a bumper 4 times on the detour and never
-> reached the waypoint, so it is off by default. Automatically marked obstacles block only their own grid cell during planning, even with
+> **⚠ Auto-avoidance is not proven in general.** In 6 runs with a real box on 24 December 2026 the robot hit a bumper 4 times on the detour and never
+> reached the waypoint. On 2 January 2027 (Pi 2.9.3) 3 of 3 runs reached both waypoints without contact, but with one box layout only, so it stays off by default. Automatically marked obstacles block only their own grid cell during planning, even with
 > auto-avoidance off, so the robot can brush against them. Keep someone next to the robot, ready to cut the battery switch.
 > The STOP button in the web page is not an emergency stop.
 
@@ -98,8 +98,12 @@ Current chassis, measured with a tape, December 2026:
 | 12 m route (6 laps), AprilTag correction **off**, 5 runs, one goal point | position error 11.5 ± 4.5 mm, heading 2.0° |
 | Same route, AprilTag correction **on**, 5 runs | position error 18.9 ± 4.1 mm, heading 0.9° |
 | Static AprilTag localization, 7 points | RMS 24.0 mm and 1.87° |
+| Start pose entered 100 mm wrong on purpose, 2 m loop, 3 runs per mode (1 January 2027) | AprilTag off: 97–107 mm from the goal; on: 4–7 mm |
+| Passing cell centres, five waypoints, one tape reading each (1–2 January 2027) | 15–31 mm |
+| Wheel speed PID, 22 runs with wheels lifted (2 January 2027) | fastest settling 1.56 s, **target of 0.5 s not met** |
+| Camera pose against the tape, 25 mm threshold (1–2 January 2027) | up to 54 mm, **not met** |
 
-All 10 runs ended within 30 mm. Heading was better with AprilTag on, although 5 runs per mode are too few to be sure. Position was not better:
+All ten 12 m runs ended within 30 mm. Heading was better with AprilTag on, although 5 runs per mode are too few to be sure. Position was not better:
 all 5 runs with it on stopped about 18 mm short along y.
 
 Earlier tests, previous robot and chassis, November 2026:

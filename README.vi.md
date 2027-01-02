@@ -44,7 +44,7 @@ làm gì, hỏng thì kéo theo chỗ nào, và mở tệp mã nguồn.
 
 ## Phiên bản hiện tại
 
-Mã ở nhánh `main`: firmware **1.8.6-giu** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026), bản chạy trên xe từ 30/12/2026 và là bản hiện hành ghi trong báo cáo đồ án.
+Mã ở nhánh `main`: firmware **1.8.6-giu** · phần mềm Pi **2.8.0** · AGV Live **2.3.0** (12/2026). Từ 02/01/2027 xe chạy phần mềm Pi **3.0.0**, firmware và AGV Live giữ nguyên; đó là bản hiện hành ghi trong báo cáo đồ án. Mã 3.0.0 chưa có trong kho công khai này.
 10 lượt so sánh bật/tắt AprilTag trong báo cáo đo bằng **1.8.3-bien**: [xem mã tại commit 63e2d63](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/63e2d63). Phần ghi "thử nghiệm" là chưa đạt hoặc chưa thử đủ trên xe.
 Bản trước, firmware **1.8.1** · Pi **2.7.0**: [xem mã tại commit de39ba3](https://github.com/HdkhoaXXI/agv-apriltag-robot/tree/de39ba3).
 
@@ -57,7 +57,7 @@ Thay đổi chính so với bản công khai đầu tiên:
 | Trang bản đồ, 29/12/2026 | Ô gia tốc và giảm tốc (100 đến 600 mm/s²). Tốc độ đặt được tới 300 mm/s sau khi hỏi lại; trần mặc định vẫn 200, mức 300 chưa đo trên xe. Hình xe chạy mượt, đi sau vị trí thật khoảng 0,1 s khi mạng tốt (đo bằng xe mô phỏng); chữ số và các luật an toàn vẫn dùng vị trí mới nhất |
 | Firmware 1.8.3-bien (thử nghiệm) | Lệnh `$EXIT`: xe đang sát biên thì tiến thẳng ra, tối đa 300 mm ở 60 mm/s, tự kiểm luật mỗi 20 ms. Trên bản đồ là nút "Ra khỏi biên" |
 | AGV Live, 26–27/12/2026 (trang vẫn ghi v2.3.0) | Mục "Đo và hiệu chuẩn": hiệu chuẩn vị trí camera ba cách, đo xe bằng thước tới mọi tường, so với camera trước khi lưu. Cảnh báo pin yếu, pin cạn trên cả hai trang |
-| Cấu hình 28/12/2026 | Bảng 11 thẻ đo lại bằng thước, góc camera ước lượng lại từ 8 vị trí |
+| Cấu hình 28/12/2026 (từ 01/01/2027 xe dùng 12 thẻ) | Bảng 11 thẻ đo lại bằng thước, góc camera ước lượng lại từ 8 vị trí |
 | Pi 2.8.0 | Tự né vật cản khi ToF dừng xe (thử nghiệm, mặc định tắt), ô đặt tốc độ, nhãn CAUTION khi sát vật, thông báo PAUSE / STOP theo đúng trạng thái xe. Từ 29/12: nút "Xoay" ở danh sách mốc cho xe quay tại chỗ theo góc trong ô, có hỏi lại trước khi quay |
 | AGV Live (thử nghiệm) | Tự dò bộ thông số camera V4L2 cho AprilTag rồi đề xuất, người dùng bấm mới áp dụng. Nút đặt POSE hai bước |
 | Firmware 1.8.2 | Sự kiện PAUSE vì ToF kèm khoảng cách đo được |
@@ -67,7 +67,7 @@ Thay đổi chính so với bản công khai đầu tiên:
 | Pi 2.3–2.4 | Chế độ khảo sát thẻ: lập lộ trình dò trên bản đồ, chấm theo độ phủ tường. Dùng firmware thử nghiệm riêng |
 | Firmware 1.8.1 | Bốn công tắc cản ở 4 góc trên hai chân đọc; suy trước / sau từ hướng chuyển động ngay trước lúc chạm, chỉ cho chạy ra hướng thoát |
 
-> **⚠ Tự né chưa đạt.** Trong 6 lượt với thùng thật ngày 24/12, xe chạm cản 4 lần trên đường né và chưa lượt nào tới được mốc, nên mặc định tắt.
+> **⚠ Tự né mới đạt ở một kiểu đặt thùng.** Ngày 24/12/2026, 6 lượt với thùng thật: chạm cản 4 lần, không lượt nào tới mốc. Ngày 02/01/2027 (Pi 2.9.3): 3/3 lượt tới đủ hai mốc, không chạm. Vẫn mặc định tắt.
 > Ô vật cản tự động chỉ chặn đúng ô của nó khi lập đường, kể cả khi đã tắt Tự né, nên xe có thể quẹt hông vào vật. Khi thử phải có người
 > đứng cạnh để ngắt công tắc pin. Nút STOP trên web không phải dừng khẩn cấp.
 
@@ -96,8 +96,12 @@ Khung xe hiện tại, đo bằng thước, tháng 12/2026:
 | Lộ trình 12 m (6 vòng), **tắt** hiệu chỉnh AprilTag, 5 lượt, tại một đích | sai số vị trí 11,5 ± 4,5 mm, hướng 2,0° |
 | Cùng lộ trình, **bật** hiệu chỉnh AprilTag, 5 lượt | sai số vị trí 18,9 ± 4,1 mm, hướng 0,9° |
 | Định vị tĩnh bằng AprilTag, 7 điểm | RMS 24,0 mm và 1,87° |
+| Cố ý khai sai tư thế đầu 100 mm, vòng 2 m, 3 lượt mỗi chế độ (01/01/2027) | tắt AprilTag: lệch đích 97–107 mm; bật: 4–7 mm |
+| Qua tâm ô, năm mốc, mỗi mốc đo thước một lần (01–02/01/2027) | 15–31 mm |
+| PID tốc độ bánh, 22 lượt kê bánh (02/01/2027) | xác lập nhanh nhất 1,56 s, **chưa đạt** chỉ tiêu 0,5 s |
+| Vị trí camera so với thước, ngưỡng 25 mm (01–02/01/2027) | lệch tới 54 mm, **chưa đạt** |
 
-Cả 10 lượt đều dưới 30 mm. Bật AprilTag thì hướng có tốt hơn, nhưng 5 lượt mỗi chế độ chưa đủ để khẳng định. Vị trí thì chưa tốt hơn:
+Cả 10 lượt chạy 12 m đều dưới 30 mm. Bật AprilTag thì hướng có tốt hơn, nhưng 5 lượt mỗi chế độ chưa đủ để khẳng định. Vị trí thì chưa tốt hơn:
 cả 5 lượt bật đều dừng thiếu khoảng 18 mm theo y.
 
 Các phép đo trước đó, xe và khung cũ, tháng 11/2026:
